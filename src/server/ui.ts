@@ -8,6 +8,7 @@ import * as appCssM from "../ui/app.css" with { type: "text" };
 import * as iconsJsM from "../ui/icons.js" with { type: "text" };
 import * as libJsM from "../ui/lib.js" with { type: "text" };
 import * as ukJsM from "../ui/uk.js" with { type: "text" };
+import * as integrityJsM from "../ui/integrity.js" with { type: "text" };
 import * as appJsM from "../ui/app.js" with { type: "text" };
 import * as overviewJsM from "../ui/pages/overview.js" with { type: "text" };
 import * as runsJsM from "../ui/pages/runs.js" with { type: "text" };
@@ -41,6 +42,7 @@ const ASSETS: Record<string, [string, string]> = {
   "/assets/icons.js": [iconsJs, "text/javascript"],
   "/assets/lib.js": [libJs, "text/javascript"],
   "/assets/uk.js": [ukJs, "text/javascript"],
+  "/assets/integrity.js": [txt(integrityJsM), "text/javascript"],
   "/assets/app.js": [appJs, "text/javascript"],
   ...Object.fromEntries(Object.entries(PAGES).map(([name, m]) => [`/assets/pages/${name}.js`, [txt(m), "text/javascript"] as [string, string]])),
 };

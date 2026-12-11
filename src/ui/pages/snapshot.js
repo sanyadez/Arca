@@ -87,7 +87,7 @@ export async function page(el, { repo, id }, { session, navigate }) {
           const sel = selected.has(p);
           return h`<tr class="${it.type === "dir" ? "click" : ""} ${sel ? "sel" : ""}" data-p="${p}" data-dir="${it.type === "dir" ? "1" : ""}">
             <td class="cb"><input type="checkbox" class="cbx" data-sel="${p}" ${sel ? raw("checked") : ""} aria-label="${t("Select {name}", { name: it.name })}" /></td>
-            <td class="mono" style="font-size:var(--text-sm)">${icon(it.type === "dir" ? "folder" : it.type === "symlink" ? "link" : "file")} ${it.name}${it.type === "dir" ? "/" : ""}${it.target ? h` <span class="muted">→ ${it.target}</span>` : ""}</td>
+            <td class="mono" style="font-size:var(--text-sm)">${icon(it.type === "dir" ? "folder" : it.type === "symlink" ? "link" : "file")} ${it.name}${it.type === "dir" ? "/" : ""}${it.target ? h` <span class="muted">→ ${it.target}</span>` : ""}${it.damaged ? h` <span class="tag damaged" title="${t("The last check found part of this file's data missing or damaged")}">${t("damaged")}</span>` : ""}</td>
             ${compare ? h`<td>${it.change === "new" ? h`<span class="tag new">${t("new")}</span>` : it.change === "changed" ? h`<span class="tag changed">${t("changed")}</span>` : ""}${it.type === "dir" && it.added ? h` <span class="mono small muted">${bytes(it.added, { plus: true })}</span>` : ""}</td>` : ""}
             <td class="num">${it.type === "dir" ? "—" : bytes(it.size ?? 0)}</td>
             <td class="mono nowrap">${stamp(it.mtime)}</td>

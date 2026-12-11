@@ -23,6 +23,16 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
   each one as an error with the reason (contents changed after writing, or intact but sealed with another key), and
   `prune` refuses to run until they are removed. `arca forget --id <id>` and `POST /api/repos/:name/forget` remove
   them.
+- `check` reports structured problems (missing or damaged pack, blob that fails authentication, data not in the index,
+  unreadable tree or snapshot file, unreferenced pack) with the snapshots and files each one reaches. The last result is
+  kept per repository: `GET /api/integrity`, MCP `repo_integrity`, and `integrity` in `/api/overview`. Prune stays paused
+  until a check comes back without errors.
+- **Repair index** (`arca repair-index [--read-data] [--dry-run]`, `POST /api/repos/:name/repair-index`, run kind
+  `repair`): drops index entries for missing or damaged data, so the next backup uploads those files again.
+- Web UI: Snapshots shows unreadable snapshot files ("Cannot be read") and snapshots with damaged files, a problems
+  banner and a Status filter; forgetting an unreadable snapshot asks to type `forget`. Repositories shows the check
+  result: counters, the steps to take in order (forget, repair index, back up, check again) with what is already done,
+  and every problem with its advice. The snapshot browser marks files whose data is damaged.
 - SFTP: every upload is fsynced on the server (`fsync@openssh.com`) before it gets its final name, and its size is
   checked. Before, a power cut a few seconds after a backup could leave an empty snapshot file under a valid name.
 

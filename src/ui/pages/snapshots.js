@@ -1,12 +1,14 @@
 // Snapshots of all repositories: filters, per-day chart, grouping by day, file search, bulk forget.
-import { adminTag, api, bytes, can, clock, duration, esc, h, ht, icon, locale, menu, modal, num, raw, select, stamp, t, tn, toast, toastError } from "../lib.js";
+import { adminTag, api, bytes, can, clock, copyText, duration, esc, h, ht, icon, locale, menu, modal, num, raw, select, shortAt, stamp, t, tn, toast, toastError } from "../lib.js";
+import { checkMode, damageWhy, forgetUnreadable, marksTitle, reasonText, short } from "../integrity.js";
 
 const DAY_PAGE = 7; // days shown at first; "Load older days" adds more
 
 export async function page(el, _params, { session, navigate }) {
   const qs = new URLSearchParams(location.hash.split("?")[1] ?? "");
-  const f = { source: qs.get("source") ?? "", repo: qs.get("repo") ?? "", host: "", tag: "" };
+  const f = { source: qs.get("source") ?? "", repo: qs.get("repo") ?? "", host: "", tag: "", status: qs.get("status") ?? "" };
   let all = [];
+  let marks = {}; // repo → what its last check found (unreadable snapshot files, snapshots with damaged files)
   let days = DAY_PAGE;
   const selected = new Map(); // key repo/id → row
   let searchCtl = null;
@@ -17,21 +19,45 @@ export async function page(el, _params, { session, navigate }) {
       <div class="actions"><a class="btn primary" href="#/sources">${icon("play")}${t("Back up now…")}</a></div>
     </div>
     <div class="toolbar" id="toolbar"></div>
+    <div id="banners"></div>
     <div id="results"></div>
     <div class="card pad hide-phone" id="chart" style="margin-bottom:16px"></div>
     <div class="card" id="list"></div>
     <div id="more"></div>
     <div id="bulk"></div>`.s;
 
+  async function fetchAll() {
+    [all, marks] = await Promise.all([api("/api/snapshots"), api("/api/integrity").catch(() => ({}))]);
+    marks = Object.fromEntries(Object.entries(marks ?? {}).filter(([, m]) => m));
+  }
+
   try {
-    all = await api("/api/snapshots");
+    await fetchAll();
   } catch (e) {
     el.querySelector("#list").innerHTML = h`<div class="notice danger">${icon("triangle-alert")}<div>${e.message}</div></div>`.s;
     return;
   }
 
+  const damageOf = (s) => marks[s.repo]?.damaged?.[s.id] ?? null;
+  const unreadable = () => Object.entries(marks).flatMap(([repo, m]) => m.unreadable.map((u) => ({ ...u, repo })));
+  const problemCount = () => unreadable().length + all.filter(damageOf).length;
+
+  function statusOk(s) {
+    if (!f.status) return true;
+    const dmg = !!damageOf(s);
+    if (f.status === "problems") return dmg;
+    if (f.status === "errors") return (s.stats?.errors ?? 0) > 0;
+    return !dmg && !(s.stats?.errors ?? 0);
+  }
+
   function filtered() {
-    return all.filter((s) => (!f.source || s.source === f.source) && (!f.repo || s.repo === f.repo) && (!f.host || s.host === f.host) && (!f.tag || s.tags.includes(f.tag)));
+    return all.filter((s) => (!f.source || s.source === f.source) && (!f.repo || s.repo === f.repo) && (!f.host || s.host === f.host) && (!f.tag || s.tags.includes(f.tag)) && statusOk(s));
+  }
+
+  /** Unreadable snapshot files shown above the days: they have no source, host or tags to filter by. */
+  function unreadableShown() {
+    if (f.source || f.host || f.tag || f.status === "ok" || f.status === "errors") return [];
+    return unreadable().filter((u) => !f.repo || u.repo === f.repo);
   }
 
   function toolbar() {
@@ -41,8 +67,9 @@ export async function page(el, _params, { session, navigate }) {
       ${select("f-repo", t("Repository"), [["", t("All")], ...uniq("repo").map((v) => [v, v])], f.repo)}
       ${select("f-host", t("Host"), [["", t("All")], ...uniq("host").map((v) => [v, v])], f.host)}
       ${select("f-tag", t("Tag"), [["", t("Any")], ...uniq("tags").map((v) => [v, v])], f.tag)}
+      ${select("f-status", t("Status"), [["", t("All")], ["problems", problemCount() ? t("Problems ({n})", { n: problemCount() }) : t("Problems")], ["errors", t("Read errors")], ["ok", t("OK")]], f.status)}
       <label class="search">${icon("search")}<input class="input" id="find" type="search" placeholder="${t("Find a file in snapshots…")}" /></label>`.s;
-    for (const k of ["source", "repo", "host", "tag"])
+    for (const k of ["source", "repo", "host", "tag", "status"])
       el.querySelector(`#f-${k}`).onchange = (e) => {
         f[k] = e.target.value;
         days = DAY_PAGE;
@@ -78,11 +105,74 @@ export async function page(el, _params, { session, navigate }) {
     }
   }
 
+  function drawBanners() {
+    const box = el.querySelector("#banners");
+    const list = Object.entries(marks).filter(([repo, m]) => m.errors && (!f.repo || repo === f.repo));
+    box.innerHTML = list.length
+      ? h`<div class="nb-stack">${list.map(([repo, m]) => {
+          const n = m.unreadable.length + Object.keys(m.damaged).length;
+          const found = t("Found by the check {when} ({mode}).", { when: shortAt(m.at), mode: checkMode(m.readData) });
+          const paused = m.unreadable.length
+            ? t("Prune of {repo} is paused until a clean check: the data an unreadable snapshot points to cannot be told apart from garbage.", { repo })
+            : t("Prune of {repo} is paused until a clean check: it could drop data that is still needed.", { repo });
+          return h`<div class="nb danger ib">${icon("circle-x")}<div class="grow"><div class="nb-t">${marksTitle(repo, m)}</div><div class="small">${found} ${paused}</div></div>
+            <div class="ib-actions">${n ? h`<button class="btn secondary sm hide-phone" data-show-problems>${icon("filter")}${tn("Show {n} problem", "Show {n} problems", n)}</button>` : ""}
+              <a class="btn secondary sm" href="#/repositories?check=${encodeURIComponent(repo)}">${icon("shield")}${t("Open check result")}</a></div></div>`;
+        })}</div>`.s
+      : "";
+    box.querySelectorAll("[data-show-problems]").forEach((b) => (b.onclick = () => {
+      f.status = "problems";
+      days = DAY_PAGE;
+      toolbar();
+      draw();
+    }));
+  }
+
+  function unreadableRows(list) {
+    if (!list.length) return "";
+    const repos = [...new Set(list.map((u) => u.repo))].join(", ");
+    return h`<tr class="day-row bad-group"><td colspan="12">${icon("circle-x")} <b>${t("Cannot be read")}</b> <span class="muted">${tn("{n} snapshot", "{n} snapshots", list.length)} · ${repos} · ${t("hidden from browse and restore")}</span></td></tr>
+      ${list.map((u) => {
+        const r = reasonText(u);
+        const k = `${u.repo}/${u.id}`;
+        return h`<tr class="ln danger" data-u="${k}"><td class="cb"></td><td><span class="badge error"><span class="dot"></span>${t("Unreadable")}</span></td><td class="mono">${short(u.id)}</td><td class="muted">—</td>
+          <td class="muted">${t("unknown")}</td><td class="muted hide-phone">—</td><td class="muted hide-phone">—</td><td class="num muted hide-phone">—</td><td class="num">${u.size !== null ? bytes(u.size) : "—"}</td><td class="num muted">—</td><td class="num muted hide-phone">—</td>
+          <td style="width:44px"><button class="btn ghost icon sm" data-umenu="${k}" aria-label="${t("Actions")}">${icon("ellipsis")}</button></td></tr>
+        <tr class="ln danger sub-row"><td class="cb"></td><td></td><td colspan="10"><div class="why"><span class="danger-text">${icon("file-x")}</span><b>${r.title}</b><span class="mono small muted">${r.mono ?? ""}</span></div>
+          <div class="muted small">${t("Source, time and files are stored inside this file, so Arca cannot show them. Other snapshots are not affected.")} ${t("Forget it, then follow the other steps of the check result.")}</div></td></tr>`;
+      })}`;
+  }
+
+  function damageLine(s, d) {
+    const rest = (s.stats?.files ?? 0) - d.files;
+    return h`<span class="why"><span class="warn-text">${icon("triangle-alert")}</span><b>${tn("{n} file has missing data", "{n} files have missing data", d.files)}</b>
+      <span class="mono small muted">${damageWhy(d, s.repo)}${rest > 0 ? ` · ${tn("the other {n} file restores", "the other {n} files restore", rest, { n: num(rest) })}` : ""}</span></span>`;
+  }
+
+  function phoneUnreadable(u) {
+    const k = `${u.repo}/${u.id}`;
+    return h`<div class="card m-card stripe-card danger" style="margin-top:8px"><div class="top"><span><span class="badge error"><span class="dot"></span>${t("Unreadable")}</span> <span class="mono small">${short(u.id)}</span></span>
+        <button class="btn ghost icon t44" data-umenu="${k}" aria-label="${t("Actions")}">${icon("ellipsis")}</button></div>
+      <div class="ttl">${u.repo} · ${u.size !== null ? bytes(u.size) : "—"} · ${t("source unknown")}</div>
+      <div class="small muted">${reasonText(u).detail} ${t("Forget it, then follow the check result.")}</div></div>`;
+  }
+
+  function phoneDamaged(s) {
+    const d = damageOf(s);
+    return h`<div class="card m-card stripe-card warn" style="margin-top:8px" data-go="${key(s)}"><div class="top"><span><span class="badge warning"><span class="dot"></span>${t("Damaged")}</span> <span class="mono small">${short(s.id)}</span></span>
+        <button class="btn ghost icon t44" data-menu="${key(s)}" aria-label="${t("Actions")}">${icon("ellipsis")}</button></div>
+      <div class="ttl">${s.source} · ${shortAt(s.time)}</div>
+      <div class="small muted">${tn("{n} file has missing data", "{n} files have missing data", d.files)} (${damageWhy(d, s.repo)}). ${t("Other files restore.")}</div></div>`;
+  }
+
   function draw() {
     const rows = filtered();
+    const bad = unreadableShown();
     const repos = new Set(all.map((s) => s.repo));
     const count = rows.length !== all.length ? t("{shown} of {total}", { shown: num(rows.length), total: num(all.length) }) : num(rows.length);
-    el.querySelector("#sub").textContent = tn("{count} in {n} repository", "{count} in {n} repositories", repos.size, { count });
+    const nBad = unreadable().length;
+    el.querySelector("#sub").textContent = tn("{count} in {n} repository", "{count} in {n} repositories", repos.size, { count }) + (nBad ? ` · ${tn("{n} cannot be read", "{n} cannot be read", nBad)}` : "");
+    drawBanners();
     drawChart(rows);
     const groups = [];
     for (const s of rows) {
@@ -92,11 +182,14 @@ export async function page(el, _params, { session, navigate }) {
     }
     const shown = groups.slice(0, days);
     const nShown = shown.reduce((a, g) => a + g.rows.length, 0);
-    el.querySelector("#list").innerHTML = (rows.length
-      ? h`<div class="show-phone" style="padding:4px 12px 12px">${shown.map((g) => h`<div class="m-day">${dayTitle(g.key)} · ${tn("{n} snapshot", "{n} snapshots", g.rows.length)}</div>${g.rows.map((s) => phoneCard(s))}`)}</div>
+    const phoneDays = f.status === "problems"
+      ? (rows.length ? h`<div class="m-day">${t("Damaged files")}</div>${rows.map(phoneDamaged)}` : "")
+      : shown.map((g) => h`<div class="m-day">${dayTitle(g.key)} · ${tn("{n} snapshot", "{n} snapshots", g.rows.length)}</div>${g.rows.map((s) => (damageOf(s) ? phoneDamaged(s) : phoneCard(s)))}`);
+    el.querySelector("#list").innerHTML = (rows.length || bad.length
+      ? h`<div class="show-phone" style="padding:4px 12px 12px">${bad.length ? h`<div class="m-day">${t("Cannot be read")}</div>${bad.map(phoneUnreadable)}` : ""}${phoneDays}</div>
         <div class="table-wrap hide-phone"><table class="t">
         <thead><tr><th class="cb"></th><th>${t("Status")}</th><th>ID</th><th>${t("Time")}</th><th>${t("Source")}</th><th class="hide-phone">${t("Host")}</th><th class="hide-phone">${t("Tags")}</th><th class="right hide-phone">${t("Files")}</th><th class="right">${t("Size")}</th><th class="right">${t("Added")}</th><th class="right hide-phone">${t("Duration")}</th><th></th></tr></thead>
-        <tbody>${shown.map((g) => h`<tr class="day-row"><td colspan="12"><b>${dayTitle(g.key)}</b> <span class="muted">${new Date(g.key).toLocaleDateString(locale, { weekday: "short", month: "short", day: "numeric" })} · ${tn("{n} snapshot, {size} added", "{n} snapshots, {size} added", g.rows.length, { size: bytes(g.rows.reduce((a, s) => a + (s.stats?.newBytes ?? 0), 0), { plus: true }) })}</span></td></tr>
+        <tbody>${unreadableRows(bad)}${shown.map((g) => h`<tr class="day-row"><td colspan="12"><b>${dayTitle(g.key)}</b> <span class="muted">${new Date(g.key).toLocaleDateString(locale, { weekday: "short", month: "short", day: "numeric" })} · ${tn("{n} snapshot, {size} added", "{n} snapshots, {size} added", g.rows.length, { size: bytes(g.rows.reduce((a, s) => a + (s.stats?.newBytes ?? 0), 0), { plus: true }) })}</span></td></tr>
           ${g.rows.map(row)}`)}</tbody></table></div>`
       : h`<div class="empty-ok">${icon("info")}${all.length ? t("No snapshot matches these filters.") : t("No snapshots yet: they appear after the first backup.")}</div>`).s;
     el.querySelector("#more").innerHTML = rows.length
@@ -115,12 +208,27 @@ export async function page(el, _params, { session, navigate }) {
       c.closest("tr").classList.toggle("sel", c.checked);
       drawBulk();
     }));
-    el.querySelectorAll("[data-menu]").forEach((b) => (b.onclick = () => {
+    el.querySelectorAll("[data-go]").forEach((c) => (c.onclick = (e) => {
+      if (e.target.closest("button")) return;
+      const s = byKey(c.dataset.go);
+      navigate(`snapshots/${s.repo}/${s.id}`);
+    }));
+    el.querySelectorAll("[data-menu]").forEach((b) => (b.onclick = (e) => {
+      e.preventDefault();
       const s = byKey(b.dataset.menu);
       menu(b, [
         { label: t("Browse files"), icon: "folder-search", onClick: () => navigate(`snapshots/${s.repo}/${s.id}`) },
         { label: t("Restore…"), icon: "history", onClick: () => navigate(`snapshots/${s.repo}/${s.id}?restore=all`) },
-        ...(can(session, "admin") ? ["-", { label: t("Forget…"), icon: "x", danger: true, onClick: () => forget([s]) }] : []),
+        ...(damageOf(s) ? [{ label: t("Open check result"), icon: "shield", onClick: () => navigate(`repositories?check=${encodeURIComponent(s.repo)}`) }] : []),
+        ...(can(session, "admin") ? ["-", { label: t("Forget…"), icon: "trash-2", danger: true, onClick: () => forget([s]) }] : []),
+      ]);
+    }));
+    el.querySelectorAll("[data-umenu]").forEach((b) => (b.onclick = () => {
+      const u = unreadable().find((x) => `${x.repo}/${x.id}` === b.dataset.umenu);
+      menu(b, [
+        { label: t("Copy id"), icon: "copy", onClick: () => copyText(u.id) },
+        { label: t("Open check result"), icon: "shield", onClick: () => navigate(`repositories?check=${encodeURIComponent(u.repo)}`) },
+        ...(can(session, "admin") ? ["-", { label: t("Forget…"), icon: "trash-2", danger: true, onClick: () => forgetBad(u) }] : []),
       ]);
     }));
     drawBulk();
@@ -132,9 +240,10 @@ export async function page(el, _params, { session, navigate }) {
   function row(s) {
     const errs = s.stats?.errors ?? 0;
     const k = key(s);
-    return h`<tr class="click ${selected.has(k) ? "sel" : ""}" data-k="${k}">
+    const d = damageOf(s);
+    return h`<tr class="click ${selected.has(k) ? "sel" : ""} ${d ? "ln warn" : ""}" data-k="${k}">
       <td class="cb"><input type="checkbox" class="cbx" data-sel="${k}" ${selected.has(k) ? raw("checked") : ""} aria-label="${t("Select {id}", { id: s.id.slice(0, 8) })}" /></td>
-      <td>${errs ? h`<span class="badge warning"><span class="dot"></span>${tn("{n} error", "{n} errors", errs)}</span>` : h`<span class="badge ok"><span class="dot"></span>${t("OK")}</span>`}</td>
+      <td>${d ? h`<span class="badge warning"><span class="dot"></span>${t("Damaged")}</span>` : errs ? h`<span class="badge warning"><span class="dot"></span>${tn("{n} error", "{n} errors", errs)}</span>` : h`<span class="badge ok"><span class="dot"></span>${t("OK")}</span>`}</td>
       <td class="mono">${s.id.slice(0, 8)}</td>
       <td class="mono" title="${new Date(s.time).toLocaleString(locale)}">${clock(s.time)}</td>
       <td class="name">${s.source}</td>
@@ -144,7 +253,15 @@ export async function page(el, _params, { session, navigate }) {
       <td class="num">${bytes(s.stats?.bytes ?? null)}</td>
       <td class="num">${bytes(s.stats?.newBytes ?? null, { plus: true })}</td>
       <td class="num hide-phone">${duration(s.stats?.seconds)}</td>
-      <td style="width:44px"><button class="btn ghost icon sm" data-menu="${k}" aria-label="${t("Actions")}">${icon("ellipsis")}</button></td></tr>`;
+      <td style="width:44px"><button class="btn ghost icon sm" data-menu="${k}" aria-label="${t("Actions")}">${icon("ellipsis")}</button></td></tr>
+      ${d ? h`<tr class="click ln warn sub-row" data-k="${k}"><td class="cb"></td><td></td><td colspan="10">${damageLine(s, d)}</td></tr>` : ""}`;
+  }
+
+  async function forgetBad(u) {
+    if (!(await forgetUnreadable(u))) return;
+    await fetchAll();
+    toolbar();
+    draw();
   }
 
   function phoneCard(s) {
@@ -227,7 +344,8 @@ export async function page(el, _params, { session, navigate }) {
       for (const [repo, ids] of byRepo) n += (await api(`/api/repos/${encodeURIComponent(repo)}/forget`, { method: "POST", body: { ids } })).removed.length;
       toast(tn("{n} snapshot forgotten", "{n} snapshots forgotten", n), "ok");
       for (const s of list) selected.delete(key(s));
-      all = await api("/api/snapshots");
+      await fetchAll();
+      toolbar();
       draw();
     } catch (e) {
       toastError(e);
