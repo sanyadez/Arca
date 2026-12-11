@@ -435,8 +435,18 @@ export class Inbox {
     });
   }
 
+  /** On shutdown: unfinished uploads are recorded as interrupted (their links die with the process). */
   close() {
-    for (const p of this.pending.values()) clearTimeout(p.timer);
+    for (const p of this.pending.values()) {
+      clearTimeout(p.timer);
+      const s = this.svc.cfg.sources[p.source];
+      if (!s) continue;
+      const runId = this.svc.db.start("upload", s.repo, p.source, `mcp:${p.meta.agent}`);
+      this.svc.db.finish(runId, "interrupted", `${p.files.filter((f) => f.done).length} of ${p.files.length} files sent, then the server stopped`, {
+        details: { ...p.meta, received: p.files.reduce((n, f) => n + f.received, 0), paths: p.files.slice(0, 20).map((f) => f.path) },
+      });
+    }
+    this.pending.clear();
     for (const d of this.downloads.values()) clearTimeout(d.timer);
   }
 }
