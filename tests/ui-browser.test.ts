@@ -143,6 +143,37 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(browser.errors).toEqual([]);
   }, 120_000);
 
+  test("the ⋯ menu works from the keyboard and gives focus back", async () => {
+    await browser.viewport(1440, 900);
+    await browser.go("sources");
+    const r = await browser.eval(`(async () => {
+      const key = (k) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+      const b = document.querySelector("[data-menu]");
+      b.focus();
+      b.click();
+      const first = document.activeElement.textContent.trim();
+      key("ArrowDown");
+      const second = document.activeElement.textContent.trim();
+      key("End");
+      const last = document.activeElement.textContent.trim();
+      key("Escape");
+      return { first, second, last, open: !!document.querySelector(".menu"), back: document.activeElement === b };
+    })()`);
+    expect(r).toEqual({ first: "Back up now", second: "Edit", last: "Runs", open: false, back: true });
+  }, 60_000);
+
+  test("a table row opens with Enter", async () => {
+    await browser.go("sources");
+    const r = await browser.eval(`(async () => {
+      const row = document.querySelector("tr.click[data-name='broken']");
+      const tabbable = row.tabIndex === 0;
+      row.focus();
+      row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      return { tabbable, hash: location.hash };
+    })()`);
+    expect(r).toEqual({ tabbable: true, hash: "#/sources/broken" });
+  }, 60_000);
+
   test("a folder in the snapshot browser can be ticked", async () => {
     await browser.viewport(1440, 900);
     await browser.go(`snapshots/main/${snapId}`);
