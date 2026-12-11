@@ -31,11 +31,14 @@ setfacl -R -m u:arca-src:rX /srv/data
 setfacl -R -d -m u:arca-src:rX /srv/data   # and for new files
 ```
 
-Install the forced-command script (`arca-src.sh` is included in the release archive):
+Install the forced-command script. The Arca server serves it at `/arca-src.sh`; the web UI shows this command with
+the server's address and the script's sha256 filled in:
 
 ```sh
-install -m 755 arca-src.sh /usr/local/bin/arca-src
+f=$(mktemp) && curl -fsSL http://192.0.2.10:7350/arca-src.sh -o "$f" && echo "<sha256>  $f" | sha256sum -c && sudo install -m 755 "$f" /usr/local/bin/arca-src
 ```
+
+The script is also in the release archive (`install -m 755 arca-src.sh /usr/local/bin/arca-src`).
 
 Add the public key from step 1 to `~arca-src/.ssh/authorized_keys` **as a single line**:
 
@@ -43,7 +46,8 @@ Add the public key from step 1 to `~arca-src/.ssh/authorized_keys` **as a single
 restrict,from="192.0.2.10",command="/usr/local/bin/arca-src /srv/data" ssh-ed25519 AAAA… arca-src
 ```
 
-After `command=`, list the folders that may be read, separated by spaces (one or more).
+After `command=`, list the folders that may be read, separated by spaces (one or more). The same line can also allow
+database dumps and exact commands (`--dump postgres:<container>`, `--run '<command>'`): see [dumps.md](dumps.md).
 `restrict` disables the terminal and all forwarding, and `from=` allows connections only from the Arca server's address.
 
 **3. On the server**, accept the host key once and check:
@@ -80,3 +84,9 @@ SSH access with a shell will do. This is simpler for testing, but then the key h
   and should not be root or a member of broad groups.
 - Files the user cannot read end up in the snapshot's errors (status `warning`) rather than stopping it.
 - The snapshot records file ownership (uid/gid), so when restoring as root, ownership is restored.
+
+## Updating arca-src
+
+**Test connection** in the source wizard asks the script for its version. A script from before database dumps does not
+answer, and the wizard offers the install command above. The new script reads folders exactly as the old one, so
+existing folder sources keep working after the update.

@@ -5,6 +5,19 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ## Unreleased
 
+- Database dumps and hooks. A new source type, **command**, stores the output of a command as one file of the snapshot:
+  presets for PostgreSQL (`pg_dump --no-owner`, or `pg_dumpall`), MySQL / MariaDB, SQLite and a custom command line. It
+  runs on the server, over SSH through `arca-src` (in a Docker container or on the host) or on a client. A non-zero
+  exit, too little output, a missing closing line (a cut-off dump, even with exit 0) or the time limit fail the run
+  with no snapshot. A password is kept in a 600 file and passed only in an environment variable (over SSH, on stdin).
+  Any source except an inbox can have **before** and **after** commands with time limits; after runs also after a
+  failure, and when it fails the run is a warning with an "After command failed" notification and a button to run it
+  again. `arca-src` 2 allows dumps by pattern (`--dump postgres:<container>`, `mysql:@host`, `sqlite:<path>`) and exact
+  commands (`--run`); the server serves it at `/arca-src.sh` with a sha256-checked install command, and Test connection
+  tells an old script apart. Clients allow commands in `client.json` (`allowDumps`, `allowCommands`). Web UI: the
+  wizard with presets, container list, test run and the `authorized_keys` line; a run page with stages; a dump
+  snapshot page with Load it back and a raw download. See [docs/dumps.md](docs/dumps.md).
+
 - Web UI: one dropdown in place of the browser's `<select>` everywhere (Snapshots filters, the source wizard, token
   expiry, the language, notification options). It looks the same in light and dark, opens in the page's top layer
   (a dialog does not clip it), flips above its button when there is no room below, searches long lists, shows meta

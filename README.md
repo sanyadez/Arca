@@ -40,6 +40,12 @@ Debian or Ubuntu. The key can be tied to a forced command that only allows readi
 there is a client: the same binary as a small service that calls the server, encrypts on the machine and can only add
 to the repository, never delete: [docs/clients.md](docs/clients.md).
 
+**Can it back up databases?**
+Yes, as dumps. A command source stores the output of `pg_dump`, `mariadb-dump`, `sqlite3 .dump` or any command of
+your own as one file of the snapshot, run on the server, over SSH (in a Docker container or on the host) or on a client.
+A dump that fails, is empty or is cut off makes no snapshot. Any source can also run commands before and after its
+backup, for example to stop an app while its folder is copied: [docs/dumps.md](docs/dumps.md).
+
 **What if the server itself is gone?**
 `arca-restore` is a separate binary in every release. Give it the repository address and the password, and
 it lists snapshots and restores them, with no server, config or database. It only reads the storage, so a
