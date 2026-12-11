@@ -155,6 +155,17 @@ export const TOOLS: Tool[] = [
     inputSchema: obj({ repo: str("Repository"), readData: { type: "number" }, ...waitProps }, ["repo"]),
     run: async (svc, a, who) => waitRun(svc, svc.runCheck(a.repo, `mcp:${who.name}`, a.readData), a.wait, a.timeoutSec),
   },
+  {
+    name: "repo_integrity",
+    description:
+      "What the last check of a repository found: each problem (missing or damaged pack, unreadable snapshot, blobs not in the index…) with the snapshots and files it reaches and whether it is resolved, the steps to take in order (forget, repair-index, back up, check again) and whether prune is paused. Null if never checked.",
+    scope: "read",
+    inputSchema: obj({ repo: str("Repository") }, ["repo"]),
+    run: async (svc, a) => {
+      if (!svc.cfg.repos[a.repo]) throw new Error(`Unknown repository: ${a.repo}`);
+      return svc.integrityOf(a.repo);
+    },
+  },
 ];
 
 export function allowed(who: TokenConf, scope: Scope) {
@@ -188,7 +199,7 @@ async function handleOne(svc: Service, who: TokenConf, m: RpcReq): Promise<unkno
         instructions:
           "Arca: encrypted, deduplicated backups of server directories. " +
           "sources_list — what is backed up; backup_run — run now; snapshots_list/snapshot_ls — browse backups; " +
-          "snapshot_restore — restore into a new directory on the server (overwrites nothing); problems_list — what is failing now.",
+          "snapshot_restore — restore into a new directory on the server (overwrites nothing); problems_list — what is failing now; repo_integrity — what the last check found and what to do.",
       });
     }
     case "ping":

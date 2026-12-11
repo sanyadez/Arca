@@ -108,10 +108,10 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
     "POST",
     "/api/repos/:name/forget",
     "admin",
-    async (s, p, r) => {
+    async (s, p, r, w) => {
       const b = await jsonBody(r);
       if (!Array.isArray(b.ids) || b.ids.length === 0) throw new HttpError(400, "ids: a list of snapshot ids is required");
-      return s.forgetSnapshots(p.name!, b.ids.map(String));
+      return s.forgetSnapshots(p.name!, b.ids.map(String), by(w));
     },
   ],
   ["POST", "/api/sources/:name/backup", "backup", async (s, p, _r, w, u) => waitParam(u, s.runBackup(p.name!, by(w)))],
@@ -174,6 +174,8 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
     "backup",
     async (s, p, r, w, u) => waitParam(u, s.runCheck(p.name!, by(w), (await jsonBody(r)).readData)),
   ],
+  ["POST", "/api/repos/:name/repair-index", "admin", async (s, p, r, w, u) => waitParam(u, s.runRepair(p.name!, by(w), !!(await jsonBody(r)).dryRun))],
+  ["GET", "/api/integrity", "read", async (s, _p, _r, w) => (ownerFilter(w) ? {} : s.integrity())],
   ["POST", "/api/repos/:name/prune", "admin", async (s, p, _r, w, u) => waitParam(u, s.runPrune(p.name!, by(w)))],
 ];
 

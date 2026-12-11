@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Cron } from "../src/server/cron";
 import { validateConfig, type Config } from "../src/server/config";
@@ -215,8 +215,84 @@ describe("service: a damaged snapshot file", () => {
       expect(c.status).toBe("error");
       expect(c.summary).toContain(`snapshots/${bad}`);
       expect(c.summary).toContain("all zeros");
+      // The snapshot list learns about it, with the file's size; prune waits for a clean check.
+      const marks = (await call(svc, "GET", "/api/integrity")).main;
+      expect(marks.unreadable).toEqual([{ id: bad, reason: expect.stringContaining("all zeros"), size: expect.any(Number), wrongKey: false }]);
+      expect(marks.prunePaused).toBe(true);
+      const pr = await call(svc, "POST", "/api/repos/main/prune?wait=1");
+      expect(pr.status).toBe("error");
+      expect(pr.summary).toContain("Prune is paused until a clean check");
+      let v = (await call(svc, "GET", "/api/overview")).repos[0].integrity;
+      expect(v.steps.map((x: any) => x.id)).toEqual(["forget", "check"]);
+      expect(v.problems[0]).toMatchObject({ kind: "snapshot-unreadable", snapshot: bad, resolved: null });
+
       expect((await call(svc, "POST", "/api/repos/main/forget", { ids: [bad.slice(0, 8)] })).removed).toEqual([bad]);
+      v = (await call(svc, "GET", "/api/overview")).repos[0].integrity;
+      expect(v.steps[0].done).toMatchObject({ by: "api:admin" });
+      expect(v.problems[0].resolved).toMatchObject({ how: "forgotten", by: "api:admin" });
+      expect((await call(svc, "GET", "/api/integrity")).main.unreadable).toEqual([]);
       expect((await call(svc, "POST", "/api/sources/test/backup?wait=1")).status).toBe("ok");
+      expect((await call(svc, "POST", "/api/repos/main/check?wait=1")).status).toBe("ok");
+      expect((await call(svc, "POST", "/api/repos/main/prune?wait=1")).status).toBe("ok");
+    } finally {
+      await svc.stop();
+    }
+  });
+
+  test("a missing pack: check lists what it takes, repair-index, a backup heals it, then prune runs again", async () => {
+    const root = await tmp("arca-test-srv-pack-");
+    const src = join(root, "src");
+    await makeTree(src);
+    await Repository.init(new LocalBackend(join(root, "repo")), "srv-pass", { kdf: FAST_KDF, chunker: SMALL_CHUNKER });
+    await writeFile(join(root, "pass"), "srv-pass\n");
+    const cfg = validateConfig(
+      {
+        dataDir: join(root, "data"),
+        tokens: [{ name: "admin", sha256: hashToken("adm"), scopes: ["admin"] }],
+        repos: { main: { url: join(root, "repo"), passwordFile: join(root, "pass"), prune: "", check: "" } },
+        sources: { test: { path: src, repo: "main" } },
+      },
+      root,
+    );
+    const svc = new Service(cfg, () => {}, new RunsDb(":memory:"));
+    const call = async (method: string, path: string, body?: unknown) => {
+      const r = await makeHandler(svc)(
+        new Request(`http://x${path}`, { method, headers: { authorization: "Bearer adm", "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }),
+      );
+      return (await r.json()) as any;
+    };
+    try {
+      const snap = (await call("POST", "/api/sources/test/backup?wait=1")).snapshot as string;
+      const repo = await svc.repo("main");
+      await repo.loadIndex();
+      const pack = [...repo.entries()].find(([, e]) => e.type === "data")![1].pack;
+      await rm(join(root, "repo", "data", pack.slice(0, 2), pack));
+
+      const c = await call("POST", "/api/repos/main/check?wait=1");
+      expect(c.status).toBe("error");
+      expect(c.details.problems[0]).toMatchObject({ kind: "pack-missing", pack, affected: [expect.objectContaining({ snapshot: snap, source: "test" })] });
+      let v = (await call("GET", "/api/overview")).repos[0].integrity;
+      expect(v.steps.map((x: any) => [x.id, x.sources ?? null, !!x.done])).toEqual([["repair", null, false], ["backup", ["test"], false], ["check", null, false]]);
+      expect((await call("GET", "/api/integrity")).main.damaged[snap].files).toBeGreaterThan(0);
+
+      const dry = await call("POST", "/api/repos/main/repair-index?wait=1", { dryRun: true });
+      expect(dry.summary).toStartWith("Would drop");
+      v = (await call("GET", "/api/overview")).repos[0].integrity;
+      expect(v.steps[0].done).toBeNull(); // a dry run is not the step
+      const rep = await call("POST", "/api/repos/main/repair-index?wait=1");
+      expect(rep).toMatchObject({ kind: "repair", status: "ok" });
+      expect(rep.summary).toContain("1 missing pack");
+      v = (await call("GET", "/api/overview")).repos[0].integrity;
+      expect(v.steps[0].done).toMatchObject({ by: "api:admin" });
+      expect(v.steps[1].done).toBeNull();
+
+      expect((await call("POST", "/api/sources/test/backup?wait=1")).status).toBe("ok");
+      v = (await call("GET", "/api/overview")).repos[0].integrity;
+      expect(v.steps[1].done).toBeTruthy();
+      expect(v.problems[0].resolved).toMatchObject({ how: "backed-up" });
+      expect((await call("GET", "/api/integrity")).main.damaged).toEqual({});
+      expect((await call("POST", "/api/repos/main/check?wait=1", { readData: 1 })).status).toBe("ok");
+      expect((await call("POST", "/api/repos/main/prune?wait=1")).status).toBe("ok");
     } finally {
       await svc.stop();
     }

@@ -8,7 +8,8 @@ import { openBackend } from "../backends";
 import { Repository, type Snapshot } from "../core/repo";
 import { backup } from "../core/backup";
 import { restore } from "../core/restore";
-import { check, forget, prune } from "../core/maintenance";
+import { check, forget, prune, repairIndex } from "../core/maintenance";
+import { integrityView, loadCheck, noteForgotten, noteRepaired, prunePause, saveCheck, snapshotMarks } from "./integrity";
 import { withLock } from "../core/lock";
 import { findNode, walkTree, type ListedNode } from "../core/tree";
 import { isEmptyPolicy, applyRetention } from "../core/retention";
@@ -111,7 +112,8 @@ export class Service {
     source: string | null,
     trigger: string,
     fn: (r: Repository, ctl: JobControl, runId: number) => Promise<{
-      status?: "ok" | "warning";
+      /** "error": the job ran to the end and found problems (a check); its details are kept. */
+      status?: "ok" | "warning" | "error";
       summary: string;
       snapshot?: string;
       details?: unknown;
@@ -136,7 +138,7 @@ export class Service {
         const res = await fn(r, ctl, runId);
         live.addLog("run", `Finished: ${res.summary}`);
         this.db.finish(runId, res.status ?? "ok", res.summary, { ...res, details: { ...(res.details as object), log: live.log.slice(-300) } });
-        this.log(`${res.status === "warning" ? "WARNING" : "ok"}: ${label}: ${res.summary}`);
+        this.log(`${res.status === "warning" ? "WARNING" : res.status === "error" ? "ERROR" : "ok"}: ${label}: ${res.summary}`);
       } catch (e: any) {
         const cancelled = e?.name === "AbortError";
         const msg = cancelled ? cancelSummary(live) : (e?.message ?? String(e));
@@ -217,6 +219,9 @@ export class Service {
 
   runPrune(repoName: string, trigger: string) {
     return this.enqueue("prune", repoName, null, trigger, async (repo) => {
+      // With data missing or damaged, prune could repack or drop what is still needed: wait for a clean check.
+      const paused = prunePause(this.db, repoName);
+      if (paused) throw new Error(paused);
       await repo.reloadIndex();
       const p = await withLock(repo, true, "prune", () => prune(repo));
       return { summary: `${formatBytes(p.bytesFreed)} freed (${p.packsDeleted} packs deleted, ${p.packsRepacked} repacked)`, details: p };
@@ -225,16 +230,28 @@ export class Service {
 
   runCheck(repoName: string, trigger: string, readData?: number) {
     const share = readData ?? this.cfg.repos[repoName]?.checkReadData ?? 0.05;
-    return this.enqueue("check", repoName, null, trigger, async (repo) => {
+    return this.enqueue("check", repoName, null, trigger, async (repo, _ctl, runId) => {
       await repo.reloadIndex();
       const c = await withLock(repo, false, "check", () => check(repo, { readData: share }));
-      if (c.errors.length) throw new Error(`errors found: ${c.errors.length}; first: ${c.errors[0]}`);
-      return {
-        status: c.warnings.length ? "warning" : "ok",
-        summary: `${share >= 1 ? "read all data" : share > 0 ? `read ${Math.round(share * 100)}% of data` : "structure only"}, 0 errors` +
-          (c.warnings.length ? ` · ${c.warnings.length} warning${c.warnings.length === 1 ? "" : "s"}` : ""),
-        details: c,
-      };
+      saveCheck(this.db, repoName, runId, share, c);
+      const read = share >= 1 ? "read all data" : share > 0 ? `read ${Math.round(share * 100)}% of data` : "structure only";
+      const n = (k: number, w: string) => `${k} ${w}${k === 1 ? "" : "s"}`;
+      const summary = `${read}, ${n(c.errors.length, "error")}` + (c.warnings.length ? ` · ${n(c.warnings.length, "warning")}` : "") + (c.errors.length ? `; first: ${c.errors[0]}` : "");
+      // The run keeps a short version; the full result is kept with the repository (integrity).
+      const details = { ...c, badBlobs: c.badBlobs.length, problems: c.problems.map((p) => ({ ...p, affected: p.affected.slice(0, 10) })) };
+      return { status: c.errors.length ? "error" : c.warnings.length ? "warning" : "ok", summary, details };
+    });
+  }
+
+  /** Drop index entries for the data the last check found missing or damaged, so the next backups upload it again. */
+  runRepair(repoName: string, trigger: string, dryRun = false) {
+    return this.enqueue("repair", repoName, null, trigger, async (repo, _ctl, runId) => {
+      await repo.reloadIndex();
+      const bad = loadCheck(this.db, repoName)?.result.badBlobs ?? [];
+      const r = await withLock(repo, true, "repair", () => repairIndex(repo, { badBlobs: bad, dryRun }));
+      if (!dryRun) noteRepaired(this.db, repoName, runId, trigger, r);
+      const what = `${r.dropped} index entr${r.dropped === 1 ? "y" : "ies"} (${r.missingPacks.length} missing pack${r.missingPacks.length === 1 ? "" : "s"}, ${r.damagedBlobs} damaged blob${r.damagedBlobs === 1 ? "" : "s"})`;
+      return { summary: dryRun ? `Would drop ${what}` : r.dropped ? `Dropped ${what}; the next backups upload that data again` : "Nothing to repair: the index matches the storage", details: r };
     });
   }
 
@@ -278,8 +295,18 @@ export class Service {
     });
   }
 
+  /** The last check of one repository, its problems and steps. */
+  integrityOf(repo: string) {
+    return integrityView(this.db, repo, Object.keys(this.cfg.sources));
+  }
+
+  /** Per repository: unreadable snapshots and snapshots with damaged files, from the last check. */
+  integrity() {
+    return snapshotMarks(this.db, Object.keys(this.cfg.repos), Object.keys(this.cfg.sources));
+  }
+
   /** Remove snapshots (admin). Their data is freed by the next prune. */
-  async forgetSnapshots(repoName: string, ids: string[]) {
+  async forgetSnapshots(repoName: string, ids: string[], by = "api") {
     const repo = await this.repo(repoName);
     let full: string[];
     try {
@@ -291,6 +318,7 @@ export class Service {
       for (const id of full) await repo.deleteSnapshot(id);
     });
     this.log(`forgot ${full.length} snapshot(s) in ${repoName}`);
+    noteForgotten(this.db, repoName, full, by);
     void this.computeRepoStats(repoName).catch(() => {});
     return { removed: full };
   }
@@ -537,6 +565,7 @@ export class Service {
         schedules: { check: r.check ?? DEFAULT_CHECK, prune: r.prune ?? DEFAULT_PRUNE, checkReadData: r.checkReadData ?? 0.05 },
         stats: this.repoStats(name),
         lastCheck: check && { id: check.id, status: check.status, finished: check.finished, summary: check.summary },
+        integrity: integrityView(this.db, name, Object.keys(this.cfg.sources)),
       };
     });
     const attention = [

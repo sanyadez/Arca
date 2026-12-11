@@ -186,7 +186,7 @@ export class Notifier {
       ? `Backup of ${run.source}`
       : run.kind === "restore"
         ? `Restore from ${run.repo}`
-        : `${run.kind === "check" ? "Check" : "Prune"} of repository ${run.repo}`;
+        : `${run.kind === "check" ? "Check" : run.kind === "repair" ? "Index repair" : "Prune"} of repository ${run.repo}`;
     if (run.kind === "restore") {
       // A restore is a one-off: no state, no "works again".
       if (run.status === "error") this.emit(event, this.msg(event, "error", `${what} failed`, String(run.summary ?? ""), { subject, runId: run.id }));
