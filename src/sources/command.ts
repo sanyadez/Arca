@@ -67,6 +67,9 @@ export interface Hooks {
 
 export const COMMAND_DEFAULTS = { timeoutSec: 3600, minBytes: 1024 };
 export const HOOK_TIMEOUT = 600;
+/** The oldest arca-src the server works with for commands: 2 compared allowed commands with grep (a line break in a
+ *  request let a second command through), 3 compares them as strings and refuses multi-line requests. */
+export const ARCA_SRC_MIN = 3;
 
 const CONTAINER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 /** Database and user names: nothing that starts with "-", no spaces, quotes, "=", "/" or ":" (pg_dump -d takes connection strings). */
@@ -247,7 +250,7 @@ export class LocalRunner implements Runner {
 
   async dump(c: DumpSpec, password?: string) {
     checkDumpSpec(c);
-    if (c.preset === "custom") return this.run(c.command!);
+    if (c.preset === "custom") return this.run(c.command!.trim());
     const tool = c.preset === "mysql" ? await mysqlTool(c, async (a) => Bun.spawn(a, { stdout: "ignore", stderr: "ignore" }).exited) : undefined;
     const env: Record<string, string> = { ...(process.env as Record<string, string>) };
     if (password) env[c.preset === "postgres" ? "PGPASSWORD" : "MYSQL_PWD"] = password;
@@ -350,11 +353,13 @@ export class SshRunner implements Runner {
     return { code, out, err: err.trim() };
   }
 
-  /** "ok" with what arca-src can do, "old" for a script without the version request, or the connection error. */
-  async version(): Promise<{ state: "ok"; version: string; features: string[] } | { state: "old" } | { state: "error"; error: string }> {
+  /** "ok" with what arca-src can do, "old" for a script without the version request or older than ARCA_SRC_MIN,
+   *  or the connection error. */
+  async version(): Promise<{ state: "ok"; version: string; features: string[] } | { state: "old"; version?: string } | { state: "error"; error: string }> {
     const r = await this.ask("arca-src version");
     if (r.code === 0 && r.out.startsWith("arca-src ")) {
       const [, version = "", ...features] = r.out.trim().split(/\s+/);
+      if (!(Number(version) >= ARCA_SRC_MIN)) return { state: "old", version };
       return { state: "ok", version, features };
     }
     if (r.code === 2 && /arca-src: command not allowed/.test(r.err)) return { state: "old" };
@@ -641,7 +646,7 @@ export async function runHook(runner: Runner, stage: "before" | "after", h: Hook
 }
 
 /** One step of a backup run: a hook, or the backup itself. */
-export type Stage = (HookResult & { retry?: boolean }) | { stage: "backup"; status: "ok" | "warning" | "error" | "interrupted"; startedAt: string; durationMs: number; error?: string };
+export type Stage = (HookResult & { retry?: boolean }) | { stage: "backup"; status: "ok" | "warning" | "error" | "interrupted"; startedAt: string; durationMs: number; error?: string; summary?: string };
 
 export function checkHooks(h: Hooks) {
   for (const [k, v] of Object.entries(h)) {

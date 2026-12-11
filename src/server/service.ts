@@ -204,7 +204,7 @@ export class Service {
       try {
         if (stop) throw new Error(stop);
         res = await this.backupOnce(sourceName, s, repo, ctl, runId, trigger);
-        stages.push({ stage: "backup", status: res.status === "warning" ? "warning" : "ok", startedAt: new Date(t0).toISOString(), durationMs: Date.now() - t0 });
+        stages.push({ stage: "backup", status: res.status === "warning" ? "warning" : "ok", startedAt: new Date(t0).toISOString(), durationMs: Date.now() - t0, summary: res.summary });
       } catch (e: any) {
         failure = e;
         if (!stop) stages.push({ stage: "backup", status: e?.name === "AbortError" ? "interrupted" : "error", startedAt: new Date(t0).toISOString(), durationMs: Date.now() - t0, error: e?.message ?? String(e) });

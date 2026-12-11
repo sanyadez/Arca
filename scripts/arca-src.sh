@@ -25,11 +25,18 @@
 #   arca-src defaults <container>          its POSTGRES_DB / POSTGRES_USER (or MySQL / MariaDB) variables only
 # Everything else is rejected with exit code 2.
 set -eu
-VERSION=2
+VERSION=3
+# The checks below compare bytes: character ranges must not depend on the locale. The caller's locale is given back
+# to the commands that are run (own_locale).
+if [ "${LC_ALL+set}" = set ]; then caller_lc_all=$LC_ALL; caller_lc_set=1; else caller_lc_all=; caller_lc_set=; fi
+LC_ALL=C
+export LC_ALL
+own_locale() { if [ -n "$caller_lc_set" ]; then LC_ALL=$caller_lc_all; export LC_ALL; else unset LC_ALL; fi; }
 die() { echo "arca-src: $*" >&2; exit 2; }
 deny() { echo "arca-src: $*" >&2; exit 3; }
 NL='
 '
+CR=$(printf '\r')
 
 dumps=
 runs=
@@ -48,16 +55,32 @@ if [ "$cmd" = "arca-src version" ]; then
   exit 0
 fi
 [ -n "$dumps$runs$dirs" ] || die "nothing is allowed (give directories, --dump or --run in authorized_keys)"
+# A request is one line: a line break could carry a second request or command.
+case "$cmd" in *"$NL"* | *"$CR"*) die "invalid request" ;; esac
 
-# base64url → text; fails on anything else
+# base64url → one line of text; fails on anything else. "$(…)" drops trailing line breaks and the shell drops NUL
+# bytes, so the text is encoded back and must give the same string: what is checked is exactly what was sent.
 unb64() {
   e=$1
   case "$e" in "" | *[!A-Za-z0-9_-]*) return 1 ;; esac
-  while [ $(( ${#e} % 4 )) -ne 0 ]; do e="$e="; done
-  printf '%s' "$e" | tr '_-' '/+' | base64 -d
+  p=$e
+  while [ $(( ${#p} % 4 )) -ne 0 ]; do p="$p="; done
+  { t=$(printf '%s' "$p" | tr '_-' '/+' | base64 -d); } 2>/dev/null || return 1
+  case "$t" in "" | *"$NL"* | *"$CR"*) return 1 ;; esac
+  [ "$(printf '%s' "$t" | base64 | tr -d '\n=' | tr '/+' '_-')" = "$e" ] || return 1
+  printf '%s' "$t"
 }
-# Is $1 one of the lines of $2, exactly?
-allowed_in() { [ -n "$1" ] && printf '%s' "$2" | grep -Fxq -- "$1"; }
+# Is $1 exactly one of the lines of $2? Compared as strings, never as patterns.
+allowed_in() {
+  [ -n "$1" ] || return 1
+  rest=$2
+  while [ -n "$rest" ]; do
+    line=${rest%%"$NL"*}
+    case "$rest" in *"$NL"*) rest=${rest#*"$NL"} ;; *) rest= ;; esac
+    [ "$line" = "$1" ] && return 0
+  done
+  return 1
+}
 valid_container() { case "$1" in "" | [!A-Za-z0-9]* | *[!A-Za-z0-9_.-]*) return 1 ;; esac; [ ${#1} -le 128 ]; }
 valid_name() { case "$1" in "" | [!A-Za-z0-9_]* | *[!A-Za-z0-9_.-]*) return 1 ;; esac; [ ${#1} -le 63 ]; }
 # A dump target from a request: sqlite paths come in base64url.
@@ -74,6 +97,7 @@ target_of() {
   esac
 }
 shell_exec() {
+  own_locale
   if command -v bash >/dev/null 2>&1; then exec bash -o pipefail -c "$1"; else exec sh -c "$1"; fi
 }
 
@@ -134,6 +158,7 @@ case "$cmd" in
     case "$t" in
       sqlite:*)
         [ -z "$db$user$all$pw" ] || die "sqlite takes no parameters"
+        own_locale
         exec sqlite3 -readonly "${t#sqlite:}" .dump ;;
     esac
     [ -n "$user" ] || die "user is required"
@@ -152,6 +177,7 @@ case "$cmd" in
       set -- "$tool" --single-transaction --quick --routines --skip-dump-date -u "$user"
       if [ -n "$all" ]; then set -- "$@" --all-databases; else set -- "$@" "$db"; fi
     fi
+    own_locale
     if [ -n "$pw" ]; then export "$var=$pw"; fi
     if [ "$c" != "@host" ]; then
       if [ -n "$pw" ]; then set -- docker exec -e "$var" "$c" "$@"; else set -- docker exec "$c" "$@"; fi

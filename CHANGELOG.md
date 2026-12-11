@@ -12,9 +12,10 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
   with no snapshot. A password is kept in a 600 file and passed only in an environment variable (over SSH, on stdin).
   Any source except an inbox can have **before** and **after** commands with time limits; after runs also after a
   failure, and when it fails the run is a warning with an "After command failed" notification and a button to run it
-  again. `arca-src` 2 allows dumps by pattern (`--dump postgres:<container>`, `mysql:@host`, `sqlite:<path>`) and exact
+  again. `arca-src` 3 allows dumps by pattern (`--dump postgres:<container>`, `mysql:@host`, `sqlite:<path>`) and exact
   commands (`--run`); the server serves it at `/arca-src.sh` with a sha256-checked install command, and Test connection
-  tells an old script apart. Clients allow commands in `client.json` (`allowDumps`, `allowCommands`). Web UI: the
+  tells an old script apart (including version 2 from a dev build, which let a request with a line break run a second
+  command: update it). Clients allow commands in `client.json` (`allowDumps`, `allowCommands`). Web UI: the
   wizard with presets, container list, test run and the `authorized_keys` line; a run page with stages; a dump
   snapshot page with Load it back and a raw download. See [docs/dumps.md](docs/dumps.md).
 

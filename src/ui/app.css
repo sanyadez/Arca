@@ -1023,7 +1023,7 @@ table.t tr.click:focus-visible td { background: var(--surface-2); }
 .stage-top .grow { flex: 1; }
 .stage-cmd > span:last-child { white-space: nowrap; flex: none; }
 .stage-cmd { display: flex; gap: 12px; justify-content: space-between; align-items: baseline; }
-.stage-cmd .mono { min-width: 0; word-break: break-all; }
+.stage-cmd .mono { min-width: 0; overflow-wrap: anywhere; }
 .bad-text { color: var(--danger); }
 .after-step { display: grid; grid-template-columns: minmax(160px, auto) minmax(0, 1fr) auto; gap: 12px; align-items: center; }
 @media (max-width: 767px) {

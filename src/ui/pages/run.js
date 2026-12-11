@@ -194,7 +194,7 @@ export async function page(el, { id }, { session }) {
             <div class="stage-top"><b>${label[x.stage] ?? x.stage}${x.retry ? h` <span class="muted small">${t("run again")}</span>` : ""}</b>${badge(ok ? "ok" : bad ? (x.stage === "backup" ? "error" : "failed") : x.status)}
               <span class="grow"></span><span class="mono small muted">${clock(x.startedAt)}:${new Date(x.startedAt).getSeconds().toString().padStart(2, "0")}</span><span class="mono small" style="min-width:44px;text-align:right">${duration(Math.max(1, Math.round(x.durationMs / 1000)))}</span></div>
             ${x.command ? h`<div class="stage-cmd"><span class="mono small"><span class="muted">$</span> ${x.command}</span><span class="small ${x.exitCode ? "bad-text" : "muted"}">${x.timedOut ? t("timed out") : x.exitCode === null || x.exitCode === undefined ? "" : t("exit code {n}", { n: x.exitCode })}</span></div>` : ""}
-            ${x.stage === "backup" ? h`<div class="small">${x.error ?? (state.run.details?.afterFailed ? String(state.run.summary ?? "").split(" · ").slice(1).join(" · ") : state.run.summary) ?? ""}</div>` : x.output ? h`<pre class="code pre">${x.output}</pre>` : x.error ? h`<div class="small bad-text">${x.error}</div>` : ""}
+            ${x.stage === "backup" ? h`<div class="small">${x.error ?? x.summary ?? (state.run.details?.afterFailed ? String(state.run.summary ?? "").split(" · ").slice(1).join(" · ") : state.run.summary) ?? ""}</div>` : x.output ? h`<pre class="code pre">${x.output}</pre>` : x.error ? h`<div class="small bad-text">${x.error}</div>` : ""}
           </div></div>`;
       })}</div>`.s;
   }

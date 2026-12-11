@@ -17,6 +17,7 @@ import {
   LocalRunner,
   SshRunner,
   arcaSrcDumpRequest,
+  ARCA_SRC_MIN,
   checkDumpSpec,
   commandText,
   customWarnings,
@@ -171,7 +172,7 @@ describe("commands through arca-src", () => {
   test("version, dump by pattern, exact commands, refusals", async () => {
     const ssh = await fakeSsh("ssh-a", ["--dump", "postgres:@host", "--dump", `sqlite:${db}`, "--run", "echo before $ARCA_SOURCE", "/srv"]);
     const r = new SshRunner({ user: "arca-src", host: "h" }, [ssh]);
-    expect(await r.version()).toMatchObject({ state: "ok", version: "2" });
+    expect(await r.version()).toMatchObject({ state: "ok", version: "3" });
 
     const pg = await testCommand(r, { preset: "postgres", container: "@host", db: "app", user: "app" }, "pw");
     expect(pg).toMatchObject({ exitCode: 0, complete: true, error: null });
@@ -211,10 +212,85 @@ describe("commands through arca-src", () => {
     await writeFile(old, `#!/bin/sh\necho "arca-src: command not allowed" >&2\nexit 2\n`);
     await chmod(old, 0o755);
     expect(await new SshRunner({ host: "h" }, [old]).version()).toEqual({ state: "old" });
+    // Version 2 knows commands but let a multi-line request through: it counts as old too.
+    const v2 = join(dir, "ssh-v2");
+    await writeFile(v2, `#!/bin/sh\necho "arca-src 2 list read dump run check containers defaults"\n`);
+    await chmod(v2, 0o755);
+    expect(await new SshRunner({ host: "h" }, [v2]).version()).toEqual({ state: "old", version: "2" });
+    expect(Number(/^VERSION=(\d+)/m.exec(await Bun.file(SCRIPT).text())![1])).toBe(ARCA_SRC_MIN);
     const broken = join(dir, "ssh-broken");
     await writeFile(broken, `#!/bin/sh\necho "ssh: connect to host h port 22: Connection refused" >&2\nexit 255\n`);
     await chmod(broken, 0o755);
     expect(await new SshRunner({ host: "h" }, [broken]).version()).toMatchObject({ state: "error", error: expect.stringContaining("refused") });
+  });
+});
+
+describe("arca-src allow lists cannot be bypassed", () => {
+  const b64 = (s: string | Uint8Array) => Buffer.from(s).toString("base64url");
+  const shells = ["dash", "bash"].filter((x) => Bun.which(x));
+  // Text that is the allowed line plus something else: the something else must never run, under any shell.
+  const tricks = (ok: string, bad: string): [string, string][] => [
+    ["line break inside", `${ok}\n${bad}`],
+    ["line break at the start", `\n${ok}`],
+    ["line break at the end", `${ok}\n`],
+    ["empty line", ""],
+    ["CR", `${ok}\r`],
+    ["CR then a command", `${ok}\r\n${bad}`],
+  ];
+  const nul = (ok: string, bad: string) => b64(Buffer.concat([Buffer.from(ok), Buffer.from([0]), Buffer.from(bad)]));
+  const exec = async (shell: string, args: string[], cmd: string) => {
+    const p = Bun.spawn([shell, SCRIPT, ...args], { env: { ...process.env, SSH_ORIGINAL_COMMAND: cmd }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    return { code: await p.exited, out: await new Response(p.stdout).text(), err: await new Response(p.stderr).text() };
+  };
+
+  for (const shell of shells) {
+    test(`run and check run take exactly one allowed line (${shell})`, async () => {
+      const mark = join(dir, `pwned-${shell}`);
+      const ok = "echo allowed";
+      const bad = `touch ${mark}`;
+      const args = ["--run", ok];
+      expect((await exec(shell, args, `arca-src run ${b64(ok)}`)).out.trim()).toBe("allowed");
+      expect((await exec(shell, args, `arca-src check run ${b64(ok)}`)).code).toBe(0);
+      const encoded = [...tricks(ok, bad).map(([, t]) => b64(t)), nul(ok, bad), b64(ok) + "AA", b64(ok).slice(0, -1) + "x"];
+      for (const e of encoded) {
+        for (const req of ["run", "check run"]) {
+          const r = await exec(shell, args, `arca-src ${req} ${e}`);
+          expect([req, e, r.code === 0]).toEqual([req, e, false]);
+          expect(r.out).toBe("");
+        }
+      }
+      // A line break in the request itself, around a valid one.
+      for (const req of [`arca-src run ${b64(ok)}\n${bad}`, `arca-src check run ${b64(ok)}\r`]) expect((await exec(shell, args, req)).code).toBe(2);
+      // An allowed line that is a prefix or a grep pattern of another: still exact.
+      expect((await exec(shell, ["--run", "echo .*"], `arca-src run ${b64("echo allowed")}`)).code).toBe(2);
+      expect((await exec(shell, ["--run", "echo allowed extra"], `arca-src run ${b64(ok)}`)).code).toBe(2);
+      expect(await Bun.file(mark).exists()).toBe(false);
+    });
+
+    test(`sqlite paths and folders take one line too (${shell})`, async () => {
+      const db = join(dir, "allowed.db");
+      const args = ["--dump", `sqlite:${db}`, dir];
+      for (const [name, t] of tricks(db, "/etc/passwd")) {
+        for (const req of [`arca-src dump sqlite:${b64(t)}`, `arca-src check dump sqlite:${b64(t)}`]) {
+          const r = await exec(shell, args, req);
+          expect([name, req, r.code]).toEqual([name, req, 2]);
+        }
+      }
+      expect((await exec(shell, args, `arca-src check dump sqlite:${nul(db, "x")}`)).code).toBe(2);
+      expect((await exec(shell, args, `arca-src check dump sqlite:${b64(db)}`)).code).toBe(0);
+      for (const t of [`${dir}\n/etc`, `${dir}\n`, `${dir}\r`, ""]) expect((await exec(shell, args, `arca-src list ${b64(t)}`)).code).toBe(2);
+      expect((await exec(shell, args, `arca-src list ${nul(dir, "/etc")}`)).code).toBe(2);
+      expect((await exec(shell, args, `arca-src list ${b64(dir)}`)).code).toBe(0);
+      // dump parameters: a line break in the request is refused before anything is parsed.
+      expect((await exec(shell, ["--dump", "postgres:@host"], "arca-src dump postgres:@host db=a user=u\nid")).code).toBe(2);
+    });
+  }
+
+  test("checks do not depend on the locale", async () => {
+    const r = await exec(shells[0]!, ["--dump", "postgres:@host"], "arca-src check dump postgres:é");
+    const p = Bun.spawn(["sh", SCRIPT, "--dump", "postgres:@host"], { env: { ...process.env, LC_ALL: "en_US.UTF-8", SSH_ORIGINAL_COMMAND: "arca-src check dump postgres:aé" }, stdin: "ignore", stderr: "pipe" });
+    expect(r.code).toBe(2);
+    expect(await p.exited).toBe(2);
   });
 });
 

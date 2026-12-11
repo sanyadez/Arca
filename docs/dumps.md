@@ -97,8 +97,9 @@ from the server's address, checks its sha256 and installs it:
 f=$(mktemp) && curl -fsSL http://backup.lan:7350/arca-src.sh -o "$f" && echo "<sha256>  $f" | sha256sum -c && sudo install -m 755 "$f" /usr/local/bin/arca-src
 ```
 
-**Test connection** asks `arca-src version`. A script from before command sources does not know it: the wizard then
-says the script is old and offers the same command. The new script reads folders exactly as the old one did, so
+**Test connection** asks `arca-src version`. A script from before command sources does not know it, and version 2
+compared allowed commands as grep patterns (a request with a line break could run a second command): for both the
+wizard says the script is old and offers the same command. Update version 2 wherever it is installed. The new script reads folders exactly as the old one did, so
 replacing it does not break folder sources.
 
 ### Docker

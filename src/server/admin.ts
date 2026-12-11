@@ -515,7 +515,7 @@ export async function previewSource(svc: Service, b: any, depth = 2) {
   const src = openSource(b.path.trim(), ssh);
   try {
     const summary = summarizeListing(await src.list(), depth);
-    // Folders work with any arca-src; hooks and dumps need one that knows them (version 2).
+    // Folders work with any arca-src; hooks and dumps need one that knows them (ARCA_SRC_MIN).
     let arcaSrc: { state: string; version?: string } | undefined;
     if (ssh.forced) {
       const u = parseSshUrl(b.path.trim());
