@@ -10,7 +10,7 @@ import type { RetentionPolicy } from "../core/retention";
 import { isS3Url, openBackend, type Backend } from "../backends";
 import { parseS3Url } from "../backends/s3";
 import { Cron } from "./cron";
-import { isClientSource, isRemoteSource, openSource, parseClientUrl, type SshExtra } from "../sources";
+import { isClientSource, isInboxSource, isRemoteSource, openSource, parseClientUrl, type SshExtra } from "../sources";
 import { CHANNEL_TYPES, DEFAULT_EVENTS, EVENTS, type NotificationConf } from "./notify";
 
 export interface RepoConf {
@@ -38,7 +38,22 @@ export interface SourceConf {
   tags?: string[];
   retention?: RetentionPolicy;
   owner?: string;
+  /** For inbox://<name>: limits of one upload. */
+  inbox?: InboxLimits;
+  /** Free text shown under the name (inbox sources). */
+  description?: string;
 }
+
+export interface InboxLimits {
+  /** Bytes per upload (default 512 MiB). */
+  maxBytes?: number;
+  /** Files per upload (default 10 000). */
+  maxFiles?: number;
+  /** Allowed file extensions without the dot, lowercase; absent means any. */
+  allowedExt?: string[];
+}
+
+export const INBOX_DEFAULTS = { maxBytes: 512 * 1024 * 1024, maxFiles: 10_000 };
 
 export interface TokenConf {
   name: string;
@@ -48,9 +63,12 @@ export interface TokenConf {
   /**
    * What is allowed: read — browse; backup — run backup and check; restore — restore; admin — everything.
    * client — a machine running `arca client` (the token name is the client name); it allows only the
-   * client API and cannot be combined with other scopes.
+   * client API and cannot be combined with other scopes. inbox — upload new snapshots into the inbox
+   * sources listed in `inbox` (nothing else: no reading, no deleting).
    */
-  scopes: ("read" | "backup" | "restore" | "admin" | "client")[];
+  scopes: ("read" | "backup" | "restore" | "admin" | "client" | "inbox")[];
+  /** Inbox sources an inbox token may upload into. */
+  inbox?: string[];
   /** ISO times; a token past `expires` is refused. */
   created?: string;
   expires?: string;
@@ -91,7 +109,7 @@ export function validateConfig(raw: any, baseDir: string): Config {
   for (const t of cfg.tokens) {
     if (!t.name || !/^[0-9a-f]{64}$/.test(t.sha256 ?? "")) err(`token ${t.name ?? "?"}: name and sha256 (64 hex) are required`);
     if (!Array.isArray(t.scopes) || t.scopes.length === 0) err(`token ${t.name}: scopes are required`);
-    if (t.scopes.some((s: string) => !["read", "backup", "restore", "admin", "client"].includes(s))) err(`token ${t.name}: unknown scope`);
+    if (t.scopes.some((s: string) => !["read", "backup", "restore", "admin", "client", "inbox"].includes(s))) err(`token ${t.name}: unknown scope`);
     if (t.scopes.includes("client") && t.scopes.length > 1) err(`token ${t.name}: the client scope cannot be combined with others`);
     if (cfg.tokens.filter((x) => x.name === t.name).length > 1) err(`token name "${t.name}" is used twice`);
   }
@@ -116,9 +134,22 @@ export function validateConfig(raw: any, baseDir: string): Config {
     if (!cfg.repos[s.repo]) err(`source ${name}: unknown repository "${s.repo}"`);
     if (s.schedule) new Cron(s.schedule);
     const path = isRemoteSource(s.path) ? s.path : abs(s.path);
-    if (isClientSource(path)) parseClientUrl(path);
+    if (isInboxSource(path)) {
+      if (path !== `inbox://${name}`) err(`source ${name}: an inbox source has the path inbox://${name}`);
+      if (s.schedule) err(`source ${name}: an inbox source has no schedule (agents upload when they want)`);
+      const l = s.inbox ?? {};
+      for (const k of ["maxBytes", "maxFiles"] as const)
+        if (l[k] !== undefined && !(Number.isInteger(l[k]) && l[k] > 0)) err(`source ${name}: inbox.${k} must be a positive integer`);
+      if (l.allowedExt !== undefined && (!Array.isArray(l.allowedExt) || l.allowedExt.some((x: unknown) => typeof x !== "string" || !/^[a-z0-9][a-z0-9.+_-]*$/.test(x))))
+        err(`source ${name}: inbox.allowedExt is a list of lowercase extensions without the dot`);
+    } else if (s.inbox) err(`source ${name}: inbox limits are only for inbox:// sources`);
+    else if (isClientSource(path)) parseClientUrl(path);
     else openSource(path, s.ssh); // validate the address
     cfg.sources[name] = { ...s, path, ssh: s.ssh?.identity ? { ...s.ssh, identity: abs(s.ssh.identity) } : s.ssh };
+  }
+  for (const t of cfg.tokens) {
+    if (t.inbox !== undefined && (!Array.isArray(t.inbox) || t.inbox.some((x) => typeof x !== "string"))) err(`token ${t.name}: inbox is a list of source names`);
+    if (t.inbox?.length && !t.scopes.includes("inbox")) err(`token ${t.name}: an inbox list needs the inbox scope`);
   }
   for (const n of raw.notifications ?? []) {
     const what = `notification ${n?.name ?? "?"}`;

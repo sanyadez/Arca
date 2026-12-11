@@ -17,13 +17,15 @@ import { loadTree } from "../core/tree";
 import { formatBytes } from "../util";
 import { hostname } from "node:os";
 import { VERSION_STRING } from "../version";
-import { isClientSource, openSource, parseClientUrl } from "../sources";
+import { isClientSource, isInboxSource, openSource, parseClientUrl } from "../sources";
 import { type Config, repoBackend, repoPassword } from "./config";
 import { Cron } from "./cron";
 import { RunsDb, type Run, type RunKind } from "./db";
 import { LiveRun } from "./live";
 import type { ConfigStore } from "./configstore";
 import { ClientHub } from "./clients";
+import { Inbox, type UploadMeta } from "./inbox";
+import type { Source } from "../core/source";
 import { Notifier, failingRun, type Problems } from "./notify";
 
 export const DEFAULT_PRUNE = "30 4 * * 0";
@@ -40,6 +42,7 @@ export class Service {
   private crons = new Map<string, Cron>();
   readonly clients: ClientHub;
   readonly notifier: Notifier;
+  readonly inbox: Inbox;
 
   constructor(
     readonly cfg: Config,
@@ -50,6 +53,7 @@ export class Service {
   ) {
     this.db = db ?? new RunsDb(join(cfg.dataDir, "runs.sqlite"));
     this.notifier = new Notifier(this);
+    this.inbox = new Inbox(this);
     this.clients = new ClientHub(() => this.cfg, { get: (k) => this.db.getValue(k), set: (k, v) => this.db.setValue(k, v), del: (k) => this.db.deleteValue(k) });
   }
 
@@ -175,6 +179,7 @@ export class Service {
 
   runBackup(sourceName: string, trigger: string) {
     const s = this.source(sourceName);
+    if (isInboxSource(s.path)) throw new HttpError(409, `${sourceName} is an inbox: agents upload into it, there is nothing to back up`);
     const res = this.enqueue("backup", s.repo, sourceName, trigger, async (repo, ctl, runId) => {
       const tags = [...(s.tags ?? []), triggerTag(trigger)];
       let r: { id: string; changed: number; stats: NonNullable<Snapshot["stats"]>; errors: { path: string; error: string }[]; unreadable?: Map<string, string> };
@@ -214,6 +219,33 @@ export class Service {
       };
     });
     return res;
+  }
+
+  /** One inbox upload (staged by Inbox) becomes one snapshot of the source; then the source's retention. */
+  runUpload(sourceName: string, from: Source, meta: UploadMeta) {
+    const s = this.source(sourceName);
+    return this.enqueue("upload", s.repo, sourceName, `mcp:${meta.agent}`, async (repo, ctl) => {
+      await repo.reloadIndex();
+      const tags = [...(s.tags ?? []), `agent:${meta.agent}`, ...(meta.session ? [`session:${meta.session}`] : []), "mcp"];
+      const b = await withLock(repo, false, `upload ${sourceName}`, () =>
+        backup(repo, { from, source: sourceName, tags, note: meta.note, owner: s.owner, signal: ctl.signal, onProgress: ctl.progress, onLog: ctl.log }),
+      );
+      const files = await uploadedFiles(repo, b.snapshot.tree, b.snapshot.parent);
+      const st = b.snapshot.stats!;
+      let summary = `${meta.files} file${meta.files === 1 ? "" : "s"} · +${formatBytes(st.newBytes)} new · snapshot ${b.id.slice(0, 8)}`;
+      let forgotten: string[] = [];
+      if (s.retention && !isEmptyPolicy(s.retention)) {
+        forgotten = (await withLock(repo, false, `forget ${sourceName}`, () => forget(repo, s.retention!, { filter: (x) => x.source === sourceName }))).removed;
+        if (forgotten.length) summary += ` · retention removed ${forgotten.length}`;
+      }
+      if (b.errors.length) summary = `${b.errors.length} file${b.errors.length === 1 ? "" : "s"} unreadable · ${summary}`;
+      return {
+        status: b.errors.length ? "warning" : "ok",
+        summary,
+        snapshot: b.id,
+        details: { stats: st, ...meta, files: meta.files, list: files.slice(0, 200), forgotten, errors: b.errors.slice(0, 50) },
+      };
+    });
   }
 
   runPrune(repoName: string, trigger: string) {
@@ -470,7 +502,7 @@ export class Service {
 
   sourcesInfo() {
     return Object.entries(this.cfg.sources).map(([name, s]) => {
-      const last = this.db.lastOf("backup", name);
+      const last = this.db.lastOf(isInboxSource(s.path) ? "upload" : "backup", name);
       return {
         name,
         path: s.path,
@@ -541,11 +573,120 @@ export class Service {
 
   /** State of a source for the UI: running, or the status of its last backup. */
   private sourceState(name: string) {
+    if (isInboxSource(this.cfg.sources[name]?.path ?? "")) return this.inboxState(name);
     const running = [...this.active.values()].find((a) => a.kind === "backup" && a.source === name);
     const last = this.db.lastOf("backup", name);
     const good = last?.status === "ok" || last?.status === "warning" ? last : this.db.lastGood("backup", { source: name });
     const status = running ? running.status : (last?.status ?? "never");
-    return { running, last, good, status };
+    return { running, last, good, status, alert: null };
+  }
+
+  /** Tokens that could upload into an inbox but have expired (agents there are locked out). */
+  inboxTokens(name: string) {
+    return this.cfg.tokens.filter((t) => t.scopes.includes("inbox") && t.inbox?.includes(name));
+  }
+
+  /**
+   * An inbox is fine until something needs a person: a refused upload (until a later upload passes or
+   * the warning is dismissed), a failed one (the repository), or an expired upload token.
+   * An interrupted upload says nothing: the agent simply did not finish.
+   */
+  private inboxState(name: string) {
+    const running = [...this.active.values()].find((a) => a.kind === "upload" && a.source === name);
+    const last = this.db.list({ kind: "upload", source: name, status: "ok,warning,error", limit: 1 })[0] ?? null;
+    const good = this.db.lastGood("upload", { source: name });
+    type Alert =
+      | { kind: "rejected"; summary: string; agent: string; at: string | null; runId: number; code: string }
+      | { kind: "token-expired"; token: string; expired: string };
+    let alert: Alert | null = null;
+    let status: string = last ? last.status : "never";
+    if (last?.status === "error" && last.details?.rejected) {
+      if (this.db.getValue<number>(`inbox-dismissed:${name}`) === last.id) status = good ? "ok" : "never";
+      else {
+        status = "warning";
+        alert = { kind: "rejected", summary: last.summary ?? "", agent: last.details.agent ?? last.trigger.replace(/^mcp:/, ""), at: last.finished, runId: last.id, code: last.details.rejected.code };
+      }
+    }
+    if (!alert && status !== "error") {
+      const expired = this.inboxTokens(name).find((t) => t.expires && Date.parse(t.expires) < Date.now());
+      if (expired) {
+        alert = { kind: "token-expired", token: expired.name, expired: expired.expires! };
+        status = "warning";
+      }
+    }
+    if (running) status = running.status;
+    return { running, last, good, status, alert };
+  }
+
+  /** Everything the inbox page shows: uploads (finished, refused, interrupted, in progress), numbers, tokens, limits. */
+  async inboxUploads(name: string, o: { agent?: string; limit?: number; offset?: number } = {}) {
+    const s = this.source(name);
+    if (!isInboxSource(s.path)) throw new HttpError(400, `${name} is not an inbox`);
+    const trigger = o.agent ? `mcp:${o.agent}` : undefined;
+    const runs = this.db.list({ kind: "upload", source: name, trigger, limit: o.limit ?? 50, offset: o.offset ?? 0 });
+    let kept: Set<string> | null = null;
+    try {
+      kept = new Set((await (await this.repo(s.repo)).listSnapshots()).map((x) => x.id));
+    } catch {
+      // repository unreachable: the list still shows what the history knows
+    }
+    const agentOf = (r: Run) => r.details?.agent ?? r.trigger.replace(/^mcp:/, "");
+    const month = this.db.list({ kind: "upload", source: name, since: new Date(Date.now() - 30 * 86400_000).toISOString(), limit: 500 });
+    const all = this.db.list({ kind: "upload", source: name, status: "ok,warning", limit: 500 });
+    const good = all[0] ?? null;
+    const tokens = this.inboxTokens(name).map((t) => ({
+      name: t.name,
+      expires: t.expires ?? null,
+      lastUsed: this.db.getValue<{ last: string }>(`token-use:${t.sha256}`)?.last ?? null,
+    }));
+    return {
+      name,
+      repo: s.repo,
+      description: s.description ?? null,
+      limits: this.inbox.limits(name),
+      retention: s.retention ?? null,
+      prune: this.cfg.repos[s.repo]?.prune ?? DEFAULT_PRUNE,
+      alert: this.inboxState(name).alert,
+      stats: {
+        uploads30: month.filter((r) => r.status !== "interrupted").length,
+        agents30: new Set(month.map(agentOf)).size,
+        rejected30: month.filter((r) => r.details?.rejected).length,
+        uploaded: all.reduce((n, r) => n + (r.details?.stats?.bytes ?? 0), 0),
+        stored: all.filter((r) => r.snapshot && (!kept || kept.has(r.snapshot))).reduce((n, r) => n + (r.details?.stats?.newBytes ?? 0), 0),
+        last: good && { at: good.finished, agent: agentOf(good), session: good.details?.session ?? null },
+      },
+      agents: [...new Set([...tokens.map((t) => t.name), ...this.db.list({ kind: "upload", source: name, limit: 500 }).map(agentOf)])].sort(),
+      tokens,
+      uploading: this.inbox.uploading(name).filter((u) => !o.agent || u.agent === o.agent),
+      total: this.db.count({ kind: "upload", source: name, trigger }),
+      items: runs.map((r) => {
+        const d = r.details ?? {};
+        return {
+          runId: r.id,
+          status: d.rejected ? "rejected" : r.status,
+          agent: agentOf(r),
+          session: d.session ?? null,
+          note: d.note ?? null,
+          files: d.files ?? null,
+          bytes: d.stats?.bytes ?? d.bytes ?? null,
+          newBytes: d.stats?.newBytes ?? null,
+          list: d.list ?? d.paths?.map((path: string) => ({ path })) ?? [],
+          snapshot: r.snapshot,
+          forgotten: !!(r.snapshot && kept && !kept.has(r.snapshot)),
+          started: r.started,
+          finished: r.finished,
+          summary: r.summary,
+          reason: d.rejected ? { code: d.rejected.code, hint: d.rejected.hint } : null,
+        };
+      }),
+    };
+  }
+
+  /** Hide the "last upload rejected" warning of an inbox. */
+  dismissInboxAlert(name: string) {
+    const last = this.db.list({ kind: "upload", source: name, status: "ok,warning,error", limit: 1 })[0];
+    if (last) this.db.setValue(`inbox-dismissed:${name}`, last.id);
+    return { ok: true };
   }
 
   overview() {
@@ -564,8 +705,11 @@ export class Service {
         lastBackup: st.good?.finished ?? null,
         size: goodStats?.bytes ?? null,
         newBytes: goodStats?.newBytes ?? null,
-        runs: this.db.recentStatuses("backup", name, 14),
+        runs: this.db.recentStatuses(isInboxSource(s.path) ? "upload" : "backup", name, 14),
         lastRun: st.last && { id: st.last.id, status: st.last.status, finished: st.last.finished, summary: st.last.summary },
+        ...(isInboxSource(s.path)
+          ? { inbox: { alert: st.alert, lastAgent: st.good?.details?.agent ?? null, description: s.description ?? null, agents: this.inboxTokens(name).length } }
+          : {}),
         progress: st.running?.progress ?? null,
         runId: st.running?.id ?? null,
       };
@@ -762,6 +906,7 @@ export class Service {
     for (const a of this.active.values()) a.abort.abort();
     await Promise.allSettled([...this.queues.values()]);
     await this.clients.close();
+    this.inbox.close();
     for (const p of this.repos.values()) await (await p.catch(() => null))?.close();
     this.db.close();
   }
@@ -781,6 +926,23 @@ export interface SnapshotRow {
 
 /** Natural order for file names: "conf-2" before "conf-10". */
 const NAME_ORDER = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+
+/** Files of an upload and how each compares with the previous upload: new, changed or unchanged. */
+async function uploadedFiles(repo: Repository, tree: string, parent?: string) {
+  const before = new Map<string, string>();
+  if (parent) {
+    const p = (await repo.listSnapshots()).find((x) => x.id === parent);
+    if (p) for await (const n of walkTree(repo, p.snapshot.tree, "", true)) if (n.type === "file") before.set(n.path, (n.content ?? []).join());
+  }
+  const out: { path: string; size: number; state: "new" | "changed" | "unchanged" }[] = [];
+  for await (const n of walkTree(repo, tree, "", true)) {
+    if (n.type !== "file") continue;
+    const was = before.get(n.path);
+    out.push({ path: n.path, size: n.size ?? 0, state: was === undefined ? "new" : was === (n.content ?? []).join() ? "unchanged" : "changed" });
+  }
+  const order = { new: 0, changed: 1, unchanged: 2 };
+  return out.sort((a, b) => order[a.state] - order[b.state] || NAME_ORDER.compare(a.path, b.path));
+}
 
 function triggerTag(trigger: string) {
   return trigger === "schedule" ? "scheduled" : trigger.startsWith("mcp") ? "mcp" : "manual";

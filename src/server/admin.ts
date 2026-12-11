@@ -38,7 +38,7 @@ import {
 import { CHANNEL_NAME } from "./config";
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/;
-const SCOPES = ["read", "backup", "restore", "admin", "client"] as const;
+const SCOPES = ["read", "backup", "restore", "admin", "client", "inbox"] as const;
 
 function store(svc: Service) {
   if (!svc.configStore) throw new HttpError(409, "This server was started without a config file, so it cannot change it");
@@ -64,7 +64,8 @@ async function save(svc: Service, change: (raw: any) => void | Promise<void>): P
 
 // ── sources ──
 
-function sourceFromBody(b: any): SourceConf {
+function sourceFromBody(b: any, name?: string): SourceConf {
+  if (b.type === "inbox" && name) b = { ...b, path: `inbox://${name}` };
   if (typeof b.path !== "string" || !b.path.trim()) throw new HttpError(400, "path is required");
   if (typeof b.repo !== "string" || !b.repo) throw new HttpError(400, "repo is required");
   const s: SourceConf = { path: b.path.trim(), repo: b.repo };
@@ -79,6 +80,22 @@ function sourceFromBody(b: any): SourceConf {
     }
     if (!isEmptyPolicy(r)) s.retention = r;
   }
+  if (s.path.startsWith("inbox://")) {
+    delete s.schedule;
+    const l = b.inbox ?? {};
+    const inbox: NonNullable<SourceConf["inbox"]> = {};
+    for (const k of ["maxBytes", "maxFiles"] as const) {
+      const v = Number(l[k]);
+      if (l[k] !== undefined && l[k] !== null && l[k] !== "") {
+        if (!Number.isInteger(v) || v <= 0) throw new HttpError(400, `${k} must be a positive whole number`);
+        inbox[k] = v;
+      }
+    }
+    if (Array.isArray(l.allowedExt) && l.allowedExt.length)
+      inbox.allowedExt = [...new Set<string>(l.allowedExt.map((x: unknown) => String(x).trim().toLowerCase().replace(/^\./, "")).filter(Boolean))];
+    if (Object.keys(inbox).length) s.inbox = inbox;
+    if (typeof b.description === "string" && b.description.trim()) s.description = b.description.trim().slice(0, 200);
+  }
   if (s.path.startsWith("ssh://") && b.ssh) {
     s.ssh = {};
     if (b.ssh.forced) s.ssh.forced = true;
@@ -91,7 +108,7 @@ function sourceFromBody(b: any): SourceConf {
 export async function createSource(svc: Service, b: any) {
   const name = checkName("Source", b.name);
   if (svc.cfg.sources[name]) throw new HttpError(409, `A source named ${name} already exists`);
-  const s = sourceFromBody(b);
+  const s = sourceFromBody(b, name);
   await save(svc, (raw) => {
     raw.sources ??= {};
     raw.sources[name] = s;
@@ -101,7 +118,7 @@ export async function createSource(svc: Service, b: any) {
 
 export async function updateSource(svc: Service, name: string, b: any) {
   if (!svc.cfg.sources[name]) throw new HttpError(404, `Unknown source: ${name}`);
-  const s = sourceFromBody(b);
+  const s = sourceFromBody(b, name);
   await save(svc, (raw) => {
     // The UI does not see key paths: an edit without one keeps the key the source had.
     const old = raw.sources[name]?.ssh;
@@ -306,7 +323,7 @@ export async function prunePreview(svc: Service, name: string) {
 export function listTokens(svc: Service) {
   return svc.cfg.tokens.map((t) => {
     const use = svc.db.getValue<{ last: string; via: string[] }>(`token-use:${t.sha256}`);
-    return { name: t.name, scopes: t.scopes, created: t.created ?? null, expires: t.expires ?? null, lastUsed: use?.last ?? null, usedBy: use?.via ?? [] };
+    return { name: t.name, scopes: t.scopes, inbox: t.inbox ?? [], created: t.created ?? null, expires: t.expires ?? null, lastUsed: use?.last ?? null, usedBy: use?.via ?? [] };
   });
 }
 
@@ -316,12 +333,19 @@ export async function createToken(svc: Service, b: any) {
   const scopes = Array.isArray(b.scopes) ? [...new Set(b.scopes.map(String))] : [];
   if (!scopes.length || scopes.some((s) => !(SCOPES as readonly string[]).includes(s as string))) throw new HttpError(400, `scopes: some of ${SCOPES.join(", ")}`);
   if (scopes.includes("client") && scopes.length > 1) throw new HttpError(400, "The client scope cannot be combined with others");
+  const inbox = Array.isArray(b.inbox) ? [...new Set<string>(b.inbox.map(String))] : [];
+  if (scopes.includes("inbox")) {
+    if (!inbox.length) throw new HttpError(400, "An inbox token needs at least one inbox to upload into");
+    const bad = inbox.find((n) => !svc.cfg.sources[n]?.path.startsWith("inbox://"));
+    if (bad) throw new HttpError(400, `${bad} is not an inbox source`);
+  } else if (inbox.length) throw new HttpError(400, "Inboxes are only for tokens with the inbox scope");
   const days = Number(b.expiresDays ?? 0);
   const secret = `arca_${randomBytes(24).toString("base64url")}`;
   const entry: TokenConf = {
     name,
     sha256: hashToken(secret),
     scopes: scopes as TokenConf["scopes"],
+    ...(inbox.length ? { inbox } : {}),
     created: new Date().toISOString(),
     ...(days > 0 ? { expires: new Date(Date.now() + days * 86400_000).toISOString() } : {}),
   };
@@ -329,7 +353,7 @@ export async function createToken(svc: Service, b: any) {
     raw.tokens ??= [];
     raw.tokens.push(entry);
   });
-  return { token: secret, name, scopes: entry.scopes, expires: entry.expires ?? null };
+  return { token: secret, name, scopes: entry.scopes, inbox: entry.inbox ?? [], expires: entry.expires ?? null };
 }
 
 export async function revokeToken(svc: Service, name: string) {

@@ -21,6 +21,8 @@ export interface BackupOptions {
   /** Parent snapshot id; "auto" (default) is the latest one with the same source and host; null means none. */
   parent?: string | null;
   tags?: string[];
+  /** Free text stored with the snapshot (an agent's note on an upload). */
+  note?: string;
   owner?: string;
   host?: string;
   signal?: AbortSignal;
@@ -297,6 +299,7 @@ export async function backup(repo: Repository, o: BackupOptions): Promise<Backup
     parent: parentId,
     tags: o.tags ?? [],
     owner: o.owner ?? "default",
+    ...(o.note ? { note: o.note } : {}),
     stats,
   };
   const id = await repo.saveSnapshot(snapshot);

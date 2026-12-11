@@ -67,7 +67,8 @@ A file's contents are the concatenation of the `content` blobs in order. Names d
 
 ## Snapshot
 
-`{v:1, time(ISO), host, source, root, tree, parent?, tags:[], owner, stats?}`.
+`{v:1, time(ISO), host, source, root, tree, parent?, tags:[], owner, note?, stats?}`.
+`note` is optional free text (an agent's note on an inbox upload); readers ignore fields they do not know.
 
 ## Write order and failures
 

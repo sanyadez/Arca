@@ -9,12 +9,15 @@ const path = process.argv[2] ?? process.env.ARCA_CONFIG ?? "config.json";
 const cfg = await loadConfig(path);
 const svc = new Service(cfg, (m) => console.log(`${new Date().toISOString()} ${m}`), undefined, new ConfigStore(path));
 
+await svc.inbox.cleanup();
 if (cfg.tokens.length === 0) console.warn("Warning: the config has no tokens — the API and MCP are inaccessible to everyone");
 
 const server = Bun.serve({
   hostname: cfg.listen.host,
   port: cfg.listen.port,
   idleTimeout: 255, // MCP calls with wait can take a long time
+  // Inbox upload links stream big files (their limits are checked per upload); the default is 128 MiB.
+  maxRequestBodySize: 1024 ** 4,
   fetch: makeHandler(svc),
 });
 svc.startScheduler();

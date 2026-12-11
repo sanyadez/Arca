@@ -177,7 +177,7 @@ export class Notifier {
 
   /** Called after every run; works out whether something started or stopped failing. */
   runFinished(run: Run) {
-    if (run.kind === "forget") return;
+    if (run.kind === "forget" || run.kind === "upload" || run.kind === "download") return; // uploads show on their inbox page
     if (run.status !== "ok" && run.status !== "warning" && run.status !== "error") return; // interrupted: says nothing
     const event: NotifyEvent = run.kind === "check" ? "check-failed" : "run-failed";
     const isSource = run.kind === "backup" && !!run.source;

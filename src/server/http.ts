@@ -6,7 +6,7 @@ import type { TokenConf } from "./config";
 import { CSRF_HEADER, clearCookie, resolveCaller, startSession, tokenFromSecret } from "./auth";
 import { serveUi } from "./ui";
 import * as admin from "./admin";
-import { allowed, handleMcp, ownerFilter } from "./mcp";
+import { allowed, handleMcp, ownerFilter, publicOrigin } from "./mcp";
 import { HttpError, type Service } from "./service";
 import type { Run } from "./db";
 import { VERSION, VERSION_STRING } from "../version";
@@ -77,6 +77,14 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
   ["GET", "/api/recovery", "read", async (s) => admin.recoveryInfo(s)],
   ["PUT", "/api/recovery", "admin", async (s, _p, r) => admin.setRecoveryState(s, await jsonBody(r))],
   ["GET", "/api/sources/:name", "read", async (s, p) => s.sourceDetail(p.name!)],
+  [
+    "GET",
+    "/api/sources/:name/uploads",
+    "read",
+    async (s, p, _r, _w, u) =>
+      s.inboxUploads(p.name!, { agent: u.searchParams.get("agent") || undefined, limit: Number(u.searchParams.get("limit") ?? 50), offset: Number(u.searchParams.get("offset") ?? 0) }),
+  ],
+  ["POST", "/api/sources/:name/dismiss", "admin", async (s, p) => s.dismissInboxAlert(p.name!)],
   [
     "GET",
     "/api/snapshots",
@@ -160,6 +168,15 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
     "read",
     async (s, p, _r, _w, u) =>
       s.ls(p.name!, p.id!, u.searchParams.get("path") ?? "", u.searchParams.get("recursive") === "1", Number(u.searchParams.get("limit") ?? 1000)),
+  ],
+  [
+    "POST",
+    "/api/repos/:name/snapshots/:id/download",
+    "restore",
+    async (s, p, r, w) => {
+      const b = await jsonBody(r);
+      return s.inbox.get(w, { repo: p.name, snapshot: p.id, path: b.path ?? "", link: true }, publicOrigin(r), by(w));
+    },
   ],
   [
     "POST",
@@ -281,11 +298,18 @@ export function makeHandler(svc: Service) {
       if (url.pathname === "/api/health") return Response.json({ ok: true, version: VERSION_STRING, host: hostname() });
       if (!url.pathname.startsWith("/api/") && url.pathname !== "/mcp") return serveUi(url.pathname, req);
 
+      // One-time links: the link itself is the credential (inbox uploads, downloads of restored files).
+      const up = /^\/api\/inbox\/uploads\/([\w-]+)\/([\w-]+)$/.exec(url.pathname);
+      if (up) return req.method === "PUT" ? await svc.inbox.receive(up[1]!, up[2]!, req) : Response.json({ error: "PUT the file here" }, { status: 405, headers: { Allow: "PUT" } });
+      const dl = /^\/api\/downloads\/([\w-]+)$/.exec(url.pathname);
+      if (dl && req.method === "GET") return await svc.inbox.send(dl[1]!);
+
       // Sign-in: exchange a token for a session cookie.
       if (url.pathname === "/api/session" && req.method === "POST") {
         const b = await jsonBody(req);
         const found = typeof b.token === "string" ? tokenFromSecret(svc.cfg.tokens, b.token) : null;
-        const who = found?.scopes.includes("client") ? null : found; // client tokens are for machines, not for the web UI
+        // Client and inbox-only tokens are for machines and agents, not for the web UI.
+        const who = found?.scopes.includes("client") || found?.scopes.every((x) => x === "inbox") ? null : found;
         if (!who) {
           await Bun.sleep(400); // slows down guessing
           return Response.json({ error: "This token is not valid on this server", reason: "invalid" }, { status: 401, headers: noStore });

@@ -14,7 +14,7 @@ interface Tool {
   description: string;
   scope: Scope;
   inputSchema: Record<string, unknown>;
-  run: (svc: Service, args: any, who: TokenConf) => Promise<unknown>;
+  run: (svc: Service, args: any, who: TokenConf, ctx: { origin: string }) => Promise<unknown>;
 }
 
 const str = (description: string) => ({ type: "string", description });
@@ -37,6 +37,28 @@ async function waitRun(svc: Service, r: { runId: number; done: Promise<Run> }, w
   clearTimeout(timer);
   return run ?? { runId: r.runId, status: "running", note: "Still running — check run_get" };
 }
+
+/** An upload's result as the agent needs it. */
+async function uploadResult(svc: Service, r: { runId: number; done: Promise<Run> }) {
+  const run = (await waitRun(svc, r, true)) as Run & { note?: string };
+  if (!("kind" in run)) return run;
+  const d = run.details ?? {};
+  if (run.status === "error" || run.status === "interrupted") throw new Error(`Upload failed (run ${run.id}): ${run.summary}`);
+  return {
+    runId: run.id,
+    status: run.status,
+    snapshot: run.snapshot?.slice(0, 16),
+    files: d.files,
+    bytes: d.stats?.bytes,
+    newBytes: d.stats?.newBytes,
+    summary: run.summary,
+  };
+}
+
+const fileList = {
+  type: "array",
+  description: "Files of this upload",
+} as const;
 
 const waitProps = {
   wait: { type: "boolean", description: "Wait for completion (default: true)" },
@@ -80,7 +102,7 @@ export const TOOLS: Tool[] = [
     inputSchema: obj({
       source: str("Only this source"),
       repo: str("Only this repository"),
-      kind: { type: "string", enum: ["backup", "prune", "check", "restore"] },
+      kind: { type: "string", enum: ["backup", "upload", "prune", "check", "restore", "download"] },
       limit: { type: "integer", description: "How many (default 20)" },
     }),
     run: async (svc, a) => ({
@@ -149,6 +171,102 @@ export const TOOLS: Tool[] = [
     run: async (svc, a, who) => waitRun(svc, svc.runRestore(a.repo, a.snapshot, { path: a.path, target: a.target }, `mcp:${who.name}`), a.wait, a.timeoutSec),
   },
   {
+    name: "inbox_list",
+    description:
+      "Inboxes this token can upload into, with their limits (bytes and files per upload, allowed file types), and the latest uploads there (the token's own unless it is admin): to check what arrived.",
+    scope: "inbox",
+    inputSchema: obj({ source: str("Only this inbox"), limit: { type: "integer", description: "Uploads per inbox (default 10)" } }),
+    run: async (svc, a, who) =>
+      svc.inbox
+        .sourcesFor(who)
+        .filter((x) => !a.source || x.name === a.source)
+        .map((x) => ({
+          ...x,
+          uploading: svc.inbox.uploading(x.name).filter((u) => who.scopes.includes("admin") || u.agent === who.name),
+          uploads: svc.db
+            .list({ kind: "upload", source: x.name, trigger: who.scopes.includes("admin") ? undefined : `mcp:${who.name}`, limit: Math.min(a.limit ?? 10, 100) })
+            .map((r) => ({
+              runId: r.id,
+              time: r.started,
+              status: r.details?.rejected ? "rejected" : r.status,
+              agent: r.details?.agent ?? r.trigger.replace(/^mcp:/, ""),
+              note: r.details?.note ?? null,
+              files: r.details?.files ?? null,
+              snapshot: r.snapshot?.slice(0, 16) ?? null,
+              summary: r.summary,
+            })),
+        })),
+  },
+  {
+    name: "inbox_put",
+    description:
+      "Back up files into an inbox: one call, one new snapshot (tagged with this token's name). Content is base64 (default) or UTF-8 text; " +
+      "at most 8 MiB per call — use inbox_upload_url for bigger files. The inbox's limits apply; a refused upload stores nothing and says why.",
+    scope: "inbox",
+    inputSchema: obj(
+      {
+        source: str("Inbox name (inbox_list)"),
+        note: str("What this upload is, shown with it (up to 500 characters)"),
+        session: str("Label of your session or job, shown as where the upload came from"),
+        files: {
+          ...fileList,
+          items: obj(
+            {
+              path: str("Relative path inside the upload, folders with /"),
+              content: str("File contents"),
+              encoding: { type: "string", enum: ["base64", "utf-8"], description: "Of content (default base64)" },
+            },
+            ["path", "content"],
+          ),
+        },
+      },
+      ["source", "files"],
+    ),
+    run: async (svc, a, who) => uploadResult(svc, await svc.inbox.put(who, a)),
+  },
+  {
+    name: "inbox_upload_url",
+    description:
+      "For big files: get a one-time PUT link per file (valid 15 minutes), send each file's bytes there (curl -T file url), then call inbox_commit. " +
+      "Nothing is stored until the commit; sizes must be exact.",
+    scope: "inbox",
+    inputSchema: obj(
+      {
+        source: str("Inbox name (inbox_list)"),
+        note: str("What this upload is (up to 500 characters)"),
+        session: str("Label of your session or job"),
+        files: { ...fileList, items: obj({ path: str("Relative path inside the upload"), size: { type: "integer", description: "Exact size in bytes" } }, ["path", "size"]) },
+      },
+      ["source", "files"],
+    ),
+    run: async (svc, a, who, ctx) => svc.inbox.uploadUrl(who, a, ctx.origin),
+  },
+  {
+    name: "inbox_commit",
+    description: "Finish an upload started with inbox_upload_url once every file is sent: makes the snapshot.",
+    scope: "inbox",
+    inputSchema: obj({ uploadId: str("From inbox_upload_url") }, ["uploadId"]),
+    run: async (svc, a, who) => uploadResult(svc, svc.inbox.commit(who, a.uploadId)),
+  },
+  {
+    name: "restore_get",
+    description:
+      "Get restored files back in the reply instead of on the server's disk. A file up to 8 MiB comes inline (UTF-8 text, or base64 for binary); " +
+      "a folder, a bigger file, or link=true gives a one-time link to a .tar.zst (one download, valid 15 minutes). Every delivery is recorded with this token's name.",
+    scope: "restore",
+    inputSchema: obj(
+      {
+        repo: str("Repository"),
+        snapshot: str("Snapshot id, prefix, or latest"),
+        path: str("File or folder inside the snapshot (default: everything)"),
+        encoding: { type: "string", enum: ["auto", "base64"], description: "auto (default): text when the file is UTF-8" },
+        link: { type: "boolean", description: "Always give a download link" },
+      },
+      ["repo", "snapshot"],
+    ),
+    run: async (svc, a, who, ctx) => svc.inbox.get(who, a, ctx.origin, `mcp:${who.name}`),
+  },
+  {
     name: "repo_check",
     description: "Check repository integrity. readData is the share of packs (0..1) to download and decrypt.",
     scope: "backup",
@@ -185,7 +303,7 @@ interface RpcReq {
   params?: any;
 }
 
-async function handleOne(svc: Service, who: TokenConf, m: RpcReq): Promise<unknown | undefined> {
+async function handleOne(svc: Service, who: TokenConf, m: RpcReq, ctx: { origin: string }): Promise<unknown | undefined> {
   const reply = (result: unknown) => ({ jsonrpc: "2.0", id: m.id, result });
   const fail = (code: number, message: string) => ({ jsonrpc: "2.0", id: m.id ?? null, error: { code, message } });
   if (m.id === undefined) return undefined; // notification (notifications/initialized etc.)
@@ -199,7 +317,8 @@ async function handleOne(svc: Service, who: TokenConf, m: RpcReq): Promise<unkno
         instructions:
           "Arca: encrypted, deduplicated backups of server directories. " +
           "sources_list — what is backed up; backup_run — run now; snapshots_list/snapshot_ls — browse backups; " +
-          "snapshot_restore — restore into a new directory on the server (overwrites nothing); problems_list — what is failing now; repo_integrity — what the last check found and what to do.",
+          "snapshot_restore — restore into a new directory on the server (overwrites nothing); restore_get — get restored files in the reply or as a one-time link; " +
+          "inbox_put/inbox_upload_url — hand files over to be backed up (each upload is a snapshot); problems_list — what is failing now; repo_integrity — what the last check found and what to do.",
       });
     }
     case "ping":
@@ -213,7 +332,7 @@ async function handleOne(svc: Service, who: TokenConf, m: RpcReq): Promise<unkno
       if (!t) return fail(-32602, `Unknown tool: ${m.params?.name}`);
       if (!allowed(who, t.scope)) return reply({ content: [{ type: "text", text: `Missing scope "${t.scope}" for ${t.name}` }], isError: true });
       try {
-        const out = await t.run(svc, m.params?.arguments ?? {}, who);
+        const out = await t.run(svc, m.params?.arguments ?? {}, who, ctx);
         return reply({ content: [{ type: "text", text: JSON.stringify(out, null, 2) }] });
       } catch (e: any) {
         return reply({ content: [{ type: "text", text: e?.message ?? String(e) }], isError: true });
@@ -222,6 +341,14 @@ async function handleOne(svc: Service, who: TokenConf, m: RpcReq): Promise<unkno
     default:
       return fail(-32601, `Method not supported: ${m.method}`);
   }
+}
+
+/** The address clients reached this server at (behind a proxy: its X-Forwarded-* headers). */
+export function publicOrigin(req: Request) {
+  const u = new URL(req.url);
+  const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const host = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ?? req.headers.get("host");
+  return `${proto || u.protocol.replace(":", "")}://${host || u.host}`;
 }
 
 export async function handleMcp(svc: Service, who: TokenConf, req: Request): Promise<Response> {
@@ -234,7 +361,7 @@ export async function handleMcp(svc: Service, who: TokenConf, req: Request): Pro
   }
   const batch = Array.isArray(body);
   const msgs: RpcReq[] = batch ? body : [body];
-  const out = (await Promise.all(msgs.map((m) => handleOne(svc, who, m)))).filter((x) => x !== undefined);
+  const out = (await Promise.all(msgs.map((m) => handleOne(svc, who, m, { origin: publicOrigin(req) })))).filter((x) => x !== undefined);
   if (out.length === 0) return new Response(null, { status: 202 });
   return Response.json(batch ? out : out[0]);
 }

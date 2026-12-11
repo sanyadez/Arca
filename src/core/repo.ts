@@ -69,6 +69,8 @@ export interface Snapshot {
   parent?: string;
   tags: string[];
   owner: string;
+  /** Optional free text (an agent's note on an inbox upload). */
+  note?: string;
   stats?: SnapshotStats;
 }
 
