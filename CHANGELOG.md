@@ -5,6 +5,8 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ## 0.1.0-beta.3 — 2026-12-11
 
+- Installer: after the first install it points to the web UI (address and token) instead of manual config steps. The
+  client install command falls back to wget where curl is missing (a fresh Debian has only wget).
 - Notifications (docs/notifications.md): webhook (JSON or plain text for ntfy, optional HMAC signature and extra headers) and Telegram
   channels, each with its own events: `run-failed`, `check-failed`, `client-offline`, `repo-full`, `weekly-summary`
   (own schedule per channel). A failure alerts once, then at most every 6 hours while it lasts; "works again" goes once to the

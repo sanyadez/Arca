@@ -131,7 +131,7 @@ export async function page(el, _params, { session, navigate }) {
   }
 
   async function showInstall(c, server) {
-    const install = `curl -fsSL ${INSTALLER} | sudo sh -s -- --client --server ${server} --token ${c.token}`;
+    const install = `(curl -fsSL ${INSTALLER} || wget -qO- ${INSTALLER}) | sudo sh -s -- --client --server ${server} --token ${c.token}`;
     const enroll = `arca client enroll --server ${server} --token ${c.token}`;
     let watching = true;
     const next = await modal({

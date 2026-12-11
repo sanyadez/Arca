@@ -100,7 +100,11 @@ curl -fsSL https://raw.githubusercontent.com/sanyadez/Arca/main/install.sh | sud
 оновлює Arca, а конфіг і дані лишає. Параметри — після `sh -s --`: `--version <тег>`, `--port <число>`,
 `--no-service`, `--uninstall`.
 
-Далі створіть репозиторій і опишіть його разом із теками для бекапу в конфігу
+Немає curl (на свіжому Debian є лише wget)? `wget -qO- https://raw.githubusercontent.com/sanyadez/Arca/main/install.sh | sudo sh`
+робить те саме.
+
+Далі відкрийте `http://<сервер>:7350`, увійдіть з токеном адміністратора й додайте репозиторій (**Репозиторії →
+Додати репозиторій**) і теки для бекапу (**Джерела → Нове джерело**). Або опишіть їх у конфігу
 (див. [config.example.json](config.example.json)) та перезапустіть сервіс:
 
 ```sh

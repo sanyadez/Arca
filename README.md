@@ -99,8 +99,12 @@ The installer downloads the newest release, checks it against `SHA256SUMS`, puts
 Running it again updates Arca and keeps the config and the data. Options go after `sh -s --`:
 `--version <tag>`, `--port <number>`, `--no-service`, `--uninstall`.
 
-Then create a repository and describe it, with the folders to back up, in the config
-(see [config.example.json](config.example.json)), and restart the service:
+No curl (a fresh Debian has only wget)? `wget -qO- https://raw.githubusercontent.com/sanyadez/Arca/main/install.sh | sudo sh`
+does the same.
+
+Then open `http://<server>:7350`, sign in with the admin token and add a repository (**Repositories → Add
+repository**) and the folders to back up (**Sources → New source**). Or describe them in the config (see
+[config.example.json](config.example.json)) and restart the service:
 
 ```sh
 echo 'a long password' > /etc/arca/main.pass && chmod 600 /etc/arca/main.pass

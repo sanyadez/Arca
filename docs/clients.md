@@ -43,6 +43,7 @@ curl -fsSL https://raw.githubusercontent.com/sanyadez/Arca/main/install.sh | sud
   --client --server http://backup.lan:7350 --token arca_…
 ```
 
+No curl on the machine (a fresh Debian has only wget)? Use `wget -qO- …/install.sh | sudo sh -s -- …` instead.
 It installs Arca, checks the token against the server, saves `/etc/arca/client.json` and starts `arca-client`.
 With Arca already installed, `arca client enroll --server … --token …` does the same without the service.
 

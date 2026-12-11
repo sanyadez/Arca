@@ -105,7 +105,7 @@ async function clientCommand(pos: string[], o: Record<string, unknown>, out: Out
     out(
       `Client ${name} added. Its token (shown only once): ${token}\n\n` +
         `On the machine, install Arca as a client:\n` +
-        `  curl -fsSL https://raw.githubusercontent.com/sanyadez/Arca/main/install.sh | sudo sh -s -- --client --server ${server} --token ${token}\n` +
+        `  (curl -fsSL https://raw.githubusercontent.com/sanyadez/Arca/main/install.sh || wget -qO- https://raw.githubusercontent.com/sanyadez/Arca/main/install.sh) | sudo sh -s -- --client --server ${server} --token ${token}\n` +
         `or, with Arca already installed there:  arca client enroll --server ${server} --token ${token}\n\n` +
         `Then add its folders as sources with the path client://${name}/<folder>.\n` +
         `Restart the server to load the new token: systemctl restart arca`,
