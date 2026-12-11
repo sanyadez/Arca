@@ -77,10 +77,12 @@ Works now:
 - The server: schedules, retention after each backup, scheduled prune and check, run history, HTTP API with tokens.
 - Web UI: overview, sources, snapshots with a file browser and restore, runs with live progress,
   repositories, tokens, a source wizard with SSH setup, recovery kit; light and dark, desktop and phone, English and Ukrainian.
+- Notifications by webhook or Telegram: failed backups and checks (once, then daily), recovery, offline clients,
+  full storage, a weekly summary: [docs/notifications.md](docs/notifications.md).
 - MCP for agents.
 - `arca-restore`: restore without the server.
 
-Planned: S3 and other cloud storage, several storages per source, database dumps, notifications, several users
+Planned: S3 and other cloud storage, several storages per source, database dumps, email notifications, several users
 and restore onto a client.
 
 ## Install

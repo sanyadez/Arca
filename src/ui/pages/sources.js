@@ -5,7 +5,7 @@ import { progressOf } from "./overview.js";
 const ORDER = { error: 0, warning: 1, running: 2, queued: 3, interrupted: 4, never: 5, ok: 6 };
 
 export async function page(el, _params, { session, navigate }) {
-  let filter = "all";
+  let filter = new URLSearchParams(location.hash.split("?")[1] ?? "").get("filter") ?? "all";
   let q = "";
   let data = null;
   let timer = null;

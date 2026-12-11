@@ -5,6 +5,14 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ## Unreleased
 
+- Notifications (docs/notifications.md): webhook (JSON or plain text for ntfy, optional HMAC signature) and Telegram
+  channels, each with its own events: `run-failed`, `check-failed`, `client-offline`, `repo-full`, `weekly-summary`
+  (own schedule per channel). A failure alerts once, then at most daily while it lasts; "works again" goes once to the
+  same channels. Retries with backoff in the background; deliveries kept for 30 days. Config `notifications`; API
+  `GET/POST /api/notifications`, `PUT/DELETE /api/notifications/:name`, `POST /api/notifications/:name/test`; web UI
+  Settings → Notifications (send a test before saving, pause, Telegram chat detection).
+- What is failing now: `GET /api/problems` and the MCP tool `problems_list`. The Overview shows a banner while
+  sources are failing.
 - Clients in the web UI: a **Clients** page (state, host, version, last seen, sources; add with the install command, waits
   for the machine to connect; remove), a client type in the source wizard that reads the folder on the machine, the client's
   state on the source page, a Clients filter in Sources. API: `GET/POST /api/clients`, `DELETE /api/clients/:name`.

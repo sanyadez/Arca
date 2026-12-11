@@ -9,6 +9,7 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import type { RetentionPolicy } from "../core/retention";
 import { Cron } from "./cron";
 import { isClientSource, isRemoteSource, openSource, parseClientUrl, type SshExtra } from "../sources";
+import { CHANNEL_TYPES, DEFAULT_EVENTS, EVENTS, type NotificationConf } from "./notify";
 
 export interface RepoConf {
   url: string;
@@ -57,9 +58,13 @@ export interface Config {
   tokens: TokenConf[];
   repos: Record<string, RepoConf>;
   sources: Record<string, SourceConf>;
+  /** Where to tell about failures (see src/server/notify.ts). Secrets live in files, like repository passwords. */
+  notifications: NotificationConf[];
 }
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/;
+/** Channel names are labels people read: "n8n — homelab alerts". */
+export const CHANNEL_NAME = /^(?=.*\S)[^\/\x00-\x1f\x7f]{1,64}$/;
 
 export function validateConfig(raw: any, baseDir: string): Config {
   const err = (m: string) => {
@@ -75,6 +80,7 @@ export function validateConfig(raw: any, baseDir: string): Config {
     tokens: raw.tokens ?? [],
     repos: {},
     sources: {},
+    notifications: [],
   };
   for (const t of cfg.tokens) {
     if (!t.name || !/^[0-9a-f]{64}$/.test(t.sha256 ?? "")) err(`token ${t.name ?? "?"}: name and sha256 (64 hex) are required`);
@@ -98,6 +104,27 @@ export function validateConfig(raw: any, baseDir: string): Config {
     if (isClientSource(path)) parseClientUrl(path);
     else openSource(path, s.ssh); // validate the address
     cfg.sources[name] = { ...s, path, ssh: s.ssh?.identity ? { ...s.ssh, identity: abs(s.ssh.identity) } : s.ssh };
+  }
+  for (const n of raw.notifications ?? []) {
+    const what = `notification ${n?.name ?? "?"}`;
+    if (typeof n?.name !== "string" || !CHANNEL_NAME.test(n.name)) err(`invalid notification name "${n?.name}": 1–64 characters, no / or control characters`);
+    if (cfg.notifications.some((x) => x.name.toLowerCase() === n.name.toLowerCase())) err(`notification name "${n.name}" is used twice`);
+    if (!CHANNEL_TYPES.includes(n.type)) err(`${what}: type must be one of ${CHANNEL_TYPES.join(", ")}`);
+    const events = n.events ?? DEFAULT_EVENTS;
+    if (!Array.isArray(events) || events.some((e: string) => !(EVENTS as readonly string[]).includes(e))) err(`${what}: events must be some of ${EVENTS.join(", ")}`);
+    if (n.type === "webhook" && !/^https?:\/\/[^\s]+$/.test(n.url ?? "")) err(`${what}: url (http or https) is required`);
+    if (n.format !== undefined && n.format !== "json" && n.format !== "text") err(`${what}: format is json or text`);
+    if (n.type === "telegram" && (!n.botTokenFile || !String(n.chatId ?? "").trim())) err(`${what}: botTokenFile and chatId are required`);
+    if (n.weeklyAt) new Cron(n.weeklyAt);
+    for (const k of ["clientOfflineHours", "repoFullPercent"] as const)
+      if (n[k] !== undefined && !(Number(n[k]) > 0 && Number(n[k]) <= (k === "repoFullPercent" ? 100 : 24 * 365))) err(`${what}: ${k} is out of range`);
+    cfg.notifications.push({
+      ...n,
+      events,
+      ...(n.chatId !== undefined ? { chatId: String(n.chatId).trim() } : {}),
+      ...(n.secretFile ? { secretFile: abs(n.secretFile) } : {}),
+      ...(n.botTokenFile ? { botTokenFile: abs(n.botTokenFile) } : {}),
+    });
   }
   return cfg;
 }

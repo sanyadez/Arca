@@ -22,6 +22,7 @@ import * as accessJsM from "../ui/pages/access.js" with { type: "text" };
 import * as clientsJsM from "../ui/pages/clients.js" with { type: "text" };
 import * as recoveryJsM from "../ui/pages/recovery.js" with { type: "text" };
 import * as settingsJsM from "../ui/pages/settings.js" with { type: "text" };
+import * as notificationsJsM from "../ui/pages/notifications.js" with { type: "text" };
 import { VERSION_STRING } from "../version";
 
 /** A text import as a string (the TS types of .js/.html modules do not know about `type: "text"`). */
@@ -31,7 +32,7 @@ const [indexHtml, tokensCss, appCss, iconsJs, libJs, ukJs, appJs] = [indexHtmlM,
 ];
 const PAGES: Record<string, unknown> = {
   overview: overviewJsM, runs: runsJsM, run: runJsM, sources: sourcesJsM, source: sourceJsM, snapshots: snapshotsJsM, snapshot: snapshotJsM, sourceform: sourceformJsM,
-  repositories: repositoriesJsM, access: accessJsM, clients: clientsJsM, recovery: recoveryJsM, settings: settingsJsM,
+  repositories: repositoriesJsM, access: accessJsM, clients: clientsJsM, recovery: recoveryJsM, settings: settingsJsM, notifications: notificationsJsM,
 };
 
 const ASSETS: Record<string, [string, string]> = {

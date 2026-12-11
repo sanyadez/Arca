@@ -1,0 +1,124 @@
+# Notifications
+
+Arca can tell you when something goes wrong: a run fails, a check fails, a client stops calling in, or the storage
+fills up. It also says when things work again. Channels are set up in the web UI (**Settings → Notifications**) or in
+the config file.
+
+## Channels
+
+| Type | What it does |
+| --- | --- |
+| `webhook` | POSTs the message to a URL: n8n, Home Assistant, ntfy, a chat bridge, your own script. JSON by default, or plain text (`"format": "text"`). With a secret, the body is signed. |
+| `telegram` | Sends a message to a Telegram chat through your bot (`sendMessage`). |
+
+Every channel has its own list of events:
+
+| Event | When |
+| --- | --- |
+| `run-failed` | A backup, prune or restore ended with an error. Sent once; while it keeps failing, a reminder at most once a day. |
+| `check-failed` | A repository check found damaged or missing data. Same rules as `run-failed`. |
+| `client-offline` | A client has not called in for `clientOfflineHours` (default 24). |
+| `repo-full` | The storage's disk is at least `repoFullPercent` full (default 85). Only storage that reports its size (SFTP, local). Sent again only after it drops 5 points below the limit and fills up again. |
+| `weekly-summary` | On the channel's `weeklyAt` schedule (cron, default `0 9 * * 1`: Mondays at 09:00 server time): the week's runs, warnings and what to check. Off unless chosen. |
+
+When a failing source, check or prune works again, or an offline client is back, the channels that got the alert
+receive one `recovered` message. Restores alert on every failure and have no "works again". Interrupted runs and runs
+with warnings do not alert (warnings go to the weekly summary).
+
+A new channel gets every event except `weekly-summary`. A paused channel (`"enabled": false`) sends nothing.
+
+Delivery never holds up a run. A message that cannot be delivered is retried three times (after 5 s, 30 s and 2 min),
+each attempt with a 10 s timeout. Deliveries are kept for 30 days (at most 200 per channel) and shown on the
+Notifications page; a failing channel is also shown on the Overview.
+
+## Config
+
+```json
+"notifications": [
+  {
+    "name": "n8n",
+    "type": "webhook",
+    "url": "https://n8n.example.org/webhook/arca",
+    "secretFile": "/etc/arca/n8n-hook.secret",
+    "events": ["run-failed", "check-failed", "client-offline", "repo-full"]
+  },
+  {
+    "name": "ntfy",
+    "type": "webhook",
+    "url": "https://ntfy.example.org/arca-backups",
+    "format": "text",
+    "events": ["run-failed", "client-offline"]
+  },
+  {
+    "name": "phone",
+    "type": "telegram",
+    "botTokenFile": "/etc/arca/telegram-bot.secret",
+    "chatId": "123456789",
+    "events": ["run-failed", "check-failed", "weekly-summary"],
+    "clientOfflineHours": 12,
+    "weeklyAt": "0 18 * * 5"
+  }
+]
+```
+
+Names are free text (up to 64 characters, no `/`), unique regardless of case. Secrets live in files (mode 600), like
+repository passwords; the web UI writes them next to the config. The API never returns a webhook secret or a bot
+token (only whether a secret is set and a masked hint of the token).
+
+## Webhook message
+
+```json
+{
+  "event": "run-failed",
+  "severity": "error",
+  "title": "Backup of docs failed",
+  "text": "Cannot read /srv/docs: No such file or directory",
+  "subject": { "kind": "source", "name": "docs" },
+  "runId": 42,
+  "time": "2026-12-11T18:00:03.144Z",
+  "server": "backup-host"
+}
+```
+
+`event` is one of the events above, `recovered` or `test`; `severity` is `error`, `warning`, `ok` or `info`;
+`subject.kind` is `source`, `repo`, `client` or `server`. Headers: `X-Arca-Event: <event>` and, with a secret,
+`X-Arca-Signature: sha256=<hex HMAC-SHA256 of the raw body with the secret>`. Any 2xx answer counts as delivered.
+
+With `"format": "text"` the body is just `text`, plus the headers `Title`, `Priority` and `Tags` that
+[ntfy](https://ntfy.sh) understands: POST to `https://<ntfy server>/<topic>`.
+
+Checking the signature in Node or Bun:
+
+```js
+const expected = "sha256=" + createHmac("sha256", secret).update(rawBody).digest("hex");
+const ok = timingSafeEqual(Buffer.from(expected), Buffer.from(req.headers["x-arca-signature"] ?? ""));
+```
+
+## Telegram
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token.
+2. Add the bot to a chat (or open a chat with it) and send `/start` there.
+3. In **Add channel → Telegram**, paste the token and press **Detect**: the chats that wrote to the bot are listed.
+   Pick one (or type the chat id; group ids are negative) and press **Send test**.
+
+`ARCA_TELEGRAM_API` changes the Bot API address (default `https://api.telegram.org`), e.g. for a local Bot API server.
+
+## What is failing now
+
+`GET /api/problems` (read scope) and the MCP tool `problems_list` list the sources whose last backup failed (since
+when, how many failed runs, the last error), failing check or prune runs, offline clients and how full each storage
+is.
+
+## API
+
+All of these need the admin scope.
+
+| | |
+| --- | --- |
+| `GET /api/notifications` | channels (without secrets) with their last delivery, the deliveries of the last 24 h, the list of events |
+| `POST /api/notifications` | create: `{ name, type, events?, enabled?, url?, format?, secret?, botToken?, chatId?, clientOfflineHours?, repoFullPercent?, weeklyAt? }` |
+| `PUT /api/notifications/:name` | change (a new `name` renames it and keeps its history); fields left out stay as they were, `"secret": null` removes the signature, `"enabled": false` pauses |
+| `DELETE /api/notifications/:name` | remove the channel and its secret files |
+| `POST /api/notifications/:name/test` | send a test message now, one attempt; answers with the delivery |
+| `POST /api/notifications/test` | test a channel that is not saved yet (same body as create; `existing` names a saved channel whose secrets to reuse) |
+| `POST /api/notifications/telegram-chats` | `{ botToken }` or `{ existing }`: the bot's name and the chats that wrote to it |

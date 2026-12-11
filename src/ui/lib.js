@@ -274,6 +274,8 @@ export const toastError = (e) => toast(e?.message ?? String(e), "error");
 /**
  * Show a modal. `body` is h`` content; `actions` — [{label, kind, value}] from left to right.
  * Resolves with the value of the pressed action, or null on Cancel/Escape.
+ * An action with `onClick(modalEl, done, button)` does not close the modal by itself: it calls done(value) when it is
+ * finished (a save that may fail). `left: true` puts it at the left of the footer (Send test).
  */
 export function modal({ title, body, actions = [{ label: t("OK"), kind: "primary", value: true }], onMount }) {
   return new Promise((resolve) => {
@@ -284,8 +286,9 @@ export function modal({ title, body, actions = [{ label: t("OK"), kind: "primary
       <div class="m-head">${title}</div>
       <div class="m-body">${body}</div>
       <div class="m-foot">
+        ${actions.map((a, i) => (a.left ? h`<button class="btn ${a.kind ?? "secondary"}" data-i="${i}" style="margin-right:auto">${a.icon ? icon(a.icon) : ""}${a.label}</button>` : ""))}
         <button class="btn secondary" data-v="__cancel">${t("Cancel")}</button>
-        ${actions.map((a, i) => h`<button class="btn ${a.kind ?? "primary"}" data-i="${i}">${a.icon ? icon(a.icon) : ""}${a.label}</button>`)}
+        ${actions.map((a, i) => (a.left ? "" : h`<button class="btn ${a.kind ?? "primary"}" data-i="${i}">${a.icon ? icon(a.icon) : ""}${a.label}</button>`))}
       </div></div>`.s;
     const done = (v) => {
       document.removeEventListener("keydown", onKey);
@@ -298,7 +301,10 @@ export function modal({ title, body, actions = [{ label: t("OK"), kind: "primary
       if (e.target === scrim) return done(null);
       const b = e.target.closest("button[data-i],button[data-v]");
       if (!b) return;
-      done(b.dataset.v === "__cancel" ? null : actions[Number(b.dataset.i)].value);
+      if (b.dataset.v === "__cancel") return done(null);
+      const a = actions[Number(b.dataset.i)];
+      if (a.onClick) a.onClick(scrim.querySelector(".modal"), done, b);
+      else done(a.value);
     });
     document.body.append(scrim);
     onMount?.(scrim.querySelector(".modal"));

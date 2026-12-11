@@ -31,6 +31,7 @@ const ROUTES = [
   ["access", () => import("./pages/access.js")],
   ["recovery", () => import("./pages/recovery.js")],
   ["settings", () => import("./pages/settings.js")],
+  ["settings/notifications", () => import("./pages/notifications.js")],
   ["snapshots", () => import("./pages/snapshots.js")],
   ["snapshots/:repo/:id", () => import("./pages/snapshot.js")],
 ];

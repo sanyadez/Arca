@@ -84,5 +84,24 @@
         "monthly": 6
       }
     }
-  }
+  },
+  "notifications": [
+    {
+      "name": "n8n",
+      "type": "webhook",
+      "url": "https://n8n.example.org/webhook/arca",
+      "secretFile": "/etc/arca/n8n-hook.secret"
+    },
+    {
+      "name": "phone",
+      "type": "telegram",
+      "botTokenFile": "/etc/arca/telegram-bot.secret",
+      "chatId": "123456789",
+      "events": [
+        "run-failed",
+        "check-failed",
+        "weekly-summary"
+      ]
+    }
+  ]
 }

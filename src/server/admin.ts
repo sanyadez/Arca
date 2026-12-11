@@ -5,7 +5,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { openBackend } from "../backends";
@@ -20,6 +20,20 @@ import type { Config, SourceConf, TokenConf } from "./config";
 import { Cron } from "./cron";
 import { HttpError, type Service } from "./service";
 import { VERSION } from "../version";
+import {
+  CHANNEL_TYPES,
+  type ChannelDraft,
+  DEFAULT_EVENTS,
+  DEFAULT_FULL_PERCENT,
+  DEFAULT_OFFLINE_HOURS,
+  DEFAULT_WEEKLY,
+  failingRun,
+  EVENTS,
+  type NotificationConf,
+  REPEAT_MS,
+  tokenHint,
+} from "./notify";
+import { CHANNEL_NAME } from "./config";
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 const SCOPES = ["read", "backup", "restore", "admin", "client"] as const;
@@ -407,4 +421,168 @@ export async function restoreBinary() {
   const sha256 = createHash("sha256").update(await readFile(path)).digest("hex");
   restoreBinCache = { path, size: st.size, sha256, mtime: st.mtimeMs };
   return restoreBinCache;
+}
+
+// ── notifications ──
+
+async function readSecretFile(file: string | undefined) {
+  return file ? (await readFile(file, "utf8").catch(() => "")).trim() : "";
+}
+
+async function notificationView(svc: Service, n: NotificationConf) {
+  const deliveries = svc.notifier.deliveries(n.name);
+  const token = n.type === "telegram" ? await readSecretFile(n.botTokenFile) : "";
+  return {
+    name: n.name,
+    type: n.type,
+    enabled: n.enabled !== false,
+    pausedSince: n.enabled === false ? (n.pausedSince ?? null) : null,
+    created: n.created ?? null,
+    events: n.events,
+    url: n.url ?? null,
+    format: n.format ?? "json",
+    signed: !!n.secretFile,
+    chatId: n.chatId ?? null,
+    chatTitle: n.chatTitle ?? null,
+    botToken: token ? tokenHint(token) : null,
+    botName: n.botName ?? null,
+    clientOfflineHours: n.clientOfflineHours ?? DEFAULT_OFFLINE_HOURS,
+    repoFullPercent: n.repoFullPercent ?? DEFAULT_FULL_PERCENT,
+    weeklyAt: n.weeklyAt ?? DEFAULT_WEEKLY,
+    last: deliveries[0] ?? null,
+    failing: failingRun(deliveries),
+  };
+}
+
+export async function listNotifications(svc: Service) {
+  return {
+    events: EVENTS,
+    repeatHours: REPEAT_MS / 3_600_000,
+    channels: await Promise.all(svc.cfg.notifications.map((n) => notificationView(svc, n))),
+    recent: svc.notifier.recent(Date.now() - 86_400_000).slice(0, 50),
+  };
+}
+
+function findChannel(svc: Service, name: string) {
+  const n = svc.cfg.notifications.find((x) => x.name === name);
+  if (!n) throw new HttpError(404, `Unknown notification channel: ${name}`);
+  return n;
+}
+
+/** A channel from a form, on top of the saved one (fields left out keep their values). Secrets come back separately. */
+function channelFromBody(b: any, existing?: NotificationConf): { n: NotificationConf; secret?: string | null; botToken?: string } {
+  const name = typeof b.name === "string" ? b.name.trim() : existing?.name;
+  if (!name || !CHANNEL_NAME.test(name)) throw new HttpError(400, "Name: 1–64 characters, without /");
+  const type = existing?.type ?? b.type;
+  if (!(CHANNEL_TYPES as readonly string[]).includes(type)) throw new HttpError(400, "type: webhook or telegram");
+  const n: NotificationConf = { ...(existing ?? { created: new Date().toISOString() }), name, type, events: Array.isArray(b.events) ? b.events.map(String) : (existing?.events ?? DEFAULT_EVENTS) };
+  if (b.enabled === false && existing?.enabled !== false) Object.assign(n, { enabled: false, pausedSince: new Date().toISOString() });
+  else if (b.enabled === true) delete n.enabled, delete n.pausedSince;
+  for (const k of ["clientOfflineHours", "repoFullPercent"] as const)
+    if (b[k] !== undefined) {
+      if (b[k] === null || b[k] === "") delete n[k];
+      else n[k] = Number(b[k]);
+    }
+  if (b.weeklyAt !== undefined) {
+    if (!b.weeklyAt || b.weeklyAt === DEFAULT_WEEKLY) delete n.weeklyAt;
+    else n.weeklyAt = String(b.weeklyAt);
+  }
+  if (type === "webhook") {
+    if (typeof b.url === "string" && b.url.trim()) n.url = b.url.trim();
+    if (b.format === "json" || b.format === "text") n.format = b.format;
+    if (n.format === "json") delete n.format;
+    const secret = typeof b.secret === "string" && b.secret.trim() ? b.secret.trim() : b.secret === null || b.secret === "" ? null : undefined;
+    return { n, secret };
+  }
+  if (b.chatId !== undefined) n.chatId = String(b.chatId).trim();
+  if (b.chatTitle !== undefined) {
+    if (b.chatTitle) n.chatTitle = String(b.chatTitle).slice(0, 128);
+    else delete n.chatTitle;
+  }
+  return { n, botToken: typeof b.botToken === "string" && b.botToken.trim() ? b.botToken.trim() : undefined };
+}
+
+/** Secrets of a channel are files next to the config; a new value gets a new file and the old one goes. */
+async function notifySecret(svc: Service, kind: string, value: string): Promise<string> {
+  return store(svc).writeSecret(`notify-${kind}-${randomBytes(6).toString("hex")}.secret`, value);
+}
+
+async function dropSecret(file: string | undefined) {
+  if (file && /\/notify-[^/]+\.secret$/.test(file)) await rm(file, { force: true }).catch(() => {});
+}
+
+export async function saveNotification(svc: Service, name: string | null, b: any) {
+  const existing = name ? findChannel(svc, name) : undefined;
+  const { n, secret, botToken } = channelFromBody(b, existing);
+  if (svc.cfg.notifications.some((x) => x !== existing && x.name.toLowerCase() === n.name.toLowerCase())) throw new HttpError(409, `A channel named ${n.name} already exists`);
+  const created: string[] = [];
+  const dropped: (string | undefined)[] = [];
+  try {
+    if (secret) {
+      created.push((n.secretFile = await notifySecret(svc, "hmac", secret)));
+      dropped.push(existing?.secretFile);
+    } else if (secret === null) {
+      dropped.push(n.secretFile);
+      delete n.secretFile;
+    }
+    if (botToken) {
+      created.push((n.botTokenFile = await notifySecret(svc, "telegram", botToken)));
+      dropped.push(existing?.botTokenFile);
+      const bot = await svc.notifier.telegramBot(botToken);
+      if (bot) n.botName = bot;
+      else delete n.botName;
+    }
+    await save(svc, (raw) => {
+      const list: any[] = (raw.notifications ??= []);
+      const i = existing ? list.findIndex((x) => x.name === existing.name) : -1;
+      if (i >= 0) list[i] = n;
+      else list.push(n);
+    });
+  } catch (e) {
+    for (const f of created) await dropSecret(f);
+    throw e;
+  }
+  for (const f of dropped) await dropSecret(f);
+  if (existing && existing.name !== n.name) svc.notifier.renameChannel(existing.name, n.name);
+  return notificationView(svc, findChannel(svc, n.name));
+}
+
+export async function deleteNotification(svc: Service, name: string) {
+  const n = findChannel(svc, name);
+  await save(svc, (raw) => {
+    raw.notifications = (raw.notifications ?? []).filter((x: any) => x.name !== name);
+  });
+  await dropSecret(n.secretFile);
+  await dropSecret(n.botTokenFile);
+  svc.notifier.forgetChannel(name);
+  return { removed: name };
+}
+
+/** Test a saved channel as it is. */
+export async function testNotification(svc: Service, name: string) {
+  return svc.notifier.test(findChannel(svc, name), true);
+}
+
+/** Test what the form holds, before saving: `existing` names the channel whose secrets to reuse. */
+export async function testNotificationDraft(svc: Service, b: any) {
+  const existing = typeof b.existing === "string" ? findChannel(svc, b.existing) : undefined;
+  const { n, secret, botToken } = channelFromBody({ name: "test", ...b }, existing);
+  const draft: ChannelDraft = { ...n, ...(secret ? { secret } : {}), ...(botToken ? { botToken } : {}) };
+  if (secret === null) delete draft.secretFile;
+  if (draft.type === "webhook" && !/^https?:\/\/\S+$/.test(draft.url ?? "")) throw new HttpError(400, "URL: http:// or https:// address");
+  if (draft.type === "telegram" && !draft.chatId) throw new HttpError(400, "Choose a chat");
+  return svc.notifier.test(draft, !!existing && existing.name === n.name);
+}
+
+/** Chats that wrote to the bot (Detect). */
+export async function telegramChats(svc: Service, b: any) {
+  const existing = typeof b.existing === "string" ? findChannel(svc, b.existing) : undefined;
+  const token = typeof b.botToken === "string" && b.botToken.trim() ? b.botToken.trim() : await readSecretFile(existing?.botTokenFile);
+  if (!token) throw new HttpError(400, "Paste the bot token first");
+  try {
+    const [bot, chats] = await Promise.all([svc.notifier.telegramBot(token), svc.notifier.telegramChats(token)]);
+    return { bot, chats };
+  } catch (e: any) {
+    throw new HttpError(400, e.message);
+  }
 }

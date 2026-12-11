@@ -34,7 +34,9 @@ export async function page(el, _params, { session, navigate }) {
           <button class="btn primary" id="backup-all" ${canBackup && o.sources.length ? "" : "disabled"}>${icon("play")}${t("Back up all now")}</button>
         </div>
       </div>
+      ${problemBanner(o)}
       ${phoneBanner(o.attention)}
+      ${phoneNotifyBanner(o.notifications)}
       <div class="grid metrics">
         ${metric(t("Sources"), num(m.sources.total), [t("{n} OK", { n: m.sources.ok }), m.sources.running && t("{n} running", { n: m.sources.running }), m.sources.issues && tn("{n} issue", "{n} issues", m.sources.issues)])}
         ${metric(t("Protected data"), bytes(m.protected), [t("{size} stored", { size: bytes(m.stored) }), m.dedup && t("dedup {x}×", { x: m.dedup })])}
@@ -145,6 +147,45 @@ function phoneBanner(attention) {
   const w = src.length - e;
   return h`<a class="problem-banner show-phone" href="#/sources/${encodeURIComponent(src[0].name)}" style="${e ? "" : "background:var(--warn-soft)"}">${icon("triangle-alert")}
     <div class="grow"><b>${[e && tn("{n} error", "{n} errors", e), w && tn("{n} warning", "{n} warnings", w)].filter(Boolean).join(" · ")}</b><div class="small ellipsis">${src.map((a) => a.name).join(" · ")}</div></div>${icon("chevron-right")}</a>`;
+}
+
+/** Desktop: what is failing, and whether anybody has been told. */
+function problemBanner(o) {
+  const src = o.attention.filter((a) => a.kind === "source");
+  const n = o.notifications;
+  const bad = n?.failing ?? [];
+  if (!src.length && !bad.length) return "";
+  const sentLine = () => {
+    const by = new Map();
+    for (const name of src.map((a) => a.name)) for (const d of n?.sent?.[name] ?? []) by.set(d.channel, [...(by.get(d.channel) ?? []), d]);
+    if (!n?.channels) return t("No notification channels: nobody is told about this.");
+    if (!by.size) return t("No alert about these has been sent yet.");
+    return t("Sent to {list}", {
+      list: [...by]
+        .map(([ch, ds]) => `${ch} (${ds[0].type === "telegram" ? "Telegram" : "Webhook"}) ${[...new Set(ds.map((d) => rel(d.at)))].slice(0, 3).join(t(" and "))}`)
+        .join(" · "),
+    });
+  };
+  const top = src.length
+    ? h`<div class="pb-row danger">${icon("circle-alert")}<div class="grow" style="min-width:0"><div class="ellipsis"><b>${tn("{n} source failing", "{n} sources failing", src.length)}</b>&nbsp; ${src.map((a) => `${a.name} — ${a.summary}`).join(" · ")}</div><div class="small muted ellipsis">${sentLine()}</div></div>
+        <a class="btn secondary" href="#/sources?filter=failing">${icon("folder-search")}${t("Show failing sources")}</a></div>`
+    : "";
+  const bottom = bad.length
+    ? h`<div class="pb-row">${icon("bell-off", "danger-ic")}<div class="grow ellipsis"><b>${tn("{n} notification channel is failing:", "{n} notification channels are failing:", bad.length)}</b> <span class="muted">${bad.map((c) => `${c.name} · ${t("{error} since {time}", { error: c.error, time: clock(c.since) })}`).join(" · ")}</span></div>
+        <a class="btn ghost" href="#/settings/notifications">${icon("arrow-right")}${t("Open notifications")}</a></div>`
+    : src.length && !n?.channels
+      ? h`<div class="pb-row">${icon("bell-off", "muted-ic")}<div class="grow ellipsis muted">${t("Arca can send these to a webhook or Telegram.")}</div><a class="btn ghost" href="#/settings/notifications">${icon("arrow-right")}${t("Set up notifications")}</a></div>`
+      : "";
+  return h`<div class="card problem-card hide-phone">${top}${bottom}</div>`;
+}
+
+/** Phone: alerts that do not get through. */
+function phoneNotifyBanner(n) {
+  const bad = n?.failing ?? [];
+  if (!bad.length) return "";
+  const ok = (n.working ?? 0) > 0;
+  return h`<a class="problem-banner show-phone" href="#/settings/notifications" style="background:var(--warn-soft)">${icon("bell-off")}
+    <div class="grow"><b>${t("Alerts to {name} are failing", { name: bad.map((c) => c.name).join(", ") })}</b><div class="small ellipsis">${bad[0].error}${ok ? ` · ${t("other channels work")}` : ""}</div></div>${icon("chevron-right")}</a>`;
 }
 
 function phoneSources(sources) {

@@ -1,5 +1,5 @@
 // Settings: what this server is and how it is set up; the web UI's own preferences; the config file.
-import { api, bindLang, can, h, ht, icon, langSelect, modal, t, toast, toastError } from "../lib.js";
+import { api, bindLang, can, h, ht, icon, langSelect, modal, t, tn, toast, toastError } from "../lib.js";
 
 export async function page(el, _params, { session }) {
   const s = session.server;
@@ -29,8 +29,8 @@ export async function page(el, _params, { session }) {
       </div>
       <div class="stack" style="gap:24px">
         <div class="card">
-          <div class="card-head"><span style="display:flex;gap:8px;align-items:center">${icon("info")}${t("Notifications")} <span class="tag">${t("Soon")}</span></span></div>
-          <div style="padding:16px 24px" class="muted">${t("Coming: email, ntfy and webhooks when a backup fails. Until then the Overview shows what needs attention.")}</div>
+          <div class="card-head"><span style="display:flex;gap:8px;align-items:center">${icon("bell")}${t("Notifications")}</span><a class="btn secondary sm" href="#/settings/notifications">${t("Open")}${icon("chevron-right")}</a></div>
+          <div style="padding:16px 24px" id="notify-sum" class="muted">${t("Webhook and Telegram alerts when a backup, a check or a client breaks.")}</div>
         </div>
         <div class="card pad">
           <h3 style="display:flex;gap:8px;align-items:center">${icon("file")}${t("Config")}</h3>
@@ -55,6 +55,16 @@ export async function page(el, _params, { session }) {
     el.querySelectorAll("#theme button").forEach((x) => x.classList.toggle("on", x === b));
   }));
   bindLang(el, "lang-set");
+  if (isAdmin)
+    api("/api/notifications")
+      .then((n) => {
+        const on = n.channels.filter((c) => c.enabled);
+        const bad = on.filter((c) => c.failing);
+        const box = el.querySelector("#notify-sum");
+        if (box && n.channels.length)
+          box.innerHTML = h`${tn("{n} channel", "{n} channels", n.channels.length)}: ${n.channels.map((c) => c.name).join(", ")}${bad.length ? h` · <span style="color:var(--danger)">${tn("{n} failing", "{n} failing", bad.length)}</span>` : ""}`.s;
+      })
+      .catch(() => {});
   el.querySelector("#out-all").onclick = async () => {
     const ok = await modal({ title: t("Sign out everywhere?"), body: h`<p style="margin:0">${ht("Every web session signed in with the token {name} ends, including this one.", { name: h`<b>${session.name}</b>` })}</p>`, actions: [{ label: t("Sign out everywhere"), kind: "danger", value: true }] });
     if (!ok) return;
@@ -65,7 +75,6 @@ export async function page(el, _params, { session }) {
       toastError(e);
     }
   };
-  void isAdmin;
   void toast;
 }
 

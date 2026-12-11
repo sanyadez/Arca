@@ -52,6 +52,14 @@ export const TOOLS: Tool[] = [
     run: async (svc) => svc.sourcesInfo(),
   },
   {
+    name: "problems_list",
+    description:
+      "What is wrong right now: sources whose last backup failed (since when, how many failed runs, last error), failing check/prune of repositories, offline clients and storage fill level. Empty lists mean all is well.",
+    scope: "read",
+    inputSchema: obj({}),
+    run: async (svc) => svc.problems(),
+  },
+  {
     name: "repos_list",
     description: "Repositories (storages) and their maintenance schedules.",
     scope: "read",
@@ -180,7 +188,7 @@ async function handleOne(svc: Service, who: TokenConf, m: RpcReq): Promise<unkno
         instructions:
           "Arca: encrypted, deduplicated backups of server directories. " +
           "sources_list — what is backed up; backup_run — run now; snapshots_list/snapshot_ls — browse backups; " +
-          "snapshot_restore — restore into a new directory on the server (overwrites nothing).",
+          "snapshot_restore — restore into a new directory on the server (overwrites nothing); problems_list — what is failing now.",
       });
     }
     case "ping":

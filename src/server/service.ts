@@ -24,6 +24,7 @@ import { RunsDb, type Run, type RunKind } from "./db";
 import { LiveRun } from "./live";
 import type { ConfigStore } from "./configstore";
 import { ClientHub } from "./clients";
+import { Notifier, failingRun, type Problems } from "./notify";
 
 export const DEFAULT_PRUNE = "30 4 * * 0";
 export const DEFAULT_CHECK = "0 5 * * *";
@@ -38,6 +39,7 @@ export class Service {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private crons = new Map<string, Cron>();
   readonly clients: ClientHub;
+  readonly notifier: Notifier;
 
   constructor(
     readonly cfg: Config,
@@ -47,6 +49,7 @@ export class Service {
     readonly configStore?: ConfigStore,
   ) {
     this.db = db ?? new RunsDb(join(cfg.dataDir, "runs.sqlite"));
+    this.notifier = new Notifier(this);
     this.clients = new ClientHub(() => this.cfg, { get: (k) => this.db.getValue(k), set: (k, v) => this.db.setValue(k, v), del: (k) => this.db.deleteValue(k) });
   }
 
@@ -64,6 +67,7 @@ export class Service {
     this.cfg.repos = next.repos;
     this.cfg.sources = next.sources;
     this.cfg.restoreRoot = next.restoreRoot;
+    this.cfg.notifications = next.notifications;
     this.log("config changed from the API");
   }
 
@@ -142,6 +146,11 @@ export class Service {
       } finally {
         this.active.delete(runId);
         live.finish(this.db.get(runId)!);
+      }
+      try {
+        this.notifier.runFinished(this.db.get(runId)!);
+      } catch (e: any) {
+        this.log(`notifications: ${e?.message ?? e}`);
       }
       if (kind !== "restore") void this.computeRepoStats(repo).catch((e) => this.log(`stats ${repo}: ${e?.message ?? e}`));
       return this.db.get(runId)!;
@@ -567,11 +576,75 @@ export class Service {
         next: upcoming.find((u) => u.kind === "backup") ?? null,
       },
       attention,
+      notifications: this.notifySummary(attention.filter((a) => a.kind === "source").map((a) => a.name)),
       running: this.activeRuns(),
       sources,
       repos,
       upcoming: upcoming.slice(0, 5),
     };
+  }
+
+  /** For the Overview banner: channels whose deliveries fail, and where alerts about failing sources went. */
+  private notifySummary(sources: string[]) {
+    const chans = this.cfg.notifications;
+    const failing = chans
+      .filter((c) => c.enabled !== false)
+      .map((c) => ({ name: c.name, type: c.type, run: failingRun(this.notifier.deliveries(c.name)) }))
+      .filter((c) => c.run)
+      .map((c) => ({ name: c.name, type: c.type, error: c.run!.last.error ?? "", since: c.run!.since }));
+    const recent = this.notifier.recent(Date.now() - 30 * 86400_000);
+    const sent: Record<string, { channel: string; type: string; at: string }[]> = {};
+    for (const name of sources)
+      sent[name] = recent
+        .filter((d) => d.ok && d.subject?.kind === "source" && d.subject.name === name && d.event !== "recovered")
+        .slice(0, 4)
+        .map((d) => ({ channel: d.channel, type: chans.find((c) => c.name === d.channel)?.type ?? "", at: d.at }));
+    return { channels: chans.length, working: chans.filter((c) => c.enabled !== false).length - failing.length, failing, sent };
+  }
+
+  /** What is wrong right now: failing sources and maintenance, offline clients, nearly full storage. */
+  problems(): Problems {
+    const sources: Problems["sources"] = [];
+    for (const [name, s] of Object.entries(this.cfg.sources)) {
+      const last = this.db.list({ kind: "backup", source: name, status: "ok,warning,error", limit: 1 })[0];
+      if (last?.status !== "error") continue;
+      const good = this.db.lastGood("backup", { source: name });
+      const errs = this.db.list({ kind: "backup", source: name, status: "error", since: good?.started, limit: 500 });
+      sources.push({ source: name, repo: s.repo, since: errs.at(-1)?.started ?? null, failures: errs.length, error: last.summary ?? "", runId: last.id });
+    }
+    const repos: Problems["repos"] = [];
+    for (const name of Object.keys(this.cfg.repos))
+      for (const kind of ["check", "prune"] as const) {
+        const last = this.db.list({ kind, repo: name, status: "ok,warning,error", limit: 1 })[0];
+        if (last?.status !== "error") continue;
+        const good = this.db.list({ kind, repo: name, status: "ok,warning", limit: 1 })[0];
+        const errs = this.db.list({ kind, repo: name, status: "error", since: good?.started, limit: 500 });
+        repos.push({ repo: name, kind, since: errs.at(-1)?.started ?? null, error: last.summary ?? "", runId: last.id });
+      }
+    const clients: Problems["clients"] = [];
+    for (const t of this.cfg.tokens)
+      if (t.scopes.includes("client")) {
+        const st = this.clients.state(t.name);
+        if (!st.online && st.lastSeen) clients.push({ client: t.name, lastSeen: st.lastSeen });
+      }
+    const storage: Problems["storage"] = [];
+    for (const name of Object.keys(this.cfg.repos)) {
+      const u = this.db.getValue<RepoStats>(`repo-stats:${name}`)?.usage;
+      if (u && u.total > 0) storage.push({ repo: name, used: u.used, total: u.total, percent: Math.round((u.used / u.total) * 100) });
+    }
+    return { sources, repos, clients, storage };
+  }
+
+  /** Text of the weekly summary notification. */
+  weekSummary() {
+    const since = new Date(Date.now() - 7 * 86400_000).toISOString();
+    const c = this.db.statusCounts({ since, kind: "backup" });
+    const p = this.problems();
+    const lines = [`Backups in the last 7 days: ${c.ok ?? 0} ok, ${c.warning ?? 0} with warnings, ${c.error ?? 0} failed.`];
+    if (p.sources.length) lines.push(`Failing now: ${p.sources.map((s) => s.source).join(", ")}.`);
+    if (p.repos.length) lines.push(`Maintenance failing: ${p.repos.map((r) => `${r.kind} ${r.repo}`).join(", ")}.`);
+    for (const s of p.storage) lines.push(`Storage ${s.repo}: ${s.percent}% full.`);
+    return { title: p.sources.length ? `Arca weekly: ${p.sources.length} source(s) failing` : "Arca weekly: all good", text: lines.join("\n") };
   }
 
   // ── scheduler ──
@@ -598,6 +671,11 @@ export class Service {
 
   private tick() {
     const now = new Date();
+    try {
+      this.notifier.sweep(now);
+    } catch (e: any) {
+      this.log(`notifications: ${e?.message ?? e}`);
+    }
     for (const job of this.dueAt(now)) {
       // Don't queue again if the previous identical run hasn't finished yet.
       const busy = [...this.active.values()].some(
