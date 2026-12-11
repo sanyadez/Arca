@@ -356,6 +356,27 @@ export async function createToken(svc: Service, b: any) {
   return { token: secret, name, scopes: entry.scopes, inbox: entry.inbox ?? [], expires: entry.expires ?? null };
 }
 
+/** Which inboxes a token may upload into; an empty list takes the inbox scope away. */
+export async function setTokenInbox(svc: Service, name: string, list: unknown) {
+  const t = svc.cfg.tokens.find((x) => x.name === name);
+  if (!t) throw new HttpError(404, `Unknown token: ${name}`);
+  if (t.scopes.includes("client")) throw new HttpError(400, "A client token cannot upload into inboxes");
+  if (!Array.isArray(list)) throw new HttpError(400, "inbox is a list of inbox sources");
+  const inbox = [...new Set(list.map(String))];
+  const bad = inbox.find((n) => !svc.cfg.sources[n]?.path.startsWith("inbox://"));
+  if (bad) throw new HttpError(400, `${bad} is not an inbox source`);
+  if (!inbox.length && t.scopes.every((x) => x === "inbox")) throw new HttpError(400, "This token can only upload: revoke it instead");
+  await save(svc, (raw) => {
+    const e = raw.tokens.find((x: any) => x.name === name);
+    const others = e.scopes.filter((x: string) => x !== "inbox");
+    e.scopes = inbox.length ? [...others, "inbox"] : others;
+    if (inbox.length) e.inbox = inbox;
+    else delete e.inbox;
+  });
+  const n = svc.cfg.tokens.find((x) => x.name === name)!;
+  return { name, scopes: n.scopes, inbox: n.inbox ?? [] };
+}
+
 export async function revokeToken(svc: Service, name: string) {
   const t = svc.cfg.tokens.find((x) => x.name === name);
   if (!t) throw new HttpError(404, `Unknown token: ${name}`);

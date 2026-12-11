@@ -1,4 +1,4 @@
-// New / edit source: a five-step wizard (Where → What → When → Keep → Review).
+// New / edit source: a five-step wizard (Where → What → When → Keep → Review); an inbox for agents skips What and When.
 import { adminTag, api, bytes, can, clientBadge, copyText, cronText, h, ht, icon, locale, modal, num, raw, stamp, t, tn, toast, toastError } from "../lib.js";
 
 const STEPS = [t("Where"), t("What"), t("When"), t("Keep"), t("Review")];
@@ -13,7 +13,9 @@ const RETENTION_PRESETS = {
   default: { last: 5, hourly: 24, daily: 7, weekly: 4, monthly: 12, yearly: 2 },
   everything: {},
   minimal: { last: 3, daily: 7 },
+  inbox: { withinDays: 90, last: 20 },
 };
+const MIB = 1024 * 1024;
 const RET_KEYS = [
   ["last", t("Keep last"), t("The most recent snapshots, of any age")],
   ["hourly", t("Hourly"), t("Newest per hour")],
@@ -21,6 +23,14 @@ const RET_KEYS = [
   ["weekly", t("Weekly"), t("Newest per week")],
   ["monthly", t("Monthly"), t("Newest per month")],
   ["yearly", t("Yearly"), t("Newest per year")],
+];
+/** An inbox keeps uploads by age: "the last 90 days, and always the last 20". */
+const INBOX_RET_KEYS = [
+  ["withinDays", t("Days"), t("Every upload of the last N days")],
+  ["last", t("Keep last"), t("The most recent uploads, of any age")],
+  ["daily", t("Daily"), t("Newest per day")],
+  ["weekly", t("Weekly"), t("Newest per week")],
+  ["monthly", t("Monthly"), t("Newest per month")],
 ];
 const DAYS = [t("Sunday"), t("Monday"), t("Tuesday"), t("Wednesday"), t("Thursday"), t("Friday"), t("Saturday")];
 /** Short retention rules for the review step: "5 last, 24 hourly". */
@@ -31,6 +41,7 @@ const RET_SHORT = {
   weekly: (n) => t("{n} weekly", { n }),
   monthly: (n) => t("{n} monthly", { n }),
   yearly: (n) => t("{n} yearly", { n }),
+  withinDays: (n) => t("all of the last {n} days", { n }),
 };
 
 export async function page(el, params, { session, navigate }) {
@@ -68,6 +79,10 @@ export async function page(el, params, { session, navigate }) {
     preview: null,
     previewFor: "",
     testing: false,
+    maxMiB: "512",
+    maxFiles: "10000",
+    types: "",
+    description: "",
   };
   let key = null;
 
@@ -76,7 +91,17 @@ export async function page(el, params, { session, navigate }) {
     Object.assign(st, { name: d.name, nameTouched: true, repo: d.repo, exclude: [...d.exclude], retention: d.retention ?? {}, retPreset: d.retention ? "custom" : "everything", step: 4 });
     const m = /^ssh:\/\/(?:([^@/]+)@)?([^/:]+)(?::(\d+))?(\/.*)$/.exec(d.path);
     const c = /^client:\/\/([^/]+)(\/.*)$/.exec(d.path);
-    if (m) Object.assign(st, { type: "ssh", user: m[1] ?? "", host: m[2], port: m[3] ?? "22", rpath: m[4], forced: !!d.ssh?.forced });
+    if (d.path.startsWith("inbox://"))
+      Object.assign(st, {
+        type: "inbox",
+        step: 4,
+        retPreset: d.retention ? "custom" : "everything",
+        maxMiB: String(Math.round(((d.inbox?.maxBytes ?? 512 * MIB) / MIB) * 100) / 100),
+        maxFiles: String(d.inbox?.maxFiles ?? 10000),
+        types: (d.inbox?.allowedExt ?? []).map((x) => `.${x}`).join(" "),
+        description: d.description ?? "",
+      });
+    else if (m) Object.assign(st, { type: "ssh", user: m[1] ?? "", host: m[2], port: m[3] ?? "22", rpath: m[4], forced: !!d.ssh?.forced });
     else if (c) Object.assign(st, { type: "client", client: c[1], cpath: c[2] });
     else st.path = d.path;
     setSchedule(d.schedule);
@@ -111,16 +136,24 @@ export async function page(el, params, { session, navigate }) {
     }
   }
 
+  const isInbox = () => st.type === "inbox";
+  /** Steps of this kind of source, as indexes into STEPS. */
+  const flow = () => (isInbox() ? [0, 3, 4] : [0, 1, 2, 3, 4]);
+  const pos = () => flow().indexOf(st.step);
+  const last = () => flow().at(-1);
+  const allowedExt = () => [...new Set(st.types.split(/[\s,]+/).map((x) => x.trim().toLowerCase().replace(/^\./, "")).filter(Boolean))];
+
   const sourcePath = () =>
-    st.type === "local" ? st.path.trim()
+    st.type === "inbox" ? `inbox://${st.name}`
+    : st.type === "local" ? st.path.trim()
     : st.type === "client" ? `client://${st.client}${st.cpath.trim()}`
     : `ssh://${st.user ? `${st.user}@` : ""}${st.host.trim()}${st.port && st.port !== "22" ? `:${st.port}` : ""}${st.rpath.trim()}`;
   const rootPath = () => (st.type === "local" ? st.path.trim() : st.type === "client" ? st.cpath.trim() : st.rpath.trim());
-  const where = () => (st.type === "local" ? st.path.trim() : st.type === "client" ? st.client && st.cpath.trim().startsWith("/") : st.host.trim() && st.rpath.trim().startsWith("/"));
+  const where = () => (isInbox() ? /^[a-z0-9][a-z0-9_-]{0,62}$/.test(st.name) && Number(st.maxMiB) > 0 && Number.isInteger(Number(st.maxFiles)) && Number(st.maxFiles) > 0 : st.type === "local" ? st.path.trim() : st.type === "client" ? st.client && st.cpath.trim().startsWith("/") : st.host.trim() && st.rpath.trim().startsWith("/"));
   const sshBody = () => (st.type === "ssh" ? { forced: st.forced, identity: key?.identity, sshOptions: ["StrictHostKeyChecking=accept-new"] } : undefined);
 
   function autoName() {
-    if (st.nameTouched) return;
+    if (st.nameTouched || isInbox()) return;
     const seg = rootPath().replace(/\/+$/, "").split("/").pop() ?? "";
     // On a client the machine is part of the name: two machines often have the same folders.
     const base = st.type === "client" && rootPath() ? `${st.client}-${seg}` : seg;
@@ -132,13 +165,13 @@ export async function page(el, params, { session, navigate }) {
   function draw() {
     el.innerHTML = h`
       <div class="crumbs"><a href="#/sources">${t("Sources")}</a>${icon("chevron-right")}${editing ? h`<a href="#/sources/${encodeURIComponent(editing)}">${editing}</a>${icon("chevron-right")}<span class="cur">${t("Edit")}</span>` : h`<span class="cur">${t("New source")}</span>`}</div>
-      <div class="page-head"><div><h1>${editing ? t("Edit {name}", { name: editing }) : t("New source")}</h1><div class="sub">${t("Step {n} of {total}", { n: st.step + 1, total: 5 })} · ${SUBTITLE[st.step]}</div></div>
+      <div class="page-head"><div><h1>${editing ? t("Edit {name}", { name: editing }) : t("New source")}</h1><div class="sub">${t("Step {n} of {total}", { n: pos() + 1, total: flow().length })} · ${isInbox() && st.step === 0 ? t("Where the files come from") : SUBTITLE[st.step]}</div></div>
         <div class="actions">${editing ? h`<button class="btn ghost" id="remove" style="color:var(--danger)">${icon("x")}${t("Remove source")}</button>` : ""}<a class="btn ghost" href="#/sources${editing ? `/${encodeURIComponent(editing)}` : ""}">${icon("x")}${t("Cancel")}</a></div></div>
-      <div class="stepper">${STEPS.map((s, i) => h`<button type="button" class="stp ${i < st.step ? "done" : i === st.step ? "cur" : ""}" data-go="${i}" ${i > st.step && !canGo(i) ? "disabled" : ""}><span class="c">${i < st.step ? icon("check") : i + 1}</span><span>${s}</span></button>${i < 4 ? raw(`<span class="stp-line ${i < st.step ? "done" : ""}"></span>`) : ""}`)}</div>
+      <div class="stepper">${flow().map((i, n) => h`<button type="button" class="stp ${i < st.step ? "done" : i === st.step ? "cur" : ""}" data-go="${i}" ${i > st.step && !canGo(i) ? "disabled" : ""}><span class="c">${i < st.step ? icon("check") : n + 1}</span><span>${STEPS[i]}</span></button>${n < flow().length - 1 ? raw(`<span class="stp-line ${i < st.step ? "done" : ""}"></span>`) : ""}`)}${isInbox() ? h`<span class="muted small stp-note">${t("An inbox skips What and When: agents choose the files, and uploads start the backup.")}</span>` : ""}</div>
       <div id="body">${[stepWhere, stepWhat, stepWhen, stepKeep, stepReview][st.step]()}</div>
       <div class="wiz-foot"><div class="grow">${footSummary()}</div>
         ${st.step > 0 ? h`<button class="btn secondary" id="back">${icon("chevron-left")}${t("Back")}</button>` : ""}
-        ${st.step < 4 ? h`<button class="btn primary" id="next" ${canGo(st.step + 1) ? "" : "disabled"}>${t("Next")}${icon("arrow-right")}</button>` : h`<button class="btn primary" id="save">${icon(editing ? "check" : "plus")}${editing ? t("Save changes") : t("Create source")}</button>`}</div>`.s;
+        ${st.step < last() ? h`<button class="btn primary" id="next" ${canGo(flow()[pos() + 1]) ? "" : "disabled"}>${t("Next")}${icon("arrow-right")}</button>` : h`<button class="btn primary" id="save">${icon(editing ? "check" : "plus")}${editing ? t("Save changes") : t("Create source")}</button>`}</div>`.s;
     bind();
   }
 
@@ -149,6 +182,7 @@ export async function page(el, params, { session, navigate }) {
   }
 
   function footSummary() {
+    if (isInbox() && st.step === 0) return h`${t("Inbox {name} in {repo} · agents upload on demand, no schedule", { name: st.name || "…", repo: st.repo })}`;
     if (st.step === 0) return where() ? h`<span class="mono small">${sourcePath()}</span>` : h`<span class="muted">${t("Choose where the folder lives")}</span>`;
     if (st.step === 1) {
       const p = st.preview;
@@ -161,6 +195,27 @@ export async function page(el, params, { session, navigate }) {
     return h`<span class="muted">${t("Nothing is saved until you press the button.")}</span>`;
   }
 
+  function inboxFields() {
+    return h`<div class="card pad stack"><h3 style="margin:0">${t("Inbox")}</h3>
+      <div class="grid inbox-f">
+        <div class="field"><label for="f-name">${t("Name")}</label><input class="input big mono" id="f-name" value="${st.name}" ${editing ? raw("disabled") : ""} placeholder="agent-reports" spellcheck="false" /><span class="hint">${editing ? t("The name of a source cannot change.") : t("Agents name the inbox in inbox_put. Letters, digits and dashes.")}</span></div>
+        <div class="field"><label for="f-repo">${t("Repository")}</label><select class="input big" id="f-repo">${repos.map((r) => h`<option value="${r}" ${r === st.repo ? raw("selected") : ""}>${r}</option>`)}</select><span class="hint">${repoUse(st.repo)}</span></div>
+      </div>
+      <div class="grid inbox-f2">
+        <div class="field"><label for="f-maxmib">${t("Limit per upload")}</label><div class="input-wrap"><input class="input big mono" id="f-maxmib" value="${st.maxMiB}" inputmode="decimal" /><span class="suffix mono muted">MiB</span></div></div>
+        <div class="field"><label for="f-maxfiles">${t("Files per upload")}</label><input class="input big mono" id="f-maxfiles" value="${st.maxFiles}" inputmode="numeric" /></div>
+        <div class="field"><label for="f-types">${t("Allowed file types")}</label><input class="input big mono" id="f-types" value="${st.types}" placeholder="${t("Any")}" spellcheck="false" /><span class="hint">${t("Or a list of extensions, e.g. .md .pdf .sql.gz")}</span></div>
+      </div>
+      <div class="field"><label for="f-desc">${t("Description")} <span class="muted">${t("(optional)")}</span></label><input class="input big" id="f-desc" value="${st.description}" placeholder="${t("Files that agents upload through MCP")}" /></div>
+      ${editing ? "" : h`<div class="notice info">${icon("info")}<div>${t("After you create the inbox, Arca offers to make an upload token for it. An existing agent token can get the inbox scope in Access.")}</div></div>`}
+    </div>`;
+  }
+
+  function repoUse(name) {
+    const u = overview.repos.find((r) => r.name === name)?.stats?.usage;
+    return u ? t("{used} of {total} used", { used: bytes(u.used), total: bytes(u.total) }) : t("Where the encrypted snapshots go.");
+  }
+
   function stepWhere() {
     const card = (ty, ic, title, sub) => h`<button type="button" class="card choice ${st.type === ty ? "on" : ""}" data-type="${ty}"><span class="choice-ic">${icon(ic)}</span><span style="flex:1;text-align:left"><b>${title}</b><span class="muted">${sub}</span></span><span class="radio"></span></button>`;
     const line = key ? `restrict,from="${key.serverAddresses.join(",")}",command="/usr/local/bin/arca-src ${st.rpath || "/path"}" ${key.publicKey}` : "";
@@ -169,8 +224,9 @@ export async function page(el, params, { session, navigate }) {
         ${card("local", "server", t("This server"), t("A folder on {host}, the machine Arca runs on.", { host: overview.server.host }))}
         ${card("ssh", "folder-sync", t("Another machine over SSH"), t("A folder on a different machine, read over SSH."))}
         ${card("client", "laptop", t("A client on the machine"), t("The machine runs Arca and sends its own folders. It works behind NAT."))}
+        ${card("inbox", "inbox", t("Inbox for agents"), t("Agents upload through MCP"))}
       </div>
-      <div class="grid" style="grid-template-columns:${st.type === "ssh" ? "minmax(0,1fr) minmax(0,1.3fr)" : "1fr"}">
+      ${isInbox() ? inboxFields() : h`<div class="grid" style="grid-template-columns:${st.type === "ssh" ? "minmax(0,1fr) minmax(0,1.3fr)" : "1fr"}">
         <div class="card pad stack">
           <h3 style="margin:0">${t("Connection")}</h3>
           ${st.type === "local"
@@ -195,7 +251,7 @@ export async function page(el, params, { session, navigate }) {
               <div class="notice warn">${icon("triangle-alert")}<div>${st.user ? t("Without the forced command, this key can run anything on the machine as {user}.", { user: st.user }) : t("Without the forced command, this key can run anything on the machine as that user.")}</div></div>`}
           <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">${testButton()}</div>
         </div>` : ""}
-      </div>`;
+      </div>`}`;
   }
 
   function clientFields() {
@@ -300,8 +356,8 @@ export async function page(el, params, { session, navigate }) {
     const daily = st.schedMode === "daily" || st.schedMode === "weekly";
     return h`<div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);align-items:start">
       <div class="card pad stack"><div><h3 style="margin:0">${t("Retention rules")}</h3><div class="muted small">${t("A snapshot stays if at least one rule keeps it.")}</div></div>
-        <div class="seg wide" id="ret-preset">${[["default", t("Default")], ["everything", t("Keep everything")], ["minimal", t("Minimal")]].map(([v, l]) => h`<button type="button" data-rp="${v}" class="${st.retPreset === v ? "on" : ""}">${l}</button>`)}</div>
-        ${RET_KEYS.map(([k, l, sub]) => h`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid var(--border);padding-top:12px">
+        <div class="seg wide" id="ret-preset">${[[isInbox() ? "inbox" : "default", t("Default")], ["everything", t("Keep everything")], ["minimal", t("Minimal")]].map(([v, l]) => h`<button type="button" data-rp="${v}" class="${st.retPreset === v ? "on" : ""}">${l}</button>`)}</div>
+        ${(isInbox() ? INBOX_RET_KEYS : RET_KEYS).map(([k, l, sub]) => h`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid var(--border);padding-top:12px">
           <div><div style="font-weight:500">${l}</div><div class="muted small">${sub}</div>${k === "hourly" && daily && st.retention.hourly ? h`<div class="small" style="color:var(--warn);margin-top:4px">${icon("triangle-alert")} ${st.schedMode === "weekly" ? tn("Rules count only periods that have a backup: with a weekly schedule this keeps the last {n} backup", "Rules count only periods that have a backup: with a weekly schedule this keeps the last {n} backups", st.retention.hourly) : tn("Rules count only periods that have a backup: with a daily schedule this keeps the last {n} backup", "Rules count only periods that have a backup: with a daily schedule this keeps the last {n} backups", st.retention.hourly)}</div>` : ""}</div>
           <div class="counter"><button type="button" class="btn secondary icon" data-dec="${k}" aria-label="${t("Less")}">−</button><span class="mono">${st.retention[k] ?? 0}</span><button type="button" class="btn secondary icon" data-inc="${k}" aria-label="${t("More")}">+</button></div></div>`)}
       </div>
@@ -316,6 +372,7 @@ export async function page(el, params, { session, navigate }) {
     if (!box) return;
     const expr = schedule();
     if (!Object.keys(st.retention).length) return (box.innerHTML = h`<span>${t("Every snapshot is kept until you forget it.")}</span>`.s);
+    if (isInbox()) return (box.innerHTML = h`<span>${t("Uploads come when agents send them, so there is no forecast. Retention runs after each upload.")}</span>`.s);
     if (!expr) return (box.innerHTML = h`<span>${t("No schedule, so no forecast: retention applies to whatever backups you run.")}</span>`.s);
     const r = await api("/api/retention/preview", { method: "POST", body: { schedule: expr, retention: st.retention } }).catch(() => null);
     if (!r || !el.contains(box)) return;
@@ -330,6 +387,11 @@ export async function page(el, params, { session, navigate }) {
     const ret = Object.entries(st.retention).filter(([, v]) => v).map(([k, v]) => (RET_SHORT[k] ? RET_SHORT[k](v) : `${v} ${k}`)).join(", ");
     const card = (title, step, rows) => h`<div class="card pad"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">${title}</h3><button type="button" class="btn ghost sm" data-go="${step}">${icon("settings")}${t("Edit")}</button></div>
       <dl class="kv" style="margin-top:12px;grid-template-columns:140px 1fr">${rows.map(([k, v]) => h`<dt>${k}</dt><dd style="text-align:left">${v}</dd>`)}</dl></div>`;
+    if (isInbox())
+      return h`<div class="grid" style="grid-template-columns:1fr 1fr">
+        ${card(t("Where"), 0, [[t("Name"), h`<b>${st.name}</b>`], [t("Type"), t("Inbox for agents")], [t("Repository"), st.repo], [t("Per upload"), t("{size}, {files}", { size: `${st.maxMiB} MiB`, files: tn("{n} file", "{n} files", Number(st.maxFiles), { n: num(Number(st.maxFiles)) }) })], [t("File types"), allowedExt().length ? h`<span class="mono">${allowedExt().map((x) => `.${x}`).join(" ")}</span>` : t("Any")]])}
+        ${card(t("Keep"), 3, [[t("Rules"), ret || t("Keep everything")], [t("Runs"), t("On upload, no schedule")]])}
+      </div>`;
     return h`<div class="grid" style="grid-template-columns:1fr 1fr">
       ${card(t("Where"), 0, [[t("Name"), h`<b>${st.name}</b>`], [t("Path"), h`<span class="mono small">${sourcePath()}</span>`], [t("Repository"), st.repo], ...(st.type === "ssh" ? [[t("Forced command"), st.forced ? t("On") : t("Off")]] : [])])}
       ${card(t("What"), 1, [[t("Excludes"), st.exclude.length ? h`<span class="chips-row">${st.exclude.map((x) => h`<span class="tag">${x}</span>`)}</span>` : t("Nothing excluded")]])}
@@ -343,12 +405,18 @@ export async function page(el, params, { session, navigate }) {
   function bind() {
     const $ = (s) => el.querySelector(s);
     el.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => go(Number(b.dataset.go))));
-    $("#back")?.addEventListener("click", () => go(st.step - 1));
-    $("#next")?.addEventListener("click", () => go(st.step + 1));
+    $("#back")?.addEventListener("click", () => go(flow()[pos() - 1]));
+    $("#next")?.addEventListener("click", () => go(flow()[pos() + 1]));
     $("#save")?.addEventListener("click", saveSource);
     $("#remove")?.addEventListener("click", removeSource);
     el.querySelectorAll("[data-type]").forEach((b) => (b.onclick = () => {
+      const was = st.type;
       st.type = b.dataset.type;
+      if (!editing && (was === "inbox") !== isInbox()) {
+        const p = isInbox() ? "inbox" : "default";
+        Object.assign(st, { retPreset: p, retention: { ...RETENTION_PRESETS[p] } });
+        if (isInbox() && !st.nameTouched) st.name = "";
+      }
       autoName();
       draw();
       if (st.type === "ssh") loadKey();
@@ -366,6 +434,10 @@ export async function page(el, params, { session, navigate }) {
     input("#f-port", (v) => (st.port = v));
     input("#f-rpath", (v) => (st.rpath = v));
     input("#f-cpath", (v) => (st.cpath = v));
+    input("#f-maxmib", (v) => (st.maxMiB = v.trim()));
+    input("#f-maxfiles", (v) => (st.maxFiles = v.replace(/[\s_]/g, "")));
+    input("#f-types", (v) => (st.types = v));
+    input("#f-desc", (v) => (st.description = v));
     $("#f-client")?.addEventListener("change", (e) => {
       st.client = e.target.value;
       autoName();
@@ -441,13 +513,13 @@ export async function page(el, params, { session, navigate }) {
     const foot = el.querySelector(".wiz-foot .grow");
     if (foot) foot.innerHTML = footSummary().s;
     const next = el.querySelector("#next");
-    if (next) next.disabled = !canGo(st.step + 1);
+    if (next) next.disabled = !canGo(flow()[pos() + 1]);
     const test = el.querySelector("#test");
     if (test) test.disabled = !where();
   }
 
   async function go(i) {
-    if (i < 0 || i > 4 || (i > st.step && !canGo(i))) return;
+    if (!flow().includes(i) || (i > st.step && !canGo(i))) return;
     st.step = i;
     draw();
     window.scrollTo(0, 0);
@@ -465,6 +537,7 @@ export async function page(el, params, { session, navigate }) {
   }
 
   async function saveSource() {
+    if (isInbox()) return saveInbox();
     const body = {
       name: st.name,
       path: sourcePath(),
@@ -483,6 +556,29 @@ export async function page(el, params, { session, navigate }) {
       navigate(`sources/${encodeURIComponent(st.name)}`);
     } catch (e) {
       toastError(e);
+    }
+  }
+
+  async function saveInbox() {
+    const body = {
+      name: st.name,
+      type: "inbox",
+      repo: st.repo,
+      retention: st.retention,
+      description: st.description.trim() || undefined,
+      inbox: { maxBytes: Math.round(Number(st.maxMiB) * MIB), maxFiles: Number(st.maxFiles), allowedExt: allowedExt() },
+    };
+    try {
+      if (editing) await api(`/api/sources/${encodeURIComponent(editing)}`, { method: "PUT", body });
+      else await api("/api/sources", { method: "POST", body });
+    } catch (e) {
+      return toastError(e);
+    }
+    toast(editing ? t("Saved {name}", { name: st.name }) : t("Inbox {name} created", { name: st.name }), "ok");
+    navigate(`sources/${encodeURIComponent(st.name)}`);
+    if (!editing) {
+      const { uploadToken } = await import("./inbox.js");
+      await uploadToken(st.name);
     }
   }
 
@@ -512,4 +608,5 @@ export async function page(el, params, { session, navigate }) {
 
   draw();
   if (st.type === "ssh") loadKey();
+  if (editing && new URLSearchParams(location.hash.split("?")[1] ?? "").get("remove")) removeSource();
 }

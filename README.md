@@ -54,8 +54,12 @@ the SSH setup of another machine), manage tokens and keep the recovery kit. It w
 
 **What do agents get?**
 An MCP server (Streamable HTTP) with tools to list sources and snapshots, browse a snapshot, run a backup or
-a check, and restore into a new folder on the server. Access goes by tokens with scopes — read, backup,
-restore, admin — so an agent can be allowed to back up and look, but not to prune or restore.
+a check, and restore into a new folder on the server. Agents on other machines can hand files over too: an
+**inbox** source takes uploads (`inbox_put`, or one-time PUT links for big files) and makes each upload a
+snapshot, and `restore_get` returns restored files in the reply or as a one-time `.tar.zst` link:
+[docs/inbox.md](docs/inbox.md). Access goes by tokens with scopes — read, backup, restore, inbox, admin — so an
+agent can be allowed to back up and look, but not to prune or restore; an inbox token can only upload into
+its inboxes.
 
 **Why the name?**
 A chest keeps valuables closed, an ark carries what matters through the flood: the data lies encrypted, and it
@@ -80,7 +84,8 @@ Works now:
   repositories, tokens, a source wizard with SSH setup, recovery kit; light and dark, desktop and phone, English and Ukrainian.
 - Notifications by webhook or Telegram: failed backups and checks (once, then daily), recovery, offline clients,
   full storage, a weekly summary: [docs/notifications.md](docs/notifications.md).
-- MCP for agents.
+- MCP for agents, inbox sources for files agents upload, restored files back to agents
+  ([docs/inbox.md](docs/inbox.md)).
 - `arca-restore`: restore without the server.
 
 Planned: several storages per source, database dumps, email notifications, several users

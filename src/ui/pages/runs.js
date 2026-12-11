@@ -4,8 +4,8 @@ import { progressOf } from "./overview.js";
 
 const PAGE = 25;
 const DAYS = 7;
-const KIND_ICON = { backup: "upload", prune: "scissors", check: "shield", restore: "history", forget: "scissors", repair: "wrench" };
-const KIND_LABEL = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), repair: t("Index repair") };
+const KIND_ICON = { backup: "upload", prune: "scissors", check: "shield", restore: "history", forget: "scissors", repair: "wrench", upload: "inbox", download: "download" };
+const KIND_LABEL = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), repair: t("Index repair"), upload: t("Upload"), download: t("Download") };
 
 export async function page(el, _params, { navigate }) {
   const qs = new URLSearchParams(location.hash.split("?")[1] ?? "");
@@ -63,7 +63,7 @@ export async function page(el, _params, { navigate }) {
       : "";
     el.querySelector("#filters").innerHTML = h`
       ${f.source ? h`<div class="chip-group"><span class="label">${t("Source")}</span><button class="chip on" data-clear-source>${f.source} ${icon("x")}</button></div>` : ""}
-      ${chips(t("Type"), "kind", [["", t("All")], ["backup", t("Backup")], ["prune", t("Prune")], ["check", t("Check")], ["restore", t("Restore")], ["repair", t("Index repair")]])}
+      ${chips(t("Type"), "kind", [["", t("All")], ["backup", t("Backup")], ["prune", t("Prune")], ["check", t("Check")], ["restore", t("Restore")], ["repair", t("Index repair")], ["upload", t("Upload")], ["download", t("Download")]])}
       ${chips(t("Status"), "status", [["", t("All")], ["error", t("Failed"), "danger"], ["warning", t("Warning"), "warn"], ["running", t("Running"), "info"], ["interrupted", t("Interrupted"), "interrupted"]], d.statusCounts)}
       ${chips(t("Trigger"), "trigger", [["", t("All")], ["schedule", t("Schedule")], ["api", "API"], ["mcp", "MCP"]])}`.s;
     el.querySelector("#table").innerHTML = (d.runs.length ? h`<div class="hide-phone">${table(d.runs)}</div><div class="show-phone" style="padding:0 12px 12px">${phoneRuns(d.runs)}</div>` : h`<div class="empty-ok">${icon("info")}${tn("No runs match these filters in the last {n} day.", "No runs match these filters in the last {n} days.", DAYS)}</div>`).s +

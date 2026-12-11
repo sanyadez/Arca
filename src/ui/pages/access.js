@@ -7,20 +7,32 @@ const MATRIX = [
   [t("Start a backup"), ["backup"]],
   [t("Start a check"), ["backup"]],
   [t("Restore into a new folder"), ["restore"]],
+  [t("Get restored files back over MCP"), ["restore"]],
+  [t("Upload files into its inboxes"), ["inbox"]],
   [t("Prune a repository"), []],
   [t("Forget a snapshot"), []],
   [t("Change sources, repositories and tokens"), []],
 ];
 
+const COLS = ["read", "backup", "restore", "inbox", "admin"];
+
 export async function page(el, _params, { session }) {
   const isAdmin = can(session, "admin");
   const mcpUrl = `${location.origin}/mcp`;
+  let inboxes = [];
 
   async function load() {
     let tokens = null;
-    if (isAdmin) tokens = await api("/api/tokens").catch((e) => (toastError(e), []));
+    if (isAdmin) {
+      tokens = await api("/api/tokens").catch((e) => (toastError(e), []));
+      inboxes = ((await api("/api/sources").catch(() => [])) ?? []).filter((s) => s.path.startsWith("inbox://")).map((s) => s.name);
+    }
     draw(tokens);
   }
+  const scopeTags = (tk) =>
+    tk.scopes.map((s) =>
+      s === "admin" ? h`<span class="admin-tag" style="color:var(--text)">${icon("shield")}admin</span> ` : s === "inbox" ? h`<span class="tag info" title="${tk.inbox.join(", ")}">${icon("inbox")}inbox: ${tk.inbox.join(", ")}</span> ` : h`<span class="tag" style="color:var(--text)">${s}</span> `,
+    );
 
   function draw(tokens) {
     const never = tokens ? tokens.filter((tk) => !tk.lastUsed).length : 0;
@@ -36,7 +48,7 @@ export async function page(el, _params, { session }) {
             <div class="table-wrap hide-phone"><table class="t"><thead><tr><th>${t("Name")}</th><th>${t("Scopes")}</th><th class="hide-phone">${t("Used by")}</th><th>${t("Last used")}</th><th class="hide-phone">${t("Created")}</th><th class="hide-phone">${t("Expires")}</th><th></th></tr></thead>
             <tbody>${tokens.map((tk) => h`<tr>
               <td class="name">${tk.name}${tk.name === session.name ? h` <span class="tag">${t("you")}</span>` : ""}</td>
-              <td>${tk.scopes.map((s) => (s === "admin" ? h`<span class="admin-tag" style="color:var(--text)">${icon("shield")}admin</span> ` : h`<span class="tag" style="color:var(--text)">${s}</span> `))}</td>
+              <td>${scopeTags(tk)}</td>
               <td class="hide-phone">${tk.usedBy.length ? tk.usedBy.join(" · ") : h`<span class="muted">—</span>`}</td>
               <td class="mono nowrap">${tk.lastUsed ? when(tk.lastUsed) : h`<span class="muted">${t("never")}</span>`}</td>
               <td class="mono nowrap hide-phone">${tk.created ? new Date(tk.created).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" }) : h`<span class="muted">—</span>`}</td>
@@ -54,14 +66,42 @@ export async function page(el, _params, { session }) {
         </div>
         <div class="card" style="margin-top:24px">
           <div class="card-head"><div>${t("Who can do what")}<div class="muted small" style="font-weight:400">${t("Actions allowed by each scope")}</div></div></div>
-          <div class="table-wrap"><table class="t"><thead><tr><th>${t("Action")}</th>${["read", "backup", "restore", "admin"].map((s) => h`<th style="text-align:center">${s}</th>`)}</tr></thead>
-            <tbody>${MATRIX.map(([label, scopes]) => h`<tr><td>${label}</td>${["read", "backup", "restore", "admin"].map((s) => h`<td style="text-align:center">${s === "admin" || scopes.includes(s) ? h`<span style="color:var(--accent)">${icon("check")}</span>` : h`<span class="muted">—</span>`}</td>`)}</tr>`)}</tbody></table></div>
-          <div class="notice info" style="margin:16px 24px 20px">${icon("info")}<div>${t("Scopes add up, and admin includes all the others. A token with read and backup can start backups but cannot restore or prune.")}</div></div>
+          <div class="table-wrap"><table class="t"><thead><tr><th>${t("Action")}</th>${COLS.map((s) => h`<th style="text-align:center">${s}</th>`)}</tr></thead>
+            <tbody>${MATRIX.map(([label, scopes]) => h`<tr><td>${label}</td>${COLS.map((s) => h`<td style="text-align:center">${s === "admin" || scopes.includes(s) ? h`<span style="color:var(--accent)">${icon("check")}</span>` : h`<span class="muted">—</span>`}</td>`)}</tr>`)}</tbody></table></div>
+          <div class="notice info" style="margin:16px 24px 20px">${icon("info")}<div>${t("Scopes add up, and admin includes all the others. A token with read and backup can start backups but cannot restore or prune.")} ${t("inbox allows only uploads into the inboxes chosen for the token: no reading, no deleting.")}</div></div>
         </div>
       </div>`.s;
     el.querySelector("#new").onclick = newToken;
     el.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = () => copyText(b.dataset.copy)));
-    el.querySelectorAll("[data-menu]").forEach((b) => (b.onclick = () => menu(b, [{ label: t("Revoke…"), icon: "x", danger: true, onClick: () => revoke(b.dataset.menu) }])));
+    el.querySelectorAll("[data-menu]").forEach((b) => {
+      const tk = tokens?.find((x) => x.name === b.dataset.menu);
+      b.onclick = () =>
+        menu(b, [
+          ...(tk && !tk.scopes.includes("client") && !tk.scopes.includes("admin") && inboxes.length ? [{ label: t("Inboxes…"), icon: "inbox", onClick: () => editInboxes(tk) }] : []),
+          { label: t("Revoke…"), icon: "x", danger: true, onClick: () => revoke(b.dataset.menu) },
+        ]);
+    });
+  }
+
+  const inboxChecks = (on = []) =>
+    h`<div style="display:flex;gap:16px;flex-wrap:wrap">${inboxes.map((n) => h`<label class="check"><input type="checkbox" data-inbox="${n}" ${on.includes(n) ? raw("checked") : ""} /> <span class="mono">${n}</span></label>`)}</div>`;
+
+  async function editInboxes(tk) {
+    let mEl;
+    const ok = await modal({
+      title: t("Inboxes of {name}", { name: tk.name }),
+      body: h`<p class="muted" style="margin:0">${t("The token can upload into the checked inboxes, and nothing more there. Uncheck all to take the inbox scope away.")}</p>${inboxChecks(tk.inbox)}`,
+      actions: [{ label: t("Save"), kind: "primary", value: true }],
+      onMount: (m) => (mEl = m),
+    });
+    if (!ok) return;
+    try {
+      await api(`/api/tokens/${encodeURIComponent(tk.name)}/inbox`, { method: "PUT", body: { inbox: [...mEl.querySelectorAll("[data-inbox]:checked")].map((c) => c.dataset.inbox) } });
+      toast(t("Saved {name}", { name: tk.name }), "ok");
+      load();
+    } catch (e) {
+      toastError(e);
+    }
   }
 
   async function revoke(name) {
@@ -95,12 +135,13 @@ export async function page(el, _params, { session }) {
       title: t("New token"),
       body: h`<div class="field"><label for="t-name">${t("Name")}</label><input class="input big" id="t-name" placeholder="claude-code" autocomplete="off" /><span class="hint">${t("Who or what uses it: lowercase letters, digits, - and _.")}</span></div>
         <div class="field"><label>${t("Scopes")}</label><div style="display:flex;gap:16px;flex-wrap:wrap">${["read", "backup", "restore", "admin"].map((s) => h`<label class="check"><input type="checkbox" data-scope="${s}" ${s === "read" ? raw("checked") : ""} /> ${s}</label>`)}</div></div>
+        ${inboxes.length ? h`<div class="field"><label>${t("Can upload into")} <span class="muted">${t("(inbox scope, optional)")}</span></label>${inboxChecks()}</div>` : ""}
         <div class="field"><label for="t-exp">${t("Expires")}</label><select class="input" id="t-exp"><option value="0">${t("Never")}</option><option value="30">${t("In 30 days")}</option><option value="90">${t("In 90 days")}</option><option value="365">${t("In a year")}</option></select></div>`,
       actions: [{ label: t("Create token"), kind: "primary", icon: "plus", value: "go" }],
       onMount: (m) => {
         mEl = m;
         const go = m.querySelector(".m-foot .btn.primary");
-        const sync = () => (go.disabled = !m.querySelector("#t-name").value.trim() || !m.querySelector("[data-scope]:checked"));
+        const sync = () => (go.disabled = !m.querySelector("#t-name").value.trim() || !m.querySelector("[data-scope]:checked,[data-inbox]:checked"));
         m.addEventListener("input", sync);
         m.addEventListener("change", sync);
         sync();
@@ -112,7 +153,11 @@ export async function page(el, _params, { session }) {
     try {
       tk = await api("/api/tokens", {
         method: "POST",
-        body: { name: mEl.querySelector("#t-name").value.trim(), scopes: [...mEl.querySelectorAll("[data-scope]:checked")].map((c) => c.dataset.scope), expiresDays: Number(mEl.querySelector("#t-exp").value) },
+        body: (() => {
+          const inbox = [...mEl.querySelectorAll("[data-inbox]:checked")].map((c) => c.dataset.inbox);
+          const scopes = [...mEl.querySelectorAll("[data-scope]:checked")].map((c) => c.dataset.scope);
+          return { name: mEl.querySelector("#t-name").value.trim(), scopes: inbox.length ? [...scopes, "inbox"] : scopes, inbox, expiresDays: Number(mEl.querySelector("#t-exp").value) };
+        })(),
       });
     } catch (e) {
       return toastError(e);

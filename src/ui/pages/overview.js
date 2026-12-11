@@ -1,7 +1,7 @@
 // Overview: is everything protected, and what to do if not. First run shows a checklist instead.
 import { shortAt, api, badge, bytes, can, clock, h, ht, icon, locale, num, rel, sourcePath, stripe, t, tn, toast, toastError, when } from "../lib.js";
 
-const KIND = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), repair: t("Index repair") };
+const KIND = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), repair: t("Index repair"), upload: t("Upload"), download: t("Download") };
 const kindTag = (k) => (KIND[k] ?? k).toLowerCase();
 
 const REFRESH_MS = 5000;

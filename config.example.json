@@ -22,6 +22,16 @@
       ]
     },
     {
+      "name": "n8n-invoices",
+      "sha256": "<…>",
+      "scopes": [
+        "inbox"
+      ],
+      "inbox": [
+        "agent-reports"
+      ]
+    },
+    {
       "name": "laptop",
       "sha256": "<created by: arca client add laptop>",
       "scopes": [
@@ -89,6 +99,18 @@
       "retention": {
         "daily": 14,
         "monthly": 6
+      }
+    },
+    "agent-reports": {
+      "path": "inbox://agent-reports",
+      "repo": "main",
+      "inbox": {
+        "maxBytes": 536870912,
+        "maxFiles": 10000
+      },
+      "retention": {
+        "withinDays": 90,
+        "last": 20
       }
     }
   },

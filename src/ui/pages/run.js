@@ -62,7 +62,7 @@ export async function page(el, { id }, { session }) {
   function drawMain() {
     const r = state.run;
     const p = state.progress;
-    if (r.kind === "backup" && (live() || p)) return drawBackupProgress(p);
+    if ((r.kind === "backup" || r.kind === "upload") && (live() || p)) return drawBackupProgress(p);
     const st = r.details?.stats;
     $("#main").innerHTML = h`<div class="run-main">
       ${state.status === "queued" ? h`<div class="notice info">${icon("clock")}<div>${ht("Waiting for the previous job on {repo} to finish.", { repo: h`<b>${r.repo}</b>` })}</div></div>`

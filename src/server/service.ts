@@ -511,6 +511,7 @@ export class Service {
         next: s.schedule ? (this.cron(s.schedule).next()?.toISOString() ?? null) : null,
         retention: s.retention ?? null,
         exclude: s.exclude ?? [],
+        ...(isInboxSource(s.path) ? { inbox: s.inbox ?? null, description: s.description ?? null } : {}),
         last: last && { id: last.id, status: last.status, started: last.started, finished: last.finished, summary: last.summary },
       };
     });
@@ -599,13 +600,13 @@ export class Service {
       | { kind: "rejected"; summary: string; agent: string; at: string | null; runId: number; code: string }
       | { kind: "token-expired"; token: string; expired: string };
     let alert: Alert | null = null;
-    let status: string = last ? last.status : "never";
-    if (last?.status === "error" && last.details?.rejected) {
-      if (this.db.getValue<number>(`inbox-dismissed:${name}`) === last.id) status = good ? "ok" : "never";
-      else {
-        status = "warning";
-        alert = { kind: "rejected", summary: last.summary ?? "", agent: last.details.agent ?? last.trigger.replace(/^mcp:/, ""), at: last.finished, runId: last.id, code: last.details.rejected.code };
-      }
+    // A refused upload stays a warning until the same agent gets an upload through, or someone dismisses it.
+    let status: string = last ? (last.status === "error" && last.details?.rejected ? (good ? "ok" : "never") : last.status) : "never";
+    const rejected = this.db.list({ kind: "upload", source: name, status: "error", limit: 50 }).find((r) => r.details?.rejected);
+    const dismissed = this.db.getValue<number>(`inbox-dismissed:${name}`) ?? 0;
+    if (rejected && rejected.id > dismissed && !this.db.list({ kind: "upload", source: name, trigger: rejected.trigger, status: "ok,warning", limit: 1 }).some((r) => r.id > rejected.id)) {
+      if (status !== "error") status = "warning";
+      alert = { kind: "rejected", summary: rejected.summary ?? "", agent: rejected.details.agent ?? rejected.trigger.replace(/^mcp:/, ""), at: rejected.finished, runId: rejected.id, code: rejected.details.rejected.code };
     }
     if (!alert && status !== "error") {
       const expired = this.inboxTokens(name).find((t) => t.expires && Date.parse(t.expires) < Date.now());
@@ -684,7 +685,7 @@ export class Service {
 
   /** Hide the "last upload rejected" warning of an inbox. */
   dismissInboxAlert(name: string) {
-    const last = this.db.list({ kind: "upload", source: name, status: "ok,warning,error", limit: 1 })[0];
+    const last = this.db.list({ kind: "upload", source: name, limit: 1 })[0];
     if (last) this.db.setValue(`inbox-dismissed:${name}`, last.id);
     return { ok: true };
   }
@@ -730,7 +731,12 @@ export class Service {
     const attention = [
       ...sources
         .filter((s) => s.status === "error" || s.status === "warning")
-        .map((s) => ({ kind: "source" as const, name: s.name, status: s.status, summary: s.lastRun?.summary ?? "", at: s.lastRun?.finished ?? null, runId: s.lastRun?.id ?? null })),
+        .map((s) => {
+          const a = "inbox" in s ? s.inbox?.alert : null;
+          if (a?.kind === "token-expired") return { kind: "source" as const, name: s.name, status: s.status, summary: `Upload token ${a.token} expired: agents cannot upload here`, at: a.expired, runId: null };
+          if (a?.kind === "rejected") return { kind: "source" as const, name: s.name, status: s.status, summary: `Last upload rejected: ${a.summary}`, at: a.at, runId: a.runId };
+          return { kind: "source" as const, name: s.name, status: s.status, summary: s.lastRun?.summary ?? "", at: s.lastRun?.finished ?? null, runId: s.lastRun?.id ?? null };
+        }),
       ...repos
         .filter((r) => r.lastCheck?.status === "error")
         .map((r) => ({ kind: "repo" as const, name: r.name, status: "error", summary: r.lastCheck!.summary ?? "", at: r.lastCheck!.finished, runId: r.lastCheck!.id })),

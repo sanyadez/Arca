@@ -56,6 +56,7 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
   ["GET", "/api/tokens", "admin", async (s) => admin.listTokens(s)],
   ["POST", "/api/tokens", "admin", async (s, _p, r) => admin.createToken(s, await jsonBody(r))],
   ["DELETE", "/api/tokens/:name", "admin", async (s, p) => admin.revokeToken(s, p.name!)],
+  ["PUT", "/api/tokens/:name/inbox", "admin", async (s, p, r) => admin.setTokenInbox(s, p.name!, (await jsonBody(r)).inbox)],
   ["GET", "/api/clients", "read", async (s) => admin.listClients(s)],
   ["POST", "/api/clients", "admin", async (s, _p, r) => admin.createClient(s, await jsonBody(r))],
   ["DELETE", "/api/clients/:name", "admin", async (s, p) => admin.removeClient(s, p.name!)],

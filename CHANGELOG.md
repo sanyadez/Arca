@@ -5,6 +5,20 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ## Unreleased
 
+- Inbox sources for agents ([docs/inbox.md](docs/inbox.md)): `inbox://<name>`, no schedule; each upload is a snapshot
+  tagged `agent:<token>`, `session:<label>` and `mcp`, with the agent's note in the new optional snapshot field `note`
+  (FORMAT.md; older readers ignore it). MCP tools `inbox_put` (inline, up to 8 MiB), `inbox_upload_url` + `inbox_commit`
+  (one-time PUT links, 15 minutes) and `inbox_list`. Limits per inbox (`inbox: { maxBytes, maxFiles, allowedExt }`);
+  a refused upload stores nothing and says why with a code (`too_large`, `too_many_files`, `type_not_allowed`,
+  `no_access`, `repo_full`, `invalid`). A new token scope `inbox` with the list of inboxes a token may write to (no
+  reading, no deleting). Web UI: Inbox type in the source wizard (Where → Keep → Review), the inbox page (uploads with
+  Uploading / OK / Rejected / Interrupted, connect an agent, keep and limits, upload tokens), Inbox filter in Sources,
+  inbox access for tokens in Access. API: `GET /api/sources/:name/uploads`, `PUT /api/tokens/:name/inbox`.
+- `restore_get` (MCP, scope restore): a restored file up to 8 MiB comes back in the reply (text or base64); a folder or a
+  bigger file as a one-time link to a `.tar.zst` (one download, 15 minutes). Every delivery is a `download` run in the
+  history with the token's name. The web UI's Download .tar.zst uses the same links
+  (`POST /api/repos/:name/snapshots/:id/download`).
+
 - S3-compatible storage (AWS S3, Backblaze B2, Cloudflare R2, Hetzner, Wasabi, MinIO…) through Bun's built-in S3 client:
   `s3://endpoint/bucket/prefix` (`s3+http://` for plain http). In the config: `s3: { region, pathStyle, keysFile }`, the
   keys in a separate file; on the command line `?region=…&path-style=1` and `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`.

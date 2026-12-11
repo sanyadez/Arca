@@ -274,6 +274,13 @@ describe("inbox and restore_get over MCP", () => {
     expect(up.data.status).toBe("ok");
     const page = (await (await api(ADMIN, "/api/sources/agents/uploads")).json()) as any;
     expect(page.tokens.map((x: any) => x.name)).toEqual(["n8n"]);
+    // an existing token gets (and loses) inbox access
+    const set = (name: string, inbox: string[]) => api(ADMIN, `/api/tokens/${name}/inbox`, { method: "PUT", body: JSON.stringify({ inbox }) });
+    expect(((await (await set("reader", ["agents"])).json()) as any).scopes).toEqual(["read", "backup", "inbox"]);
+    expect((await mcp(READER, "inbox_put", { source: "agents", files: [{ path: "b.md", content: b64("hi") }] })).data.status).toBe("ok");
+    expect(((await (await set("reader", [])).json()) as any).scopes).toEqual(["read", "backup"]);
+    expect((await set("n8n", [])).status).toBe(400); // inbox-only: revoke instead
+    expect((await set("reader", ["main"])).status).toBe(400);
     // a web download link for the same upload
     const link = (await (await api(ADMIN, `/api/repos/main/snapshots/${page.items[0].snapshot}/download`, { method: "POST", body: "{}" })).json()) as any;
     expect((await handler(new Request(link.url))).status).toBe(200);

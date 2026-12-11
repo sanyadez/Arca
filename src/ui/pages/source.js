@@ -1,4 +1,5 @@
 // One source: size history, recent snapshots, the last run, schedule, retention, excludes, repository, connection.
+import { inboxPage } from "./inbox.js";
 import { api, badge, bytes, can, clientBadge, copyText, cronText, duration, esc, h, ht, icon, locale, menu, num, raw, rel, t, tn, toast, toastError, when, clock, stamp } from "../lib.js";
 
 export async function page(el, { name }, { session, navigate }) {
@@ -7,10 +8,20 @@ export async function page(el, { name }, { session, navigate }) {
   let stopped = false;
   let tableView = false;
   let d = null;
+  let inboxStop = null;
 
   async function load() {
     try {
       d = await api(`/api/sources/${encodeURIComponent(name)}`);
+      if (d.path.startsWith("inbox://")) {
+        // An inbox has its own page: uploads instead of a schedule and backups.
+        if (!inboxStop && !stopped) {
+          const fns = [];
+          inboxStop = () => fns.forEach((f) => f());
+          await inboxPage(el, d, { session, navigate, onStop: (f) => fns.push(f) });
+        }
+        return;
+      }
       if (!stopped) draw();
     } catch (e) {
       if (e.status === 404) {
@@ -19,7 +30,7 @@ export async function page(el, { name }, { session, navigate }) {
       }
       if (e.status) toastError(e);
     } finally {
-      if (!stopped && d) timer = setTimeout(load, d.status === "running" || d.status === "queued" ? 3000 : 15000);
+      if (!stopped && d && !inboxStop) timer = setTimeout(load, d.status === "running" || d.status === "queued" ? 3000 : 15000);
     }
   }
 
@@ -166,6 +177,7 @@ export async function page(el, { name }, { session, navigate }) {
   return () => {
     stopped = true;
     clearTimeout(timer);
+    inboxStop?.();
   };
 }
 
