@@ -481,6 +481,11 @@ export async function page(el, _params, { session }) {
   }
 
   await load();
+  // From the Settings card's Add channel.
+  if (isAdmin && new URLSearchParams(location.hash.split("?")[1] ?? "").get("add")) {
+    history.replaceState(null, "", "#/settings/notifications");
+    edit(null);
+  }
 }
 
 /** What to do about a failed test, in words. */

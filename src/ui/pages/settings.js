@@ -1,5 +1,5 @@
 // Settings: what this server is and how it is set up; the web UI's own preferences; the config file.
-import { api, bindLang, can, h, ht, icon, langSelect, modal, t, tn, toast, toastError } from "../lib.js";
+import { api, bindLang, can, h, ht, icon, langSelect, locale, modal, rel, t, tn, toast, toastError } from "../lib.js";
 
 export async function page(el, _params, { session }) {
   const s = session.server;
@@ -29,8 +29,9 @@ export async function page(el, _params, { session }) {
       </div>
       <div class="stack" style="gap:24px">
         <div class="card">
-          <div class="card-head"><span style="display:flex;gap:8px;align-items:center">${icon("bell")}${t("Notifications")}</span><a class="btn secondary sm" href="#/settings/notifications">${t("Open")}${icon("chevron-right")}</a></div>
-          <div style="padding:16px 24px" id="notify-sum" class="muted">${t("Webhook and Telegram alerts when a backup, a check or a client breaks.")}</div>
+          <div class="card-head"><span style="display:flex;gap:8px;align-items:center">${icon("bell")}${t("Notifications")}</span>${isAdmin ? h`<a class="btn secondary sm" href="#/settings/notifications?add=1">${icon("plus")}${t("Add channel")}</a>` : ""}</div>
+          <div id="notify-sum"><div style="padding:16px 24px" class="muted">${t("Webhook and Telegram alerts when a backup, a check or a client breaks.")}</div></div>
+          <a class="set-ch-more" href="#/settings/notifications"><span>${t("Manage notifications")}</span>${icon("chevron-right")}<span class="grow"></span><span id="notify-bad"></span></a>
         </div>
         <div class="card pad">
           <h3 style="display:flex;gap:8px;align-items:center">${icon("file")}${t("Config")}</h3>
@@ -58,11 +59,10 @@ export async function page(el, _params, { session }) {
   if (isAdmin)
     api("/api/notifications")
       .then((n) => {
-        const on = n.channels.filter((c) => c.enabled);
-        const bad = on.filter((c) => c.failing);
-        const box = el.querySelector("#notify-sum");
-        if (box && n.channels.length)
-          box.innerHTML = h`${tn("{n} channel", "{n} channels", n.channels.length)}: ${n.channels.map((c) => c.name).join(", ")}${bad.length ? h` · <span style="color:var(--danger)">${tn("{n} failing", "{n} failing", bad.length)}</span>` : ""}`.s;
+        if (!n.channels.length) return;
+        const bad = n.channels.filter((c) => c.enabled && c.failing);
+        el.querySelector("#notify-sum").innerHTML = n.channels.map(channelLine).map((x) => x.s).join("");
+        if (bad.length) el.querySelector("#notify-bad").textContent = tn("{n} failing", "{n} failing", bad.length);
       })
       .catch(() => {});
   el.querySelector("#out-all").onclick = async () => {
@@ -76,6 +76,20 @@ export async function page(el, _params, { session }) {
     }
   };
   void toast;
+}
+
+/** A channel in the Settings card: type, name, when it last got something, and how that went. */
+function channelLine(c) {
+  const day = (iso) => new Date(iso).toLocaleDateString(locale, { day: "numeric", month: "short" });
+  const type = c.type === "telegram" ? "Telegram" : "Webhook";
+  const [when, badge] = !c.enabled
+    ? [c.pausedSince ? t("since {date}", { date: day(c.pausedSince) }) : "", h`<span class="badge never">${icon("circle-help")}${t("Paused")}</span>`]
+    : c.failing
+      ? [rel(c.failing.last.at), h`<span class="badge error"><span class="dot"></span>${t("Failed")}${c.failing.last.status ? ` · ${c.failing.last.status}` : ""}</span>`]
+      : c.last
+        ? [rel(c.last.at), h`<span class="badge ok"><span class="dot"></span>${t("Delivered")}</span>`]
+        : [c.created ? t("added {when}", { when: rel(c.created) }) : "", h`<span class="badge never">${icon("circle-help")}${t("Never sent")}</span>`];
+  return h`<a class="set-ch" href="#/settings/notifications">${icon(c.type === "telegram" ? "send" : "webhook")}<div class="grow"><div class="nm">${c.name}</div><div class="small muted">${[type, when].filter(Boolean).join(" · ")}</div></div>${badge}</a>`;
 }
 
 function row(label, hint, control) {

@@ -651,3 +651,13 @@ table.ev-matrix td.cb-cell, table.ev-matrix th:not(:first-child) { width: 96px; 
   .modal.tall .ev-opt .sm-select { width: 160px; height: 44px; }
   .modal.tall .ev-opt:has(select:disabled) > span { opacity: .45; }
 }
+.set-ch { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 24px; border-top: 1px solid var(--border); color: var(--text); }
+.set-ch:hover { text-decoration: none; background: var(--surface-2); }
+.set-ch > .i { width: 16px; height: 16px; flex: none; }
+.set-ch .grow { flex: 1; min-width: 0; }
+.set-ch .nm { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-ch-more { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 24px; border-top: 1px solid var(--border); color: var(--accent); }
+.set-ch-more .grow { flex: 1; }
+.set-ch-more > .i { width: 14px; height: 14px; }
+#notify-bad { color: var(--danger); font-size: var(--text-sm); }
+#notify-sum > .set-ch:first-child { border-top: 0; }

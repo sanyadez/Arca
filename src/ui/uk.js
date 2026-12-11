@@ -151,6 +151,8 @@ export const UK = {
   "since {time}": "з {time}",
   "{n} notification channels failing": ["{n} канал сповіщень не працює", "{n} канали сповіщень не працюють", "{n} каналів сповіщень не працюють"],
   "Close": "Закрити",
+  "Manage notifications": "Керувати сповіщеннями",
+  "since {date}": "з {date}",
   "Stop signing (remove the saved secret)": "Не підписувати (видалити збережений секрет)",
   "Telegram does not know this bot token: copy it from @BotFather again.": "Telegram не знає цього токена бота: скопіюйте його з @BotFather ще раз.",
   "Test failed: {error}": "Тест не вдався: {error}",
