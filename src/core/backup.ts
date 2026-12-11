@@ -240,7 +240,8 @@ export async function backup(repo: Repository, o: BackupOptions): Promise<Backup
         progress();
       }
     } catch (e: any) {
-      if (e?.name === "AbortError") throw e;
+      // A command source that failed (exit code, cut-off dump) must not become a snapshot at all.
+      if (e?.name === "AbortError" || e?.fatal) throw e;
       errors.push({ path: item.path, error: e?.message ?? String(e) });
       failed.add(item.path);
       log("read", `Cannot read ${item.path}: ${e?.message ?? e}`);

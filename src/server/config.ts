@@ -10,7 +10,8 @@ import type { RetentionPolicy } from "../core/retention";
 import { isS3Url, openBackend, type Backend } from "../backends";
 import { parseS3Url } from "../backends/s3";
 import { Cron } from "./cron";
-import { isClientSource, isInboxSource, isRemoteSource, openSource, parseClientUrl, type SshExtra } from "../sources";
+import { commandPlace, isClientSource, isInboxSource, isRemoteSource, openSource, parseClientUrl, type SshExtra } from "../sources";
+import { checkDumpSpec, checkFileName, checkHooks, type CommandConf, type Hooks } from "../sources/command";
 import { CHANNEL_TYPES, DEFAULT_EVENTS, EVENTS, type NotificationConf } from "./notify";
 
 export interface RepoConf {
@@ -42,6 +43,10 @@ export interface SourceConf {
   inbox?: InboxLimits;
   /** Free text shown under the name (inbox sources). */
   description?: string;
+  /** A command source (database dump or any command): its output is one file of the snapshot. */
+  command?: CommandConf;
+  /** Commands before and after the backup, on the machine of the source. */
+  hooks?: Hooks;
 }
 
 export interface InboxLimits {
@@ -143,9 +148,36 @@ export function validateConfig(raw: any, baseDir: string): Config {
       if (l.allowedExt !== undefined && (!Array.isArray(l.allowedExt) || l.allowedExt.some((x: unknown) => typeof x !== "string" || !/^[a-z0-9][a-z0-9.+_-]*$/.test(x))))
         err(`source ${name}: inbox.allowedExt is a list of lowercase extensions without the dot`);
     } else if (s.inbox) err(`source ${name}: inbox limits are only for inbox:// sources`);
-    else if (isClientSource(path)) parseClientUrl(path);
+    else if (s.command) {
+      try {
+        const place = commandPlace(path);
+        if (place.kind === "ssh" && !s.ssh?.forced) err(`source ${name}: a command on an SSH host goes through the forced command arca-src (ssh.forced: true)`);
+        checkDumpSpec(s.command);
+        if (s.command.fileName !== undefined) checkFileName(s.command.fileName);
+        for (const k of ["timeoutSec", "minBytes"] as const)
+          if (s.command[k] !== undefined && !(Number.isInteger(s.command[k]) && s.command[k]! >= (k === "minBytes" ? 0 : 1))) err(`source ${name}: command.${k} must be a whole number`);
+        if (place.kind === "client" && !path.endsWith("/")) err(`source ${name}: a command on a client is client://${place.client}/`);
+        if (s.command.passwordFile && place.kind === "client") err(`source ${name}: a client keeps the password on its side (not supported yet)`);
+      } catch (e: any) {
+        err(`source ${name}: ${e?.message ?? e}`);
+      }
+    } else if (isClientSource(path)) parseClientUrl(path);
     else openSource(path, s.ssh); // validate the address
-    cfg.sources[name] = { ...s, path, ssh: s.ssh?.identity ? { ...s.ssh, identity: abs(s.ssh.identity) } : s.ssh };
+    if (s.hooks) {
+      if (isInboxSource(path)) err(`source ${name}: an inbox has no hooks`);
+      try {
+        checkHooks(s.hooks);
+      } catch (e: any) {
+        err(`source ${name}: ${e?.message ?? e}`);
+      }
+      if (path.startsWith("ssh://") && !s.ssh?.forced) err(`source ${name}: hooks on an SSH host go through the forced command arca-src (ssh.forced: true)`);
+    }
+    cfg.sources[name] = {
+      ...s,
+      path: s.command ? s.path : path,
+      ssh: s.ssh?.identity ? { ...s.ssh, identity: abs(s.ssh.identity) } : s.ssh,
+      ...(s.command?.passwordFile ? { command: { ...s.command, passwordFile: abs(s.command.passwordFile) } } : {}),
+    };
   }
   for (const t of cfg.tokens) {
     if (t.inbox !== undefined && (!Array.isArray(t.inbox) || t.inbox.some((x) => typeof x !== "string"))) err(`token ${t.name}: inbox is a list of source names`);

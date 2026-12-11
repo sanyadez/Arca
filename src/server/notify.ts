@@ -192,6 +192,15 @@ export class Notifier {
       if (run.status === "error") this.emit(event, this.msg(event, "error", `${what} failed`, String(run.summary ?? ""), { subject, runId: run.id }));
       return;
     }
+    const d = (run.details ?? {}) as { afterFailed?: boolean; hasBefore?: boolean; stages?: { stage: string; error?: string | null; output?: string; startedAt?: string }[] };
+    if (isSource && run.status === "warning" && d.afterFailed) {
+      // The snapshot is there, but the service may be down: as urgent as a failed run.
+      const after = d.stages?.filter((x) => x.stage === "after").at(-1);
+      const title = `After command failed: ${run.source}${d.hasBefore ? " may still be stopped" : ""}`;
+      const since = d.hasBefore ? d.stages?.find((x) => x.stage === "before")?.startedAt : undefined;
+      const body = [after?.error, after?.output && after.output !== after.error ? after.output : "", since ? `Stopped since ${fmtTime(since)}.` : ""].filter(Boolean).join("\n");
+      this.emit("run-failed", this.msg("run-failed", "error", title, body || String(run.summary ?? ""), { subject, runId: run.id }));
+    }
     const key = isSource ? `backup:${run.source}` : `${run.kind}:${run.repo}`;
     const state = this.state;
     const prev = state[key];

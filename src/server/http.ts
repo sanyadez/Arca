@@ -6,6 +6,7 @@ import type { TokenConf } from "./config";
 import { CSRF_HEADER, clearCookie, resolveCaller, startSession, tokenFromSecret } from "./auth";
 import { serveUi } from "./ui";
 import * as admin from "./admin";
+import * as commands from "./commands";
 import { allowed, handleMcp, ownerFilter, publicOrigin } from "./mcp";
 import { HttpError, type Service } from "./service";
 import type { Run } from "./db";
@@ -69,7 +70,13 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
   ["POST", "/api/notifications/telegram-chats", "admin", async (s, _p, r) => admin.telegramChats(s, await jsonBody(r))],
   ["POST", "/api/notifications/:name/test", "admin", async (s, p) => admin.testNotification(s, p.name!)],
   ["GET", "/api/problems", "read", async (s) => s.problems()],
-  ["GET", "/api/ssh/key", "admin", async (s) => admin.sshKey(s)],
+  ["GET", "/api/ssh/key", "admin", async (s, _p, r) => ({ ...(await admin.sshKey(s)), arcaSrc: { version: commands.arcaSrc.version, sha256: commands.arcaSrc.sha256, install: commands.installCommand(publicOrigin(r)) } })],
+  ["POST", "/api/commands/connect", "admin", async (s, _p, r) => commands.connect(s, await jsonBody(r), publicOrigin(r))],
+  ["POST", "/api/commands/test", "admin", async (s, _p, r) => commands.test(s, await jsonBody(r), r.signal)],
+  ["POST", "/api/commands/containers", "admin", async (s, _p, r) => commands.containers(s, await jsonBody(r))],
+  ["POST", "/api/commands/defaults", "admin", async (s, _p, r) => commands.defaults(s, await jsonBody(r))],
+  ["POST", "/api/commands/check", "admin", async (s, _p, r) => commands.check(s, await jsonBody(r))],
+  ["POST", "/api/commands/authorized-line", "admin", async (s, _p, r) => commands.authorizedLine(s, await jsonBody(r))],
   ["GET", "/api/cron", "read", async (_s, _p, _r, _w, u) => admin.cronPreview(u.searchParams.get("expr") ?? "")],
   ["POST", "/api/retention/preview", "read", async (_s, _p, r) => {
     const b = await jsonBody(r);
@@ -157,6 +164,7 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
     },
   ],
   ["POST", "/api/runs/:id/cancel", "backup", async (s, p) => ({ cancelled: s.cancel(Number(p.id)) })],
+  ["POST", "/api/runs/:id/after", "admin", async (s, p) => s.retryAfter(Number(p.id))],
   [
     "GET",
     "/api/repos/:name/snapshots",
@@ -297,6 +305,9 @@ export function makeHandler(svc: Service) {
     const url = new URL(req.url);
     try {
       if (url.pathname === "/api/health") return Response.json({ ok: true, version: VERSION_STRING, host: hostname() });
+      // The forced command for SSH hosts: no secret in it, and the install command checks its hash.
+      if (url.pathname === "/arca-src.sh" && req.method === "GET")
+        return new Response(commands.arcaSrc.text, { headers: { "Content-Type": "text/x-shellscript; charset=utf-8", "Cache-Control": "no-cache" } });
       if (!url.pathname.startsWith("/api/") && url.pathname !== "/mcp") return serveUi(url.pathname, req);
 
       // One-time links: the link itself is the credential (inbox uploads, downloads of restored files).

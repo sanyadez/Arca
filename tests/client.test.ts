@@ -160,6 +160,39 @@ describe("client end to end", () => {
     expect(poll.body).toEqual({ job: null, request: null });
   });
 
+  test("commands on a client: only what client.json allows", async () => {
+    const dumpbox = { path: "client://laptop/", repo: "main", command: { preset: "custom" as const, command: "seq 1 3000" }, hooks: { after: { command: "echo after-ok" } } };
+    svc.applyConfig({ ...svc.cfg, sources: { ...svc.cfg.sources, dumpbox } });
+    try {
+      const denied = await svc.runBackup("dumpbox", "test").done;
+      expect(denied.status).toBe("error");
+      expect(denied.summary).toContain("allowCommands");
+      const check = (await call("POST", "/api/commands/check", ADMIN, JSON.stringify({ path: "client://laptop/", run: ["seq 1 3000"] }))).body;
+      expect(check).toMatchObject({ ok: true, results: [{ what: "seq 1 3000", allowed: false }] });
+
+      agent.cfg.allowCommands = ["seq 1 3000", "echo after-ok"];
+      const t = (await call("POST", "/api/commands/test", ADMIN, JSON.stringify({ path: "client://laptop/", command: { preset: "custom", command: "seq 1 3000" } }))).body;
+      expect(t.result).toMatchObject({ exitCode: 0, error: null, lines: 3000 });
+      const ok = await svc.runBackup("dumpbox", "test").done;
+      expect(ok.status).toBe("ok");
+      expect(ok.details.stages.map((x: any) => `${x.stage}:${x.status}`)).toEqual(["backup:ok", "after:ok"]);
+      const snap = (await svc.snapshots("main")).find((x) => x.id === ok.snapshot)!;
+      const out = join(root, "restored-dump");
+      await restore(await svc.repo("main"), snap.snapshot.tree, out);
+      expect((await readFile(join(out, "dumpbox.out"), "utf8")).split("\n").length).toBe(3001);
+
+      // A dump pattern is checked the same way: a database the list does not name is refused.
+      agent.cfg.allowDumps = ["postgres:gitea-db"];
+      const dump = (await call("POST", "/api/commands/check", ADMIN, JSON.stringify({ path: "client://laptop/", dump: { preset: "postgres", container: "other", db: "x", user: "y" } }))).body;
+      expect(dump.results[0]).toMatchObject({ what: "postgres:other", allowed: false });
+    } finally {
+      const { dumpbox: _, ...rest } = svc.cfg.sources;
+      svc.applyConfig({ ...svc.cfg, sources: rest });
+      agent.cfg.allowCommands = undefined;
+      agent.cfg.allowDumps = undefined;
+    }
+  }, 30_000);
+
   test("the list of clients: state and sources, for read tokens too", async () => {
     const all = (await call("GET", "/api/clients", ADMIN)).body;
     expect(all.map((c: any) => c.name)).toEqual(["laptop", "rogue"]);

@@ -93,6 +93,11 @@ export class RunsDb {
     ]);
   }
 
+  /** Replace the details of a finished run (a repeated After command adds its attempt). */
+  setDetails(id: number, details: unknown) {
+    this.db.run("UPDATE runs SET details = ? WHERE id = ?", [JSON.stringify(details), id]);
+  }
+
   get(id: number): Run | null {
     const r = this.db.query("SELECT * FROM runs WHERE id = ?").get(id) as any;
     return r ? { ...r, details: r.details ? JSON.parse(r.details) : null } : null;

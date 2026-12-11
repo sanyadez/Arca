@@ -12,6 +12,7 @@ import { Repository } from "../core/repo";
 import { backup, type BackupProgress } from "../core/backup";
 import { withLock } from "../core/lock";
 import { LocalSource, summarizeListing } from "../core/source";
+import { CommandSource, LocalRunner, checkDumpSpec, defaultFileName, dumpTarget, runHook, testCommand, type CommandResult, type Runner, type Stage } from "../sources/command";
 import { VERSION_STRING } from "../version";
 import type { ClientBackupResult, ClientJob, ClientRequest, ClientRequestAnswer } from "../server/clients";
 
@@ -20,19 +21,34 @@ export const DEFAULT_CLIENT_CONFIG = "/etc/arca/client.json";
 export interface ClientConfig {
   server: string;
   token: string;
+  /**
+   * Database dumps this machine allows, by pattern: "postgres:<container>", "postgres:@host", "mysql:…",
+   * "sqlite:<absolute path>". The client builds the command itself from checked parameters.
+   */
+  allowDumps?: string[];
+  /** Exact command lines this machine allows: custom commands and hooks. */
+  allowCommands?: string[];
 }
 
 export async function loadClientConfig(path = DEFAULT_CLIENT_CONFIG): Promise<ClientConfig> {
   const raw = JSON.parse(await readFile(path, "utf8"));
   if (typeof raw.server !== "string" || typeof raw.token !== "string") throw new Error(`${path}: server and token are required`);
-  return { server: raw.server.replace(/\/+$/, ""), token: raw.token };
+  const list = (k: string) => {
+    if (raw[k] === undefined) return undefined;
+    if (!Array.isArray(raw[k]) || raw[k].some((x: unknown) => typeof x !== "string")) throw new Error(`${path}: ${k} is a list of strings`);
+    return raw[k] as string[];
+  };
+  return { server: raw.server.replace(/\/+$/, ""), token: raw.token, allowDumps: list("allowDumps"), allowCommands: list("allowCommands") };
 }
 
+/** Writes the config; the allow lists already in the file stay (a new enrolment only changes server and token). */
 export async function saveClientConfig(path: string, c: ClientConfig) {
   const p = resolve(path);
   await mkdir(dirname(p), { recursive: true });
+  const old = await loadClientConfig(p).catch(() => null);
+  const out = { ...c, allowDumps: c.allowDumps ?? old?.allowDumps, allowCommands: c.allowCommands ?? old?.allowCommands };
   const tmp = `${p}.tmp-${process.pid}`;
-  await writeFile(tmp, JSON.stringify(c, null, 2) + "\n", { mode: 0o600 });
+  await writeFile(tmp, JSON.stringify(out, null, 2) + "\n", { mode: 0o600 });
   await chmod(tmp, 0o600);
   await rename(tmp, p);
 }
@@ -102,15 +118,46 @@ export class ClientAgent {
     this.current?.abort();
   }
 
-  /** Read a folder for the server (the source wizard). A failed read is an answer too. */
+  /** A runner that only starts what client.json allows (allowDumps by pattern, allowCommands exactly). */
+  private runner(): Runner {
+    const local = new LocalRunner();
+    const allowDumps = this.cfg.allowDumps ?? [];
+    const allowCommands = this.cfg.allowCommands ?? [];
+    const runOk = (cmd: string) => {
+      if (!allowCommands.includes(cmd)) throw new Error(`command not allowed: ${cmd} (add it to allowCommands in ${DEFAULT_CLIENT_CONFIG} on ${hostname()})`);
+    };
+    return {
+      where: hostname(),
+      dump: async (c, password) => {
+        checkDumpSpec(c);
+        if (c.preset === "custom") runOk(c.command!.trim());
+        else if (!allowDumps.includes(dumpTarget(c))) throw new Error(`dump not allowed: ${dumpTarget(c)} (add it to allowDumps in ${DEFAULT_CLIENT_CONFIG} on ${hostname()})`);
+        return local.dump(c, password);
+      },
+      run: async (cmd, env) => (runOk(cmd), local.run(cmd, env)),
+      containers: () => local.containers(),
+      defaults: (c) => local.defaults(c),
+    };
+  }
+
+  /** A question from the server (the source wizard). A failure is an answer too. */
   private async answer(r: ClientRequest) {
     let a: ClientRequestAnswer;
     try {
-      a = { ok: true, ...summarizeListing(await new LocalSource(r.path).list()) };
+      if (r.kind === "list") a = { ok: true, ...summarizeListing(await new LocalSource(r.path).list()) };
+      else if (r.kind === "containers") a = { ok: true, containers: await this.runner().containers() };
+      else if (r.kind === "defaults") a = { ok: true, ...(await this.runner().defaults(r.container)) };
+      else if (r.kind === "test") a = { ok: true, result: await testCommand(this.runner(), r.command) };
+      else if (r.kind === "check") {
+        const allowed = r.dump
+          ? r.dump.preset === "custom" ? (this.cfg.allowCommands ?? []).includes(r.dump.command!.trim()) : (this.cfg.allowDumps ?? []).includes(dumpTarget(r.dump))
+          : (this.cfg.allowCommands ?? []).includes(r.run ?? "");
+        a = { ok: true, allowed, allowDumps: this.cfg.allowDumps ?? [], allowCommands: this.cfg.allowCommands ?? [] };
+      } else return; // a newer server: stay silent, it says the client is too old
     } catch (e: any) {
       a = { ok: false, error: e?.message ?? String(e) };
     }
-    await this.call("POST", `/requests/${r.id}`, a).catch((e) => this.log(`could not answer about ${r.path}: ${e?.message ?? e}`));
+    await this.call("POST", `/requests/${r.id}`, a).catch((e) => this.log(`could not answer request #${r.id}: ${e?.message ?? e}`));
   }
 
   /** One backup job; the result (or the error) always goes back to the server. */
@@ -138,17 +185,28 @@ export class ClientAgent {
       if (!sending) sending = flush().finally(() => (sending = null));
     }, 1000);
 
-    let report: { ok: boolean; result?: ClientBackupResult; error?: string; cancelled?: boolean };
+    let report: { ok: boolean; result?: ClientBackupResult; error?: string; cancelled?: boolean; stages?: Stage[]; command?: CommandResult | null };
     let repo: Repository | undefined;
+    const stages: Stage[] = [];
+    const runner = this.runner();
+    const env = { ARCA_SOURCE: job.source, ARCA_RUN: String(job.runId) };
+    let from: LocalSource | CommandSource | undefined;
     try {
+      if (job.hooks?.before) {
+        logs.push({ stage: "before", text: `Before: ${job.hooks.before.command}` });
+        const h = await runHook(runner, "before", job.hooks.before, env);
+        stages.push(h);
+        logs.push({ stage: "before", text: h.error ? `Before command failed: ${h.error}` : "Before command finished" });
+        if (h.error && (job.hooks.before.onFail ?? "stop") === "stop") throw new Error(`Before command failed: ${h.error}`);
+      }
       const backend = new RemoteBackend({ server: this.cfg.server, token: this.cfg.token, repo: job.repo, ranged: job.ranged });
       repo = await Repository.open(backend, job.password);
-      const from = new LocalSource(job.path);
+      from = job.command ? new CommandSource(runner, job.command, job.command.fileName ?? defaultFileName(job.source, job.command), undefined, hostname()) : new LocalSource(job.path);
       const r = await withLock(repo, false, `backup ${job.source} (client ${hostname()})`, () =>
         backup(repo!, {
           from,
           source: job.source,
-          exclude: job.exclude,
+          exclude: job.command ? undefined : job.exclude,
           tags: job.tags,
           owner: job.owner,
           signal: abort.signal,
@@ -156,12 +214,25 @@ export class ClientAgent {
           onLog: (stage, text) => logs.push({ stage, text }),
         }),
       );
-      report = { ok: true, result: { id: r.id, changed: r.changed, stats: r.snapshot.stats!, errors: r.errors.slice(0, 200) } };
+      report = { ok: true, result: { id: r.id, changed: r.changed, stats: r.snapshot.stats!, errors: r.errors.slice(0, 200), command: from instanceof CommandSource ? from.result : undefined } };
       this.log(`run #${job.runId}: snapshot ${r.id.slice(0, 8)}, ${r.changed} changed, ${r.errors.length} errors`);
     } catch (e: any) {
       const cancelled = e?.name === "AbortError";
-      report = { ok: false, cancelled, error: e?.message ?? String(e) };
+      report = { ok: false, cancelled, error: e?.message ?? String(e), ...(e?.result ? { command: e.result } : {}) };
       this.log(`run #${job.runId}: ${cancelled ? "cancelled" : `failed: ${report.error}`}`);
+    }
+    if (job.hooks?.after && ((job.hooks.after.when ?? "always") === "always" || report.ok)) {
+      const status = report.ok ? (report.result!.errors.length ? "warning" : "ok") : "error";
+      const h = await runHook(runner, "after", job.hooks.after, { ...env, ARCA_STATUS: status, ...(report.result ? { ARCA_SNAPSHOT: report.result.id } : {}) });
+      stages.push(h);
+      logs.push({ stage: "after", text: h.error ? `After command failed: ${h.error}` : "After command finished" });
+    }
+    if (stages.length) {
+      if (report.result) report.result.stages = stages;
+      else report.stages = stages;
+    }
+    try {
+      // (cleanup below)
     } finally {
       clearInterval(tick);
       await sending;

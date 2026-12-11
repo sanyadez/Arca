@@ -11,6 +11,7 @@
  * their contents, which is checked) and manage locks, nothing else. A stolen client token cannot delete or
  * overwrite existing backups, and it reaches the storage only while one of its jobs is running.
  */
+import type { CommandConf, CommandResult, DumpSpec, Hooks, Stage } from "../sources/command";
 import { createHash } from "node:crypto";
 import type { Backend } from "../backends";
 import { NotFoundError } from "../backends/types";
@@ -25,6 +26,8 @@ export const ONLINE_MS = 75_000;
 const SILENT_MS = 3 * 60_000;
 /** A job nobody picked up in this time fails: the client went away. */
 const PICKUP_MS = 2 * 60_000;
+type DistributiveOmit<T, K extends keyof any> = T extends unknown ? Omit<T, K> : never;
+
 const POLL_MAX_MS = 30_000;
 /** A client that is polling takes a request at once; if it does not, it is older than the server or stuck. */
 const REQUEST_PICKUP_MS = 10_000;
@@ -43,6 +46,9 @@ export interface ClientJob {
   password: string;
   /** Whether the storage reads parts of files (RemoteBackend uses ranged reads then). */
   ranged: boolean;
+  /** A command source: the client runs it (if its client.json allows) and stores the output. */
+  command?: CommandConf;
+  hooks?: Hooks;
 }
 
 export interface ClientBackupResult {
@@ -50,17 +56,20 @@ export interface ClientBackupResult {
   changed: number;
   stats: { files: number; dirs: number; bytes: number; newBlobs: number; newBytes: number; errors: number; seconds: number };
   errors: { path: string; error: string }[];
+  stages?: Stage[];
+  command?: CommandResult | null;
 }
 
-/** A question to the client outside any run. Clients that do not know it ignore the field. */
-export interface ClientRequest {
-  id: number;
-  kind: "list";
-  /** Folder on the client machine. */
-  path: string;
-}
+/** A question to the client outside any run. Clients that do not know a kind do not answer. */
+export type ClientRequest = { id: number } & (
+  | { kind: "list"; /** Folder on the client machine. */ path: string }
+  | { kind: "containers" }
+  | { kind: "defaults"; container: string }
+  | { kind: "test"; command: CommandConf }
+  | { kind: "check"; dump?: DumpSpec; run?: string }
+);
 
-export type ClientRequestAnswer = ({ ok: true } & FolderSummary) | { ok: false; error: string };
+export type ClientRequestAnswer = ({ ok: true } & Record<string, any>) | { ok: false; error: string };
 
 interface PendingRequest {
   client: string;
@@ -156,13 +165,19 @@ export class ClientHub {
   // ── requests: reading a folder on the machine ──
 
   /** What is in a folder on the client. Throws if the client cannot be asked or does not answer. */
-  listFolder(client: string, path: string): Promise<FolderSummary> {
+  async listFolder(client: string, path: string): Promise<FolderSummary> {
+    const a = await this.ask(client, { kind: "list", path }, `read ${path}`);
+    return { files: a.files, size: a.size, dirs: a.dirs, errors: a.errors };
+  }
+
+  /** Ask the client something (a folder, its containers, a command test). Throws on its error or silence. */
+  ask(client: string, req: DistributiveOmit<ClientRequest, "id">, what: string, answerMs = REQUEST_ANSWER_MS): Promise<Record<string, any>> {
     if (!this.names().includes(client)) throw new Error(`Unknown client "${client}"`);
     const st = this.state(client);
     if (!st.online) throw new Error(`Client ${client} is offline${st.lastSeen ? ` (last seen ${st.lastSeen})` : " (it has never connected)"}`);
     if (st.running) throw new Error(`Client ${client} is running a backup. Try again when it finishes.`);
     const id = this.nextRequest++;
-    return new Promise<FolderSummary>((resolve, reject) => {
+    return new Promise<Record<string, any>>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout>;
       const leave = () => {
         clearTimeout(timer);
@@ -176,16 +191,16 @@ export class ClientHub {
       };
       const pending: PendingRequest = {
         client,
-        request: { id, kind: "list", path },
+        request: { id, ...req } as ClientRequest,
         settle: (a) => {
           leave();
           if (a instanceof Error) reject(a);
-          else if (a.ok) resolve({ files: a.files, size: a.size, dirs: a.dirs, errors: a.errors });
+          else if (a.ok) resolve(a);
           else reject(new Error(a.error));
         },
         taken: () => {
           clearTimeout(timer);
-          timer = setTimeout(() => fail(`Client ${client} took too long to read ${path}`), REQUEST_ANSWER_MS);
+          timer = setTimeout(() => fail(`Client ${client} took too long to ${what}`), answerMs);
         },
       };
       timer = setTimeout(() => fail(`Client ${client} did not answer. It may be busy, or its Arca may be older than the server's: update it if this repeats.`), this.requestPickupMs);
@@ -223,6 +238,8 @@ export class ClientHub {
       repo: job.repo,
       password: await repoPassword(job.repo, rc),
       ranged: (await this.backend(job.repo)).ranged,
+      ...(job.command ? { command: job.command } : {}),
+      ...(job.hooks ? { hooks: job.hooks } : {}),
     };
     ctl.log("client", `Waiting for client ${client} to pick up the job`);
     return new Promise<ClientBackupResult>((resolve, reject) => {
@@ -326,13 +343,18 @@ export class ClientHub {
     return { cancel: p.ctl.signal.aborted };
   }
 
-  finish(client: string, runId: number, b: { ok: boolean; result?: ClientBackupResult; error?: string; cancelled?: boolean }) {
+  finish(client: string, runId: number, b: { ok: boolean; result?: ClientBackupResult; error?: string; cancelled?: boolean; stages?: Stage[]; command?: CommandResult | null }) {
     this.touch(client);
     const p = this.job(client, runId);
     this.running.delete(runId);
     if (b.ok && b.result) p.resolve(b.result);
-    else if (b.cancelled) p.reject(new DOMException(b.error ?? "cancelled", "AbortError"));
-    else p.reject(new Error(b.error ?? "the client reported a failure"));
+    else {
+      const e: any = b.cancelled ? new DOMException(b.error ?? "cancelled", "AbortError") : new Error(b.error ?? "the client reported a failure");
+      // The client's hooks and its command's result belong to the run even when it failed.
+      if (b.stages) e.stages = b.stages;
+      if (b.command) e.result = b.command;
+      p.reject(e);
+    }
     return { ok: true };
   }
 

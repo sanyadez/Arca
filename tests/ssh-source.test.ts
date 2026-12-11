@@ -143,7 +143,7 @@ describe("ssh source", () => {
     expect((await run(`arca-src list ${enc(work + "x")}`, [work])).err).toContain("not allowed");
     expect((await run("cat /etc/passwd", [work])).err).toContain("not allowed");
     expect((await run("arca-src list a;b", [work])).err).toContain("invalid path");
-    expect((await run(`arca-src list ${enc(work)}`, [])).err).toContain("no allowed directories");
+    expect((await run(`arca-src list ${enc(work)}`, [])).err).toContain("nothing is allowed");
   });
 });
 

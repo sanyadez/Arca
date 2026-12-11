@@ -2,7 +2,7 @@
  * Service: open repositories, a job queue (one job per repository at a time),
  * the scheduler and run history. The HTTP API and MCP are thin wrappers over this class.
  */
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { Repository, type Snapshot } from "../core/repo";
 import { backup } from "../core/backup";
@@ -14,11 +14,12 @@ import { findNode, walkTree, type ListedNode } from "../core/tree";
 import { isEmptyPolicy, applyRetention } from "../core/retention";
 import { Differ, searchSnapshots } from "../core/diff";
 import { loadTree } from "../core/tree";
-import { formatBytes } from "../util";
+import { formatBytes, formatDuration } from "../util";
 import { hostname } from "node:os";
 import { VERSION_STRING } from "../version";
-import { isClientSource, isInboxSource, openSource, parseClientUrl } from "../sources";
-import { type Config, repoBackend, repoPassword } from "./config";
+import { commandPlace, hookPlace, isClientSource, isInboxSource, openSource, parseClientUrl, runnerFor } from "../sources";
+import { CommandSource, commandText, defaultFileName, runHook, type CommandResult, type HookResult, type Stage } from "../sources/command";
+import { type Config, type SourceConf, repoBackend, repoPassword } from "./config";
 import { Cron } from "./cron";
 import { RunsDb, type Run, type RunKind } from "./db";
 import { LiveRun } from "./live";
@@ -146,7 +147,7 @@ export class Service {
         const cancelled = e?.name === "AbortError";
         const msg = cancelled ? cancelSummary(live) : (e?.message ?? String(e));
         live.addLog("run", cancelled ? `Cancelled: ${msg}` : `Failed: ${msg}`);
-        this.db.finish(runId, cancelled ? "interrupted" : "error", msg, { details: { log: live.log.slice(-300) } });
+        this.db.finish(runId, cancelled ? "interrupted" : "error", msg, { details: { ...(e?.details ?? {}), log: live.log.slice(-300) } });
         this.log(`${cancelled ? "cancelled" : "ERROR"}: ${label}: ${msg}`);
       } finally {
         this.active.delete(runId);
@@ -181,19 +182,76 @@ export class Service {
     const s = this.source(sourceName);
     if (isInboxSource(s.path)) throw new HttpError(409, `${sourceName} is an inbox: agents upload into it, there is nothing to back up`);
     const res = this.enqueue("backup", s.repo, sourceName, trigger, async (repo, ctl, runId) => {
+      const stages: Stage[] = [];
+      const onClient = isClientSource(s.path);
+      // Hooks of a client source run on the client, around its own backup; the rest run here or over SSH.
+      const hooks = onClient ? {} : (s.hooks ?? {});
+      const hookRunner = hooks.before || hooks.after ? runnerFor(hookPlace(s.path), s.ssh) : null;
+      const env = { ARCA_SOURCE: sourceName, ARCA_RUN: String(runId) };
+      let stop: string | null = null;
+      if (hooks.before) {
+        ctl.log("before", `Before: ${hooks.before.command}`);
+        const h = await runHook(hookRunner!, "before", hooks.before, env);
+        stages.push(h);
+        ctl.log("before", h.error ? `Before command failed: ${h.error}` : `Before command finished in ${formatDuration(h.durationMs)}`);
+        if (h.error && (hooks.before.onFail ?? "stop") === "stop") stop = `Before command failed: ${h.error}`;
+      }
+      let res: Awaited<ReturnType<typeof this.backupOnce>> | null = null;
+      let failure: any = null;
+      const t0 = Date.now();
+      try {
+        if (stop) throw new Error(stop);
+        res = await this.backupOnce(sourceName, s, repo, ctl, runId, trigger);
+        stages.push({ stage: "backup", status: res.status === "warning" ? "warning" : "ok", startedAt: new Date(t0).toISOString(), durationMs: Date.now() - t0 });
+      } catch (e: any) {
+        failure = e;
+        if (!stop) stages.push({ stage: "backup", status: e?.name === "AbortError" ? "interrupted" : "error", startedAt: new Date(t0).toISOString(), durationMs: Date.now() - t0, error: e?.message ?? String(e) });
+        for (const st of e?.stages ?? []) stages.splice(stages.length - 1, 0, st); // a client's own hooks
+      }
+      if (res?.stages) stages.splice(stages.length - 1, 0, ...res.stages.filter((x: Stage) => x.stage === "before"));
+      if (hooks.after && ((hooks.after.when ?? "always") === "always" || !failure)) {
+        const status = failure ? "error" : res!.status ?? "ok";
+        ctl.log("after", `After: ${hooks.after.command}`);
+        const h = await runHook(hookRunner!, "after", hooks.after, { ...env, ARCA_STATUS: status, ...(res?.snapshot ? { ARCA_SNAPSHOT: res.snapshot } : {}) });
+        stages.push(h);
+        ctl.log("after", h.error ? `After command failed: ${h.error}` : `After command finished in ${formatDuration(h.durationMs)}`);
+      }
+      if (res?.stages) stages.push(...res.stages.filter((x: Stage) => x.stage === "after"));
+      const after = stages.find((x) => x.stage === "after" && x.status === "error") as HookResult | undefined;
+      if (failure) {
+        if (failure?.name !== "AbortError" && after) failure.message = `${failure.message} · After command failed too: ${after.error}`;
+        failure.details = { ...(failure.details ?? {}), stages, ...(failure.result ? { command: failure.result } : {}), ...(after ? { afterFailed: true, hasBefore: !!(hooks.before ?? s.hooks?.before) } : {}) };
+        throw failure;
+      }
+      const r = res!;
+      if (after) {
+        // The snapshot is fine, the service may still be down: a warning, and the notification says so.
+        r.status = "warning";
+        r.summary = `After command failed: ${after.error} · ${r.summary}`;
+      }
+      return { ...r, details: { ...(r.details as object), ...(stages.length ? { stages } : {}), ...(after ? { afterFailed: true, hasBefore: !!(hooks.before ?? s.hooks?.before) } : {}) } };
+    });
+    return res;
+  }
+
+  /** The backup itself, without hooks: a folder, a command, or a job for the client. */
+  private async backupOnce(sourceName: string, s: SourceConf, repo: Repository, ctl: JobControl, runId: number, trigger: string) {
+    {
       const tags = [...(s.tags ?? []), triggerTag(trigger)];
-      let r: { id: string; changed: number; stats: NonNullable<Snapshot["stats"]>; errors: { path: string; error: string }[]; unreadable?: Map<string, string> };
+      let r: { id: string; changed: number; stats: NonNullable<Snapshot["stats"]>; errors: { path: string; error: string }[]; unreadable?: Map<string, string>; stages?: Stage[]; command?: CommandResult | null };
       if (isClientSource(s.path)) {
         // The client chunks, encrypts and writes through the storage proxy; this repository only reads the result.
-        r = await this.clients.backup(sourceName, { runId, kind: "backup", source: sourceName, url: s.path, exclude: s.exclude ?? [], tags, owner: s.owner, repo: s.repo }, ctl);
+        r = await this.clients.backup(sourceName, { runId, kind: "backup", source: sourceName, url: s.path, exclude: s.exclude ?? [], tags, owner: s.owner, repo: s.repo, ...(s.command ? { command: s.command } : {}), ...(s.hooks ? { hooks: s.hooks } : {}) }, ctl);
         await repo.reloadIndex();
       } else {
         await repo.reloadIndex();
-        const from = openSource(s.path, s.ssh);
+        const from = s.command ? await this.commandSource(sourceName, s) : openSource(s.path, s.ssh);
+        if (from instanceof CommandSource) ctl.log("command", `Running on ${from.runner.where}: ${commandText(s.command!)}`);
         const b = await withLock(repo, false, `backup ${sourceName}`, () =>
-          backup(repo, { from, source: sourceName, exclude: s.exclude, tags, owner: s.owner, signal: ctl.signal, onProgress: ctl.progress, onLog: ctl.log }),
+          backup(repo, { from, source: sourceName, exclude: s.command ? undefined : s.exclude, tags, owner: s.owner, signal: ctl.signal, onProgress: ctl.progress, onLog: ctl.log }),
         ).finally(() => from.close());
-        r = { id: b.id, changed: b.changed, stats: b.snapshot.stats!, errors: b.errors, unreadable: b.unreadable };
+        r = { id: b.id, changed: b.changed, stats: b.snapshot.stats!, errors: b.errors, unreadable: b.unreadable, command: from instanceof CommandSource ? from.result : undefined };
+        if (r.command) ctl.log("command", `Exit code 0, ${formatBytes(r.command.bytes)} in ${formatDuration(r.command.durationMs)}${r.command.complete ? ", the dump is complete" : ""}`);
       }
       const st = r.stats;
       let summary = `+${formatBytes(st.newBytes)}, ${r.changed} file${r.changed === 1 ? "" : "s"} changed · snapshot ${r.id.slice(0, 8)}`;
@@ -211,14 +269,42 @@ export class Service {
       const badSnaps = [...repo.unreadable].map(([id, reason]) => ({ id, reason }));
       if (badSnaps.length)
         summary = `${badSnaps.length} damaged snapshot${badSnaps.length === 1 ? "" : "s"} in the repository (${badSnaps.map((b) => b.id.slice(0, 12)).join(", ")}) · ${summary}`;
+      if (s.command) summary = `${formatBytes(st.bytes)} ${s.command.preset === "custom" ? "output" : "dump"} · ${summary.replace(/, \d+ files? changed/, "")}`;
       return {
-        status: r.errors.length || badSnaps.length ? "warning" : "ok",
+        status: (r.errors.length || badSnaps.length ? "warning" : "ok") as "ok" | "warning" | "error",
         summary,
         snapshot: r.id,
-        details: { stats: st, errors: r.errors.slice(0, 200), forgotten, ...(badSnaps.length ? { unreadableSnapshots: badSnaps } : {}) },
+        stages: r.stages,
+        details: { stats: st, errors: r.errors.slice(0, 200), forgotten, ...(badSnaps.length ? { unreadableSnapshots: badSnaps } : {}), ...(r.command ? { command: r.command } : {}) } as Record<string, unknown>,
       };
+    }
+  }
+
+  /** The source of a command source on this server or an SSH host. */
+  private async commandSource(name: string, s: SourceConf) {
+    const place = commandPlace(s.path);
+    const password = s.command!.passwordFile ? (await readFile(s.command!.passwordFile, "utf8")).split("\n")[0] : undefined;
+    return new CommandSource(runnerFor(place, s.ssh), s.command!, s.command!.fileName ?? defaultFileName(name, s.command!), password, place.kind === "ssh" ? place.host : undefined);
+  }
+
+  /** Run the After command of a finished backup again (the service may still be down); the attempt joins the run. */
+  async retryAfter(runId: number) {
+    const run = this.db.get(runId);
+    if (!run || run.kind !== "backup" || !run.source) throw new HttpError(404, `No backup run #${runId}`);
+    const s = this.source(run.source);
+    if (!s.hooks?.after) throw new HttpError(409, `${run.source} has no After command`);
+    if (isClientSource(s.path)) throw new HttpError(409, "The After command of a client source runs on the client: run it there");
+    const d = (run.details ?? {}) as any;
+    const h = await runHook(runnerFor(hookPlace(s.path), s.ssh), "after", s.hooks.after, {
+      ARCA_SOURCE: run.source,
+      ARCA_RUN: String(runId),
+      ARCA_STATUS: run.status === "warning" || run.status === "ok" ? (d.afterFailed ? "ok" : run.status) : "error",
+      ...(run.snapshot ? { ARCA_SNAPSHOT: run.snapshot } : {}),
     });
-    return res;
+    const stages = [...(d.stages ?? []), { ...h, retry: true }];
+    this.db.setDetails(runId, { ...d, stages, ...(h.error ? {} : { afterRecovered: h.startedAt }) });
+    this.log(`after again for run #${runId}: ${h.error ?? "ok"}`);
+    return h;
   }
 
   /** One inbox upload (staged by Inbox) becomes one snapshot of the source; then the source's retention. */
@@ -512,6 +598,9 @@ export class Service {
         retention: s.retention ?? null,
         exclude: s.exclude ?? [],
         ...(isInboxSource(s.path) ? { inbox: s.inbox ?? null, description: s.description ?? null } : {}),
+        ...(s.command ? { command: commandInfo(s.command) } : {}),
+        ...(s.hooks ? { hooks: s.hooks } : {}),
+        ...(s.ssh?.forced ? { forced: true } : {}),
         last: last && { id: last.id, status: last.status, started: last.started, finished: last.finished, summary: last.summary },
       };
     });
@@ -1003,3 +1092,9 @@ export class HttpError extends Error {
 }
 
 export type { Snapshot };
+
+/** A command as the API shows it: the password file becomes passwordSet. */
+function commandInfo(c: NonNullable<SourceConf["command"]>) {
+  const { passwordFile, ...rest } = c;
+  return { ...rest, passwordSet: !!passwordFile, text: commandText(c, { password: !!passwordFile }) };
+}

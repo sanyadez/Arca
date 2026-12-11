@@ -16,6 +16,8 @@ import { withLock } from "../core/lock";
 import { applyRetention, isEmptyPolicy, type RetentionPolicy } from "../core/retention";
 import { summarizeListing } from "../core/source";
 import { isClientSource, openSource, parseClientUrl } from "../sources";
+import { SshRunner } from "../sources/command";
+import { parseSshUrl } from "../sources/ssh";
 import { hashToken } from "./auth";
 import type { Config, SourceConf, TokenConf } from "./config";
 import { Cron } from "./cron";
@@ -69,6 +71,7 @@ function sourceFromBody(b: any, name?: string): SourceConf {
   if (typeof b.path !== "string" || !b.path.trim()) throw new HttpError(400, "path is required");
   if (typeof b.repo !== "string" || !b.repo) throw new HttpError(400, "repo is required");
   const s: SourceConf = { path: b.path.trim(), repo: b.repo };
+  if (b.command && /^client:\/\/[^/]+$/.test(s.path)) s.path += "/";
   if (b.schedule) s.schedule = String(b.schedule).trim();
   if (Array.isArray(b.exclude) && b.exclude.length) s.exclude = b.exclude.map(String).map((x: string) => x.trim()).filter(Boolean);
   if (Array.isArray(b.tags) && b.tags.length) s.tags = b.tags.map(String);
@@ -96,6 +99,24 @@ function sourceFromBody(b: any, name?: string): SourceConf {
     if (Object.keys(inbox).length) s.inbox = inbox;
     if (typeof b.description === "string" && b.description.trim()) s.description = b.description.trim().slice(0, 200);
   }
+  if (b.command) {
+    const c = b.command;
+    const cmd: NonNullable<SourceConf["command"]> = { preset: c.preset };
+    for (const k of ["container", "db", "user", "file", "command", "fileName"] as const) if (typeof c[k] === "string" && c[k].trim()) cmd[k] = c[k].trim();
+    for (const k of ["timeoutSec", "minBytes"] as const) if (c[k] !== undefined && c[k] !== null && c[k] !== "") cmd[k] = Number(c[k]);
+    s.command = cmd;
+    delete s.exclude;
+  }
+  if (b.hooks && typeof b.hooks === "object" && !s.path.startsWith("inbox://")) {
+    const hooks: NonNullable<SourceConf["hooks"]> = {};
+    const bf = b.hooks.before, af = b.hooks.after;
+    const sec = (v: unknown) => (v !== undefined && v !== null && v !== "" ? Number(v) : undefined);
+    if (typeof bf?.command === "string" && bf.command.trim())
+      hooks.before = { command: bf.command.trim(), ...(sec(bf.timeoutSec) ? { timeoutSec: sec(bf.timeoutSec) } : {}), ...(bf.onFail === "continue" ? { onFail: "continue" as const } : {}) };
+    if (typeof af?.command === "string" && af.command.trim())
+      hooks.after = { command: af.command.trim(), ...(sec(af.timeoutSec) ? { timeoutSec: sec(af.timeoutSec) } : {}), ...(af.when === "success" ? { when: "success" as const } : {}) };
+    if (hooks.before || hooks.after) s.hooks = hooks;
+  }
   if (s.path.startsWith("ssh://") && b.ssh) {
     s.ssh = {};
     if (b.ssh.forced) s.ssh.forced = true;
@@ -109,23 +130,46 @@ export async function createSource(svc: Service, b: any) {
   const name = checkName("Source", b.name);
   if (svc.cfg.sources[name]) throw new HttpError(409, `A source named ${name} already exists`);
   const s = sourceFromBody(b, name);
-  await save(svc, (raw) => {
-    raw.sources ??= {};
-    raw.sources[name] = s;
-  });
-  return { name, ...s };
+  if (s.command && typeof b.password === "string" && b.password) s.command.passwordFile = await dumpPassword(svc, name, b.password);
+  try {
+    await save(svc, (raw) => {
+      raw.sources ??= {};
+      raw.sources[name] = s;
+    });
+  } catch (e) {
+    if (s.command?.passwordFile) await rm(s.command.passwordFile, { force: true });
+    throw e;
+  }
+  return { name, ...publicSource(s) };
 }
 
 export async function updateSource(svc: Service, name: string, b: any) {
   if (!svc.cfg.sources[name]) throw new HttpError(404, `Unknown source: ${name}`);
   const s = sourceFromBody(b, name);
+  const oldPw = svc.cfg.sources[name]!.command?.passwordFile;
+  // The API never returns the password: an edit without a new one keeps the old, clearPassword drops it.
+  if (s.command && typeof b.password === "string" && b.password) s.command.passwordFile = await dumpPassword(svc, name, b.password);
+  else if (s.command && oldPw && !b.clearPassword) s.command.passwordFile = oldPw;
   await save(svc, (raw) => {
     // The UI does not see key paths: an edit without one keeps the key the source had.
     const old = raw.sources[name]?.ssh;
     if (s.ssh && !s.ssh.identity && old?.identity) s.ssh.identity = old.identity;
     raw.sources[name] = s;
   });
-  return { name, ...s };
+  if (oldPw && oldPw !== s.command?.passwordFile) await rm(oldPw, { force: true });
+  return { name, ...publicSource(s) };
+}
+
+/** The database password of a command source: a 600 file next to the config. */
+function dumpPassword(svc: Service, name: string, password: string) {
+  if (/[\r\n]/.test(password)) throw new HttpError(400, "The password must be one line");
+  return store(svc).writeSecret(`${name}.dump-${randomBytes(4).toString("hex")}.secret`, password);
+}
+
+function publicSource(s: SourceConf) {
+  if (!s.command?.passwordFile) return s;
+  const { passwordFile, ...c } = s.command;
+  return { ...s, command: { ...c, passwordSet: true } };
 }
 
 /** Add one exclude pattern (the "Add exclude" button next to a file that could not be read). */
@@ -142,9 +186,11 @@ export async function addExclude(svc: Service, name: string, pattern: unknown) {
 
 export async function deleteSource(svc: Service, name: string) {
   if (!svc.cfg.sources[name]) throw new HttpError(404, `Unknown source: ${name}`);
+  const pw = svc.cfg.sources[name]!.command?.passwordFile;
   await save(svc, (raw) => {
     delete raw.sources[name];
   });
+  if (pw) await rm(pw, { force: true });
   return { removed: name, note: "Its snapshots stay in the repository until they are forgotten." };
 }
 
@@ -465,10 +511,18 @@ export async function previewSource(svc: Service, b: any, depth = 2) {
       return { ok: false, error: e?.message ?? String(e) };
     }
   }
+  if ("forced" in ssh && ssh.forced && !ssh.identity) ssh.identity = (await sshKey(svc)).identity;
   const src = openSource(b.path.trim(), ssh);
   try {
     const summary = summarizeListing(await src.list(), depth);
-    return { ok: true, seconds: seconds(), ...summary };
+    // Folders work with any arca-src; hooks and dumps need one that knows them (version 2).
+    let arcaSrc: { state: string; version?: string } | undefined;
+    if (ssh.forced) {
+      const u = parseSshUrl(b.path.trim());
+      const v = await new SshRunner({ user: u.user, host: u.host, port: u.port, identity: ssh.identity, sshOptions: ssh.sshOptions }).version();
+      arcaSrc = v.state === "ok" ? { state: "ok", version: v.version } : { state: v.state };
+    }
+    return { ok: true, seconds: seconds(), ...summary, ...(arcaSrc ? { arcaSrc } : {}) };
   } catch (e: any) {
     return { ok: false, error: e?.message ?? String(e) };
   } finally {
