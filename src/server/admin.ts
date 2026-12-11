@@ -19,7 +19,7 @@ import { isClientSource, openSource, parseClientUrl } from "../sources";
 import { SshRunner } from "../sources/command";
 import { parseSshUrl } from "../sources/ssh";
 import { hashToken } from "./auth";
-import type { Config, SourceConf, TokenConf } from "./config";
+import type { Config, RestoreTestConf, SourceConf, TokenConf } from "./config";
 import { Cron } from "./cron";
 import { HttpError, type Service } from "./service";
 import { VERSION } from "../version";
@@ -37,7 +37,7 @@ import {
   REPEAT_MS,
   tokenHint,
 } from "./notify";
-import { CHANNEL_NAME } from "./config";
+import { CHANNEL_NAME, checkRestoreTest } from "./config";
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 const SCOPES = ["read", "backup", "restore", "admin", "client", "inbox"] as const;
@@ -154,6 +154,8 @@ export async function updateSource(svc: Service, name: string, b: any) {
     // The UI does not see key paths: an edit without one keeps the key the source had.
     const old = raw.sources[name]?.ssh;
     if (s.ssh && !s.ssh.identity && old?.identity) s.ssh.identity = old.identity;
+    // Set elsewhere (the repository's restore test), not by the source form.
+    if (raw.sources[name]?.restoreTest && s.restoreTest === undefined) s.restoreTest = raw.sources[name].restoreTest;
     raw.sources[name] = s;
   });
   if (oldPw && oldPw !== s.command?.passwordFile) await rm(oldPw, { force: true });
@@ -182,6 +184,36 @@ export async function addExclude(svc: Service, name: string, pattern: unknown) {
     s.exclude = [...new Set([...(s.exclude ?? []), p])];
   });
   return { name, exclude: svc.cfg.sources[name]!.exclude };
+}
+
+/** Leave a source out of its repository's restore test, or take it back in. */
+export async function setSourceRestoreTest(svc: Service, name: string, skip: unknown) {
+  if (!svc.cfg.sources[name]) throw new HttpError(404, `Unknown source: ${name}`);
+  if (typeof skip !== "boolean") throw new HttpError(400, "skip is true or false");
+  await save(svc, (raw) => {
+    if (skip) raw.sources[name].restoreTest = "skip";
+    else delete raw.sources[name].restoreTest;
+  });
+  return { name, restoreTest: skip ? "skip" : "inherit" };
+}
+
+/** Restore test settings from a form: only known fields, checked. */
+export function restoreTestFromBody(t: any): RestoreTestConf {
+  if (typeof t !== "object" || t === null) throw new HttpError(400, "restoreTest must be an object");
+  const out: RestoreTestConf = {};
+  if (t.enabled !== undefined) out.enabled = !!t.enabled;
+  if (typeof t.schedule === "string" && t.schedule.trim()) out.schedule = t.schedule.trim();
+  if (t.mode !== undefined) out.mode = t.mode;
+  if (t.files !== undefined) out.files = Number(t.files);
+  if (t.maxBytes !== undefined) out.maxBytes = Number(t.maxBytes);
+  if (t.sources !== undefined) out.sources = t.sources;
+  if (typeof t.dir === "string" && t.dir.trim()) out.dir = t.dir.trim();
+  try {
+    checkRestoreTest(out);
+  } catch (e: any) {
+    throw new HttpError(400, e.message);
+  }
+  return out;
 }
 
 export async function deleteSource(svc: Service, name: string) {
@@ -332,10 +364,21 @@ export async function createRepo(svc: Service, b: any) {
 
 export async function updateRepo(svc: Service, name: string, b: any) {
   if (!svc.cfg.repos[name]) throw new HttpError(404, `Unknown repository: ${name}`);
+  // When the restore test was turned on: "overdue" counts from then until the first test.
+  if (b.restoreTest?.enabled && !svc.cfg.repos[name]!.restoreTest?.enabled) svc.db.setValue(`restore-test:on:${name}`, new Date().toISOString());
   await save(svc, (raw) => {
     const r = raw.repos[name];
     for (const k of ["prune", "check"] as const) if (typeof b[k] === "string") r[k] = b[k].trim();
     if (b.checkReadData !== undefined) r.checkReadData = Math.min(1, Math.max(0, Number(b.checkReadData)));
+    if (b.restoreTest !== undefined) r.restoreTest = restoreTestFromBody(b.restoreTest);
+    // The sources of the test: the same "skip" flag each source has.
+    if (b.restoreTestSources && typeof b.restoreTestSources === "object")
+      for (const [src, on] of Object.entries(b.restoreTestSources)) {
+        const x = raw.sources?.[src];
+        if (!x || x.repo !== name) continue;
+        if (on) delete x.restoreTest;
+        else x.restoreTest = "skip";
+      }
     if (b.softLimit !== undefined) {
       if (b.softLimit === null || b.softLimit === 0) delete r.softLimit;
       else if (Number(b.softLimit) > 0) r.softLimit = Math.round(Number(b.softLimit));

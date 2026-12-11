@@ -102,7 +102,7 @@ export const TOOLS: Tool[] = [
     inputSchema: obj({
       source: str("Only this source"),
       repo: str("Only this repository"),
-      kind: { type: "string", enum: ["backup", "upload", "prune", "check", "restore", "download"] },
+      kind: { type: "string", enum: ["backup", "upload", "prune", "check", "restore", "download", "restore-test"] },
       limit: { type: "integer", description: "How many (default 20)" },
     }),
     run: async (svc, a) => ({
@@ -272,6 +272,14 @@ export const TOOLS: Tool[] = [
     scope: "backup",
     inputSchema: obj({ repo: str("Repository"), readData: { type: "number" }, ...waitProps }, ["repo"]),
     run: async (svc, a, who) => waitRun(svc, svc.runCheck(a.repo, `mcp:${who.name}`, a.readData), a.wait, a.timeoutSec),
+  },
+  {
+    name: "restore_test_run",
+    description:
+      "Restore test of a repository: restores random files (by default 200, up to 5 GiB per source) from the newest snapshot of each source into a scratch folder on the server, compares them with the snapshot (content, size, mode, mtime) and removes them. Proves the data reads back from the storage and decrypts; it does not compare with the live folders. Uses the repository's restore test settings even when the schedule is off.",
+    scope: "admin",
+    inputSchema: obj({ repo: str("Repository"), ...waitProps }, ["repo"]),
+    run: async (svc, a, who) => waitRun(svc, svc.runRestoreTest(a.repo, `mcp:${who.name}`), a.wait, a.timeoutSec),
   },
   {
     name: "repo_integrity",

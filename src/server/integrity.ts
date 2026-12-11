@@ -31,6 +31,7 @@ export function saveCheck(db: RunsDb, repo: string, runId: number, readData: num
     problems: c.problems.map((p) => ({ ...p, affected: p.affected.slice(0, AFFECTED_MAX), affectedCount: p.affected.length }) as CheckProblem),
   };
   db.setValue(key(repo), { runId, at: new Date().toISOString(), readData, result, forgotten: {} } satisfies CheckRecord);
+  checkDamage(db, repo, runId, readData, c);
 }
 
 export const loadCheck = (db: RunsDb, repo: string) => db.getValue<CheckRecord>(key(repo));
@@ -50,11 +51,40 @@ export function noteRepaired(db: RunsDb, repo: string, runId: number, by: string
   db.setValue(key(repo), r);
 }
 
+/**
+ * Damaged data found by reading it (a check that read data, a restore test). Unlike other check errors, a later
+ * Quick check or Read 10% cannot clear it, as they do not read all the data: only a clean Read all does.
+ */
+export interface DamageRecord {
+  at: string;
+  by: "check" | "restore-test";
+  runId: number;
+  text: string;
+}
+const damageKey = (repo: string) => `damage:${repo}`;
+/** Problems a check finds only by reading the data. */
+const READ_ONLY = new Set<CheckProblem["kind"]>(["pack-damaged", "pack-header-mismatch", "blob-auth-failed"]);
+
+export const loadDamage = (db: RunsDb, repo: string) => db.getValue<DamageRecord>(damageKey(repo));
+export function noteDamage(db: RunsDb, repo: string, d: DamageRecord) {
+  db.setValue(damageKey(repo), d);
+}
+
+/** After a check: damage it found by reading is remembered; a clean check that read all data clears it. */
+function checkDamage(db: RunsDb, repo: string, runId: number, readData: number, c: CheckResult) {
+  const bad = c.problems.filter((p) => p.severity === "error" && READ_ONLY.has(p.kind)).length;
+  if (readData > 0 && bad) noteDamage(db, repo, { at: new Date().toISOString(), by: "check", runId, text: `check #${runId} found damaged data` });
+  else if (readData >= 1 && !c.errors.length) db.deleteValue(damageKey(repo));
+}
+
 /** Why prune must not run now, or null. */
 export function prunePause(db: RunsDb, repo: string): string | null {
   const r = loadCheck(db, repo);
-  if (!r?.result.errors.length) return null;
-  return `Prune is paused until a clean check: check #${r.runId} found ${r.result.errors.length} error${r.result.errors.length === 1 ? "" : "s"}. Follow its steps, then check again`;
+  if (r?.result.errors.length)
+    return `Prune is paused until a clean check: check #${r.runId} found ${r.result.errors.length} error${r.result.errors.length === 1 ? "" : "s"}. Follow its steps, then check again`;
+  const d = loadDamage(db, repo);
+  if (d) return `Prune is paused until a clean Read all check: ${d.text}. Quick and Read 10% checks do not read all the data`;
+  return null;
 }
 
 /** A run that counts as done: a backup of the source that finished (ok or with warnings) after `since`. */

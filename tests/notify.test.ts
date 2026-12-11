@@ -230,6 +230,27 @@ describe("notifications", () => {
   });
 });
 
+describe("restore test notifications", () => {
+  test("a failed test alerts its own event once, a passing one says it works again; permission differences alone say nothing", async () => {
+    rx.got.length = 0;
+    const host = fakeHost([
+      { name: "tests", type: "webhook", url: `${rx.url}/t`, events: ["restore-test-failed"] },
+      { name: "runs", type: "webhook", url: `${rx.url}/r`, events: ["run-failed"] },
+    ]);
+    const n = new Notifier(host);
+    const run = { id: 1, kind: "restore-test" as const, repo: "nas", source: null, trigger: "schedule", status: "error" as const, started: "2026-12-01T07:00:00Z", finished: null, snapshot: null, summary: "6 of 384 files did not match", details: null };
+    n.runFinished({ ...run, id: 1, status: "warning", summary: "3 of 200 files did not match" });
+    n.runFinished(run);
+    n.runFinished({ ...run, id: 2 }); // still failing: not repeated within 6 hours
+    n.runFinished({ ...run, id: 3, status: "ok", summary: "801 of 801 files match" });
+    await n.idle();
+    expect(rx.got.map((g) => [g.path, JSON.parse(g.body).event, JSON.parse(g.body).title])).toEqual([
+      ["/t", "restore-test-failed", "Restore test of nas failed"],
+      ["/t", "recovered", "Restore test of nas works again"],
+    ]);
+  });
+});
+
 describe("notifications API", () => {
   test("create, list without secrets, test, edit, delete", async () => {
     rx.got.length = 0;

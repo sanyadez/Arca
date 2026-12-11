@@ -15,10 +15,10 @@ import type { Config } from "./config";
 import type { Run } from "./db";
 import { Cron } from "./cron";
 
-export const EVENTS = ["run-failed", "check-failed", "client-offline", "repo-full", "weekly-summary"] as const;
+export const EVENTS = ["run-failed", "check-failed", "restore-test-failed", "client-offline", "repo-full", "weekly-summary"] as const;
 export type NotifyEvent = (typeof EVENTS)[number];
 /** What a new channel gets unless told otherwise: everything except the weekly summary. */
-export const DEFAULT_EVENTS: NotifyEvent[] = ["run-failed", "check-failed", "client-offline", "repo-full"];
+export const DEFAULT_EVENTS: NotifyEvent[] = ["run-failed", "check-failed", "restore-test-failed", "client-offline", "repo-full"];
 export const CHANNEL_TYPES = ["webhook", "telegram"] as const;
 export const DEFAULT_WEEKLY = "0 9 * * 1";
 export const DEFAULT_FULL_PERCENT = 85;
@@ -179,14 +179,16 @@ export class Notifier {
   runFinished(run: Run) {
     if (run.kind === "forget" || run.kind === "upload" || run.kind === "download") return; // uploads show on their inbox page
     if (run.status !== "ok" && run.status !== "warning" && run.status !== "error") return; // interrupted: says nothing
-    const event: NotifyEvent = run.kind === "check" ? "check-failed" : "run-failed";
+    const event: NotifyEvent = run.kind === "check" ? "check-failed" : run.kind === "restore-test" ? "restore-test-failed" : "run-failed";
     const isSource = run.kind === "backup" && !!run.source;
     const subject = { kind: isSource ? ("source" as const) : ("repo" as const), name: isSource ? run.source! : run.repo };
     const what = isSource
       ? `Backup of ${run.source}`
       : run.kind === "restore"
         ? `Restore from ${run.repo}`
-        : `${run.kind === "check" ? "Check" : run.kind === "repair" ? "Index repair" : "Prune"} of repository ${run.repo}`;
+        : run.kind === "restore-test"
+          ? `Restore test of ${run.repo}`
+          : `${run.kind === "check" ? "Check" : run.kind === "repair" ? "Index repair" : "Prune"} of repository ${run.repo}`;
     if (run.kind === "restore") {
       // A restore is a one-off: no state, no "works again".
       if (run.status === "error") this.emit(event, this.msg(event, "error", `${what} failed`, String(run.summary ?? ""), { subject, runId: run.id }));

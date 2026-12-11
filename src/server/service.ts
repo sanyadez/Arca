@@ -8,7 +8,8 @@ import { Repository, type Snapshot } from "../core/repo";
 import { backup } from "../core/backup";
 import { restore } from "../core/restore";
 import { check, forget, prune, repairIndex } from "../core/maintenance";
-import { integrityView, loadCheck, noteForgotten, noteRepaired, prunePause, saveCheck, snapshotMarks } from "./integrity";
+import { integrityView, loadCheck, noteDamage, noteForgotten, noteRepaired, prunePause, saveCheck, snapshotMarks } from "./integrity";
+import { RESTORE_TEST_DEFAULTS, checkScratch, freeBytes, makeRunDir, newSeed, removeRunDir, testSnapshot, type RestoreTestProblem, type SourceTestResult } from "../core/restoretest";
 import { withLock } from "../core/lock";
 import { findNode, walkTree, type ListedNode } from "../core/tree";
 import { isEmptyPolicy, applyRetention } from "../core/retention";
@@ -17,9 +18,9 @@ import { loadTree } from "../core/tree";
 import { formatBytes, formatDuration } from "../util";
 import { hostname } from "node:os";
 import { VERSION_STRING } from "../version";
-import { commandPlace, hookPlace, isClientSource, isInboxSource, openSource, parseClientUrl, runnerFor } from "../sources";
+import { commandPlace, hookPlace, isClientSource, isInboxSource, isRemoteSource, openSource, parseClientUrl, runnerFor } from "../sources";
 import { CommandSource, SshRunner, commandText, defaultFileName, runHook, type CommandResult, type HookResult, type Stage } from "../sources/command";
-import { type Config, type SourceConf, repoBackend, repoPassword } from "./config";
+import { type Config, type RestoreTestConf, type SourceConf, repoBackend, repoPassword } from "./config";
 import { Cron } from "./cron";
 import { RunsDb, type Run, type RunKind } from "./db";
 import { LiveRun } from "./live";
@@ -158,7 +159,7 @@ export class Service {
       } catch (e: any) {
         this.log(`notifications: ${e?.message ?? e}`);
       }
-      if (kind !== "restore") void this.computeRepoStats(repo).catch((e) => this.log(`stats ${repo}: ${e?.message ?? e}`));
+      if (kind !== "restore" && kind !== "restore-test") void this.computeRepoStats(repo).catch((e) => this.log(`stats ${repo}: ${e?.message ?? e}`));
       return this.db.get(runId)!;
     });
     return { runId, done };
@@ -378,6 +379,193 @@ export class Service {
     });
   }
 
+  // ── restore test ──
+
+  /** The settings a restore test of the repository runs with (config, defaults, then what the caller overrides). */
+  restoreTestSettings(repoName: string, over: Partial<RestoreTestConf> = {}) {
+    const c = this.cfg.repos[repoName]?.restoreTest ?? {};
+    const t = { ...c, ...over };
+    return {
+      enabled: !!c.enabled,
+      schedule: c.schedule ?? RESTORE_TEST_DEFAULTS.schedule,
+      mode: t.mode ?? "sample",
+      files: t.files ?? RESTORE_TEST_DEFAULTS.files,
+      maxBytes: t.maxBytes ?? RESTORE_TEST_DEFAULTS.maxBytes,
+      sources: t.sources ?? "all",
+      dir: t.dir ?? join(this.cfg.dataDir, "restore-test"),
+    };
+  }
+
+  /** Sources a restore test of the repository covers: its own, minus "skip", narrowed to the chosen ones. */
+  restoreTestSources(repoName: string, sources: "all" | string[]) {
+    return Object.entries(this.cfg.sources)
+      .filter(([n, s]) => s.repo === repoName && s.restoreTest !== "skip" && (sources === "all" || sources.includes(n)))
+      .map(([n]) => n);
+  }
+
+  /** Folders the scratch folder must stay out of: local sources and local repositories. */
+  private scratchForbidden() {
+    const out: string[] = [];
+    for (const s of Object.values(this.cfg.sources)) if (!s.command && !isRemoteSource(s.path) && isAbsolute(s.path)) out.push(s.path);
+    for (const r of Object.values(this.cfg.repos)) if (isAbsolute(r.url)) out.push(r.url);
+    return out;
+  }
+
+  /** Space a test needs and has, and for remote storage how much it downloads. */
+  async restoreTestEstimate(repoName: string, over: Partial<RestoreTestConf> = {}) {
+    const set = this.restoreTestSettings(repoName, over);
+    const repo = await this.repo(repoName);
+    const names = this.restoreTestSources(repoName, set.sources);
+    const snaps = await repo.listSnapshots();
+    const per = names.map((name) => {
+      const newest = snaps.filter((x) => x.snapshot.source === name).sort((a, b) => b.snapshot.time.localeCompare(a.snapshot.time))[0];
+      const size = newest?.snapshot.stats?.bytes ?? 0;
+      return { source: name, snapshot: newest?.id ?? null, size, need: !newest ? 0 : set.mode === "full" ? size : Math.min(set.maxBytes, size) };
+    });
+    const need = per.reduce((a, x) => a + x.need, 0);
+    const problem = await checkScratch(set.dir, this.scratchForbidden(), { leftovers: this.leftoverNames(set.dir) });
+    const free = await freeBytes(set.dir);
+    const url = this.cfg.repos[repoName]!.url;
+    return { ...set, sources: per, need, free, dirProblem: problem, enough: free === null || free >= need, download: isAbsolute(url) ? null : need };
+  }
+
+  private leftoverKey = "restore-test:dirs";
+  private leftoverNames(base: string) {
+    return (this.db.getValue<string[]>(this.leftoverKey) ?? []).filter((d) => resolve(d, "..") === resolve(base)).map((d) => d.split("/").at(-1)!);
+  }
+  private noteRunDir(dir: string, add: boolean) {
+    const l = new Set(this.db.getValue<string[]>(this.leftoverKey) ?? []);
+    if (add) l.add(dir);
+    else l.delete(dir);
+    this.db.setValue(this.leftoverKey, [...l]);
+  }
+  /** A restore test cut short (the server stopped) leaves its folder: remove it at start. */
+  async cleanRestoreTestLeftovers() {
+    for (const d of this.db.getValue<string[]>(this.leftoverKey) ?? []) {
+      await removeRunDir(d).catch((e) => this.log(`restore test: could not remove ${d}: ${e?.message ?? e}`));
+      this.noteRunDir(d, false);
+    }
+  }
+
+  runRestoreTest(repoName: string, trigger: string, over: Partial<RestoreTestConf> = {}) {
+    if (!this.cfg.repos[repoName]) throw new HttpError(404, `Unknown repository: ${repoName}`);
+    return this.enqueue("restore-test", repoName, null, trigger, async (repo, ctl, runId) => {
+      const est = await this.restoreTestEstimate(repoName, over);
+      const seed = newSeed();
+      const owners = process.getuid?.() === 0;
+      const base = { mode: est.mode, files: est.files, maxBytes: est.maxBytes, dir: est.dir, seed, owners, need: est.need, free: est.free };
+      const fail = (msg: string, extra: object = {}) => Object.assign(new Error(msg), { details: { restoreTest: { ...base, stage: "start", ...extra } } });
+      if (est.dirProblem) throw fail(`Restore test did not start: ${est.dirProblem} (${est.dir})`);
+      if (!est.enough) throw fail(`Restore test did not start: it needs ${formatBytes(est.need)} in ${est.dir}, ${formatBytes(est.free ?? 0)} is free. Nothing was restored`, { noSpace: true });
+      const todo = est.sources.filter((x) => x.snapshot);
+      // The data comes from the storage: a fresh index, no packs kept in memory from before.
+      await repo.reloadIndex();
+      const dir = await makeRunDir(est.dir, `run-${runId}`);
+      this.noteRunDir(dir, true);
+      const sources: SourceTestResult[] = [];
+      const problems: RestoreTestProblem[] = [];
+      let bytesRead = 0;
+      try {
+        await withLock(repo, false, "restore test", async () => {
+          for (const [i, x] of todo.entries()) {
+            const { snapshot } = await repo.findSnapshot(x.snapshot!);
+            ctl.log("restore", `${x.source}: snapshot ${x.snapshot!.slice(0, 8)}`);
+            const r = await testSnapshot(repo, { id: x.snapshot!, source: x.source, time: snapshot.time, tree: snapshot.tree }, dir, {
+              files: est.files,
+              maxBytes: est.maxBytes,
+              seed: seed + i,
+              full: est.mode === "full",
+              owners,
+              signal: ctl.signal,
+              onFile: (b) => {
+                bytesRead += b;
+                ctl.progress({ stage: "read", bytesRead, files: sources.reduce((a, s) => a + s.picked, 0) } as any);
+              },
+            });
+            sources.push(r.result);
+            problems.push(...r.problems);
+            ctl.log("restore", `${x.source}: ${r.result.verified} of ${r.result.picked} files match${r.result.limit === "bytes" ? ` (size limit ${formatBytes(est.maxBytes)} reached)` : ""}`);
+          }
+        });
+      } finally {
+        await removeRunDir(dir);
+        this.noteRunDir(dir, false);
+      }
+      const sum = (k: keyof SourceTestResult) => sources.reduce((a, s) => a + (s[k] as number), 0);
+      const errors = problems.filter((p) => p.severity === "error").length;
+      const warnings = problems.length - errors;
+      const picked = sum("picked");
+      const mismatched = sum("mismatched");
+      const skipped = this.restoreTestSources(repoName, "all").length < Object.values(this.cfg.sources).filter((s) => s.repo === repoName).length;
+      const status = errors ? "error" : warnings ? "warning" : "ok";
+      const folders = problems.filter((p) => p.path.endsWith("/")).length;
+      const summary =
+        (!todo.length ? "Nothing to test: no snapshots yet" : mismatched ? `${mismatched} of ${picked} files did not match` : `${picked} of ${picked} files match`) +
+        (folders ? ` · ${folders} folder${folders === 1 ? "" : "s"} unreadable` : "");
+      if (errors) noteDamage(this.db, repoName, { at: new Date().toISOString(), by: "restore-test", runId, text: `restore test #${runId} found ${errors} damaged file${errors === 1 ? "" : "s"}` });
+      return {
+        status: status as "ok" | "warning" | "error",
+        summary,
+        details: {
+          restoreTest: {
+            ...base,
+            picked,
+            restored: sum("restored"),
+            verified: sum("verified"),
+            mismatched,
+            errors,
+            warnings,
+            bytesRead,
+            total: sum("total"),
+            skippedSources: skipped,
+            sources: [
+              ...sources,
+              ...est.sources.filter((x) => !x.snapshot).map((x) => ({ source: x.source, snapshot: null, none: true })),
+              ...this.restoreTestSkipped(repoName, est.sources.map((x) => x.source)),
+            ],
+            problems: problems.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "error" ? -1 : 1)).slice(0, 2000),
+            problemCount: problems.length,
+          },
+        },
+      };
+    });
+  }
+
+  private restoreTestSkipped(repoName: string, tested: string[]) {
+    return Object.entries(this.cfg.sources)
+      .filter(([n, s]) => s.repo === repoName && !tested.includes(n))
+      .map(([n]) => ({ source: n, snapshot: null, skipped: true }));
+  }
+
+  /** The last restore test that covered a source, and the last one it passed. */
+  sourceRestoreTest(name: string) {
+    const s = this.cfg.sources[name];
+    if (!s) return null;
+    const runs = this.db.list({ kind: "restore-test", repo: s.repo, limit: 30 });
+    const mine = (r: Run) => ((r.details as any)?.restoreTest?.sources as any[] | undefined)?.find((x) => x.source === name && x.snapshot);
+    const last = runs.find((r) => r.status === "running" || r.status === "queued" || mine(r) || r.status === "error");
+    if (!last) return null;
+    const x = mine(last);
+    const passed = runs.find((r) => {
+      const y = mine(r);
+      return y && y.mismatched === 0;
+    });
+    return {
+      run: last.id,
+      status: last.status,
+      time: last.finished ?? last.started,
+      snapshot: x?.snapshot ?? null,
+      picked: x?.picked ?? 0,
+      total: x?.total ?? 0,
+      verified: x?.verified ?? 0,
+      mismatched: x?.mismatched ?? 0,
+      bytes: x?.bytes ?? 0,
+      limit: x?.limit ?? null,
+      error: !x && last.status === "error" ? last.summary : null,
+      lastPassed: passed ? { run: passed.id, time: passed.finished ?? passed.started } : null,
+    };
+  }
+
   /** target is a subdirectory of restoreRoot (relative path); returns the absolute path. */
   restoreTarget(target: string): string {
     const root = resolve(this.cfg.restoreRoot);
@@ -573,6 +761,12 @@ export class Service {
       client: isClientSource(s.path) ? this.clients.state(parseClientUrl(s.path).client) : null,
       ssh: s.path.startsWith("ssh://") ? { forced: !!s.ssh?.forced, identity: s.ssh?.identity ? true : false, lastConnected: st.good?.finished ?? null } : null,
       repoInfo: { name: s.repo, url: this.cfg.repos[s.repo]?.url ?? "", stats: this.repoStats(s.repo), lastCheck: this.db.list({ kind: "check", repo: s.repo, limit: 1 })[0] ?? null },
+      restoreTest: {
+        skip: s.restoreTest === "skip",
+        repo: { enabled: !!this.cfg.repos[s.repo]?.restoreTest?.enabled, schedule: this.restoreTestSettings(s.repo).schedule, next: this.cfg.repos[s.repo]?.restoreTest?.enabled ? this.nextAt(this.restoreTestSettings(s.repo).schedule) : null },
+        last: this.sourceRestoreTest(name),
+        running: [...this.active.values()].some((a) => a.kind === "restore-test" && a.repo === s.repo),
+      },
       snapshots: snaps,
       kept: snaps.length,
       wouldKeep,
@@ -632,7 +826,44 @@ export class Service {
       softLimit: r.softLimit ?? null,
       prune: r.prune ?? DEFAULT_PRUNE,
       check: r.check ?? DEFAULT_CHECK,
+      restoreTest: { ...this.restoreTestSettings(name), configured: !!r.restoreTest, sources: this.restoreTestSources(name, r.restoreTest?.sources ?? "all") },
+      lastRestoreTest: this.lastRestoreTest(name),
+      restoreTestOverdue: this.restoreTestOverdue(name),
+      nextRestoreTest: r.restoreTest?.enabled ? this.nextAt(r.restoreTest.schedule ?? RESTORE_TEST_DEFAULTS.schedule) : null,
+      prunePaused: prunePause(this.db, name),
     }));
+  }
+
+  private lastRestoreTest(repo: string) {
+    const r = this.db.list({ kind: "restore-test", repo, limit: 1 })[0];
+    if (!r) return null;
+    const t = (r.details as any)?.restoreTest ?? {};
+    return { id: r.id, status: r.status, started: r.started, finished: r.finished, summary: r.summary, picked: t.picked ?? 0, mismatched: t.mismatched ?? 0, errors: t.errors ?? 0, warnings: t.warnings ?? 0, bytesRead: t.bytesRead ?? 0, noSpace: !!t.noSpace };
+  }
+
+  /** The restore test is on but has not run for more than two of its intervals. */
+  restoreTestOverdue(repo: string): boolean {
+    const t = this.cfg.repos[repo]?.restoreTest;
+    if (!t?.enabled) return false;
+    try {
+      const c = this.cron(t.schedule ?? RESTORE_TEST_DEFAULTS.schedule);
+      const a = c.next(new Date());
+      const b = a && c.next(new Date(a.getTime() + 60_000));
+      if (!a || !b) return false;
+      const last = this.db.list({ kind: "restore-test", repo, limit: 1 })[0];
+      const since = Date.parse(last?.started ?? (this.db.getValue<string>(`restore-test:on:${repo}`) ?? new Date().toISOString()));
+      return Date.now() - since > 2 * (b.getTime() - a.getTime());
+    } catch {
+      return false;
+    }
+  }
+
+  private nextAt(expr: string): string | null {
+    try {
+      return this.cron(expr).next(new Date())?.toISOString() ?? null;
+    } catch {
+      return null;
+    }
   }
 
   // ── repository stats and the overview ──
@@ -954,6 +1185,17 @@ export class Service {
     if (p.sources.length) lines.push(`Failing now: ${p.sources.map((s) => s.source).join(", ")}.`);
     if (p.repos.length) lines.push(`Maintenance failing: ${p.repos.map((r) => `${r.kind} ${r.repo}`).join(", ")}.`);
     for (const s of p.storage) lines.push(`Storage ${s.repo}: ${s.percent}% full.`);
+    const rt = this.db.statusCounts({ since, kind: "restore-test" });
+    const off = Object.entries(this.cfg.repos).filter(([, r]) => !r.restoreTest?.enabled).map(([n]) => n);
+    const overdue = Object.keys(this.cfg.repos).filter((n) => this.restoreTestOverdue(n));
+    if ((rt.ok ?? 0) + (rt.warning ?? 0) + (rt.error ?? 0) || overdue.length || off.length < Object.keys(this.cfg.repos).length)
+      lines.push(
+        [
+          `Restore tests: ${(rt.ok ?? 0) + (rt.warning ?? 0)} passed, ${rt.error ?? 0} failed${rt.warning ? ` (${rt.warning} with permission differences)` : ""}`,
+          ...(overdue.length ? [`overdue: ${overdue.join(", ")}`] : []),
+          ...off.map((n) => `${n}: off`),
+        ].join(" · ") + ".",
+      );
     return { title: p.sources.length ? `Arca weekly: ${p.sources.length} source(s) failing` : "Arca weekly: all good", text: lines.join("\n") };
   }
 
@@ -966,8 +1208,8 @@ export class Service {
   }
 
   /** What to run in this minute. Split out for tests. */
-  dueAt(d: Date): { kind: "backup" | "prune" | "check"; name: string }[] {
-    const due: { kind: "backup" | "prune" | "check"; name: string }[] = [];
+  dueAt(d: Date): { kind: "backup" | "prune" | "check" | "restore-test"; name: string }[] {
+    const due: { kind: "backup" | "prune" | "check" | "restore-test"; name: string }[] = [];
     for (const [name, s] of Object.entries(this.cfg.sources))
       if (s.schedule && this.cron(s.schedule).matches(d)) due.push({ kind: "backup", name });
     for (const [name, r] of Object.entries(this.cfg.repos)) {
@@ -975,6 +1217,7 @@ export class Service {
       const c = r.check ?? DEFAULT_CHECK;
       if (p && this.cron(p).matches(d)) due.push({ kind: "prune", name });
       if (c && this.cron(c).matches(d)) due.push({ kind: "check", name });
+      if (r.restoreTest?.enabled && this.cron(r.restoreTest.schedule ?? RESTORE_TEST_DEFAULTS.schedule).matches(d)) due.push({ kind: "restore-test", name });
     }
     return due;
   }
@@ -997,11 +1240,13 @@ export class Service {
       }
       if (job.kind === "backup") this.runBackup(job.name, "schedule");
       else if (job.kind === "prune") this.runPrune(job.name, "schedule");
+      else if (job.kind === "restore-test") this.runRestoreTest(job.name, "schedule");
       else this.runCheck(job.name, "schedule");
     }
   }
 
   startScheduler() {
+    void this.cleanRestoreTestLeftovers();
     const arm = () => {
       const ms = 60_000 - (Date.now() % 60_000) + 50;
       this.timer = setTimeout(() => {

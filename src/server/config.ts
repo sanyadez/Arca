@@ -26,6 +26,22 @@ export interface RepoConf {
   s3?: { region?: string; pathStyle?: boolean; keysFile?: string };
   /** Space you allow this repository, in bytes, where the storage cannot tell (S3): feeds "almost full". */
   softLimit?: number;
+  /** Restore test: restore a sample of the newest snapshot of each source on a schedule and compare (off by default). */
+  restoreTest?: RestoreTestConf;
+}
+
+export interface RestoreTestConf {
+  enabled?: boolean;
+  /** Default: monthly, on the 1st at 07:00. */
+  schedule?: string;
+  /** "sample" (default): random files up to `files` / `maxBytes` per source; "full": the whole newest snapshot. */
+  mode?: "sample" | "full";
+  files?: number;
+  maxBytes?: number;
+  /** "all" (default) or source names. */
+  sources?: "all" | string[];
+  /** Scratch folder (default <dataDir>/restore-test). */
+  dir?: string;
 }
 
 export interface SourceConf {
@@ -47,6 +63,8 @@ export interface SourceConf {
   command?: CommandConf;
   /** Commands before and after the backup, on the machine of the source. */
   hooks?: Hooks;
+  /** "skip": the repository's restore test leaves this source out. Default "inherit". */
+  restoreTest?: "inherit" | "skip";
 }
 
 export interface InboxLimits {
@@ -127,6 +145,13 @@ export function validateConfig(raw: any, baseDir: string): Config {
       if (r.s3 !== undefined && (typeof r.s3 !== "object" || r.s3 === null)) err(`repository ${name}: s3 must be an object`);
     } else if (r.s3) err(`repository ${name}: s3 settings are only for s3:// addresses`);
     if (r.softLimit !== undefined && !(Number(r.softLimit) > 0)) err(`repository ${name}: softLimit must be a positive number of bytes`);
+    if (r.restoreTest !== undefined) {
+      try {
+        checkRestoreTest(r.restoreTest);
+      } catch (e: any) {
+        err(`repository ${name}: ${e.message}`);
+      }
+    }
     cfg.repos[name] = {
       ...r,
       passwordFile: r.passwordFile ? abs(r.passwordFile) : undefined,
@@ -138,6 +163,7 @@ export function validateConfig(raw: any, baseDir: string): Config {
     if (typeof s?.path !== "string") err(`source ${name}: path is required`);
     if (!cfg.repos[s.repo]) err(`source ${name}: unknown repository "${s.repo}"`);
     if (s.schedule) new Cron(s.schedule);
+    if (s.restoreTest !== undefined && s.restoreTest !== "inherit" && s.restoreTest !== "skip") err(`source ${name}: restoreTest is "inherit" or "skip"`);
     const path = isRemoteSource(s.path) ? s.path : abs(s.path);
     if (isInboxSource(path)) {
       if (path !== `inbox://${name}`) err(`source ${name}: an inbox source has the path inbox://${name}`);
@@ -225,4 +251,16 @@ export async function repoPassword(name: string, r: RepoConf): Promise<string> {
   if (env) return env;
   if (r.passwordFile) return (await readFile(r.passwordFile, "utf8")).replace(/\r?\n$/, "");
   throw new Error(`Repository ${name}: no password set (passwordFile or ARCA_PASSWORD_${name.toUpperCase().replace(/-/g, "_")})`);
+}
+
+/** Throws a readable error if restore test settings are not valid. */
+export function checkRestoreTest(t: any) {
+  if (typeof t !== "object" || t === null) throw new Error("restoreTest must be an object");
+  if (t.enabled !== undefined && typeof t.enabled !== "boolean") throw new Error("restoreTest.enabled is true or false");
+  if (t.schedule !== undefined) new Cron(t.schedule);
+  if (t.mode !== undefined && t.mode !== "sample" && t.mode !== "full") throw new Error('restoreTest.mode is "sample" or "full"');
+  if (t.files !== undefined && !(Number.isInteger(t.files) && t.files >= 1 && t.files <= 1_000_000)) throw new Error("restoreTest.files is a whole number from 1");
+  if (t.maxBytes !== undefined && !(Number.isInteger(t.maxBytes) && t.maxBytes >= 1024 * 1024)) throw new Error("restoreTest.maxBytes is at least 1 MiB");
+  if (t.sources !== undefined && t.sources !== "all" && !(Array.isArray(t.sources) && t.sources.every((x: unknown) => typeof x === "string"))) throw new Error('restoreTest.sources is "all" or a list of source names');
+  if (t.dir !== undefined && (typeof t.dir !== "string" || !t.dir.startsWith("/"))) throw new Error("restoreTest.dir must be an absolute path");
 }

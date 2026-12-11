@@ -203,6 +203,36 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
     "backup",
     async (s, p, r, w, u) => waitParam(u, s.runCheck(p.name!, by(w), (await jsonBody(r)).readData)),
   ],
+  [
+    "POST",
+    "/api/repos/:name/restore-test",
+    "admin",
+    async (s, p, r, w, u) => {
+      // The settings form's "Test restore now" runs with its values without saving them.
+      const b = await jsonBody(r);
+      const over = b && Object.keys(b).length ? admin.restoreTestFromBody(b) : {};
+      return waitParam(u, s.runRestoreTest(p.name!, by(w), over));
+    },
+  ],
+  [
+    "GET",
+    "/api/repos/:name/restore-test/estimate",
+    "admin",
+    async (s, p, _r, _w, u) => {
+      if (!s.cfg.repos[p.name!]) throw new HttpError(404, `Unknown repository: ${p.name}`);
+      const q = u.searchParams;
+      const num = (k: string) => (q.get(k) ? Number(q.get(k)) : undefined);
+      const over = admin.restoreTestFromBody({
+        ...(q.get("mode") ? { mode: q.get("mode") } : {}),
+        ...(num("files") !== undefined ? { files: num("files") } : {}),
+        ...(num("maxBytes") !== undefined ? { maxBytes: num("maxBytes") } : {}),
+        ...(q.get("dir") ? { dir: q.get("dir") } : {}),
+        ...(q.get("sources") !== null ? { sources: q.get("sources") === "all" ? "all" : q.get("sources")!.split(",").filter(Boolean) } : {}),
+      });
+      return s.restoreTestEstimate(p.name!, over);
+    },
+  ],
+  ["POST", "/api/sources/:name/restore-test", "admin", async (s, p, r) => admin.setSourceRestoreTest(s, p.name!, (await jsonBody(r)).skip)],
   ["POST", "/api/repos/:name/repair-index", "admin", async (s, p, r, w, u) => waitParam(u, s.runRepair(p.name!, by(w), !!(await jsonBody(r)).dryRun))],
   ["GET", "/api/integrity", "read", async (s, _p, _r, w) => (ownerFilter(w) ? {} : s.integrity())],
   ["POST", "/api/repos/:name/prune", "admin", async (s, p, _r, w, u) => waitParam(u, s.runPrune(p.name!, by(w)))],
