@@ -1,5 +1,5 @@
 // New / edit source: a five-step wizard (Where → What → When → Keep → Review); an inbox for agents skips What and When.
-import { adminTag, api, bytes, can, clientBadge, copyText, cronText, h, ht, icon, locale, modal, num, raw, stamp, t, tn, toast, toastError } from "../lib.js";
+import { adminTag, api, bytes, can, clientBadge, copyText, cronText, h, ht, icon, locale, modal, num, raw, stamp, t, tn, toast, toastError, zone, zoneTag } from "../lib.js";
 
 const STEPS = [t("Where"), t("What"), t("When"), t("Keep"), t("Review")];
 const SUBTITLE = [t("Where the folder lives"), t("What to back up"), t("When to back up"), t("What to keep"), t("Check and create")];
@@ -337,7 +337,7 @@ export async function page(el, params, { session, navigate }) {
         ${st.schedMode === "custom" ? h`<div class="field"><label for="f-cron">${t("Cron expression")}</label><input class="input mono" id="f-cron" value="${st.cron}" placeholder="30 3 * * *" spellcheck="false" /><span class="hint">${t("minute hour day-of-month month day-of-week, in the server's local time")}</span></div>` : ""}
         <div class="notice info">${icon("info")}<div>${t("Times are the server's local time ({zone}). A backup that is still running when the next one is due is not started twice.", { zone: overview.server.timeZone ?? t("local") })}</div></div>
       </div>
-      <div class="card pad"><h3>${t("Next runs")}</h3><div id="next-runs" class="stack" style="gap:0">${st.schedMode === "manual" ? h`<span class="muted">${t("Only when you press Back up now, or through the API and MCP.")}</span>` : h`<span class="muted">…</span>`}</div></div>
+      <div class="card pad"><h3>${t("Next runs")}${zoneTag()}</h3><div id="next-runs" class="stack" style="gap:0">${st.schedMode === "manual" ? h`<span class="muted">${t("Only when you press Back up now, or through the API and MCP.")}</span>` : h`<span class="muted">…</span>`}</div></div>
     </div>`;
   }
 
@@ -348,7 +348,7 @@ export async function page(el, params, { session, navigate }) {
     const r = await api(`/api/cron?expr=${encodeURIComponent(expr)}`).catch((e) => ({ valid: false, error: e.message }));
     if (!el.contains(box)) return;
     box.innerHTML = r.valid
-      ? h`<div class="muted small" style="margin-bottom:8px">${cronText(expr)} · <span class="mono">${expr}</span></div>${r.next.map((x) => h`<div class="list-row" style="padding:0"><span class="mono small grow">${stamp(Date.parse(x))}</span><span class="muted small">${new Date(x).toLocaleDateString(locale, { weekday: "long" })}</span></div>`)}`.s
+      ? h`<div class="muted small" style="margin-bottom:8px">${cronText(expr)} · <span class="mono">${expr}</span></div>${r.next.map((x) => h`<div class="list-row" style="padding:0"><span class="mono small grow">${stamp(Date.parse(x))}</span><span class="muted small">${new Date(x).toLocaleDateString(locale, { timeZone: zone, weekday: "long" })}</span></div>`)}`.s
       : h`<div class="err-text">${icon("triangle-alert")}<span>${r.error}</span></div>`.s;
   }
 

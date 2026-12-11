@@ -1,5 +1,5 @@
 // Overview: is everything protected, and what to do if not. First run shows a checklist instead.
-import { shortAt, api, badge, bytes, can, clock, h, ht, icon, locale, num, rel, sourcePath, stripe, t, tn, toast, toastError, when } from "../lib.js";
+import { shortAt, api, badge, bytes, can, clock, h, ht, icon, locale, num, rel, sourcePath, stripe, t, tn, toast, toastError, menu, when, zone, dayKey, zoneTag, zoneNote } from "../lib.js";
 
 const KIND = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), repair: t("Index repair"), upload: t("Upload"), download: t("Download") };
 const kindTag = (k) => (KIND[k] ?? k).toLowerCase();
@@ -28,7 +28,7 @@ export async function page(el, _params, { session, navigate }) {
     const canBackup = can(session, "backup");
     el.innerHTML = h`
       <div class="page-head">
-        <div><h1>${t("Overview")}</h1><div class="sub">${o.server.host} · Arca ${o.server.version.split(" ")[0]} · ${t("all times local")}</div></div>
+        <div><h1>${t("Overview")}</h1><div class="sub">${o.server.host} · Arca ${o.server.version.split(" ")[0]} · ${zoneNote() ? t("times in {zone}", { zone: zoneNote() }) : t("all times local")}</div></div>
         <div class="actions">
           <button class="btn secondary" id="check-all" ${canBackup ? "" : "disabled"}>${icon("shield-check")}${t("Check repositories")}</button>
           <button class="btn primary" id="backup-all" ${canBackup && o.sources.length ? "" : "disabled"}>${icon("play")}${t("Back up all now")}</button>
@@ -63,7 +63,7 @@ export async function page(el, _params, { session, navigate }) {
 
       <div class="two-col">
         <div><h2 class="section">${t("Repositories")}</h2><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr))">${o.repos.map(repoCard)}</div></div>
-        <div><div class="section-row"><h2 class="section">${t("Upcoming")}</h2><span class="muted small">${tn("Next {n} run", "Next {n} runs", o.upcoming.length)}</span></div>
+        <div><div class="section-row"><h2 class="section">${t("Upcoming")}${zoneTag()}</h2><span class="muted small">${tn("Next {n} run", "Next {n} runs", o.upcoming.length)}</span></div>
           <div class="card">${o.upcoming.length ? o.upcoming.map(upcomingRow) : h`<div class="empty-ok">${t("No schedules yet.")}</div>`}</div></div>
       </div>`.s;
 
@@ -72,7 +72,23 @@ export async function page(el, _params, { session, navigate }) {
     el.querySelector("#check-all").onclick = () => runAll("check", o.repos.map((r) => r.name));
     el.querySelectorAll("[data-retry]").forEach((b) => (b.onclick = () => runAll("backup", [b.dataset.retry])));
     el.querySelectorAll("[data-cancel]").forEach((b) => (b.onclick = () => cancel(b.dataset.cancel)));
-    el.querySelectorAll("tr[data-href],[data-href].card").forEach((r) => (r.onclick = (e) => !e.target.closest("button,a") && navigate(r.dataset.href)));
+    el.querySelectorAll("[data-menu]").forEach((b) => (b.onclick = (e) => {
+      e.stopPropagation();
+      const name = b.dataset.menu;
+      const page = (q = "") => navigate(`sources/${encodeURIComponent(name)}${q}`);
+      const items = b.dataset.inbox
+        ? [{ label: t("Uploads"), icon: "inbox", onClick: () => page() }, { label: t("Connect an agent"), icon: "plug", onClick: () => page("?tab=connect") }]
+        : [
+            ...(can(session, "backup") ? [{ label: t("Back up now"), icon: "play", onClick: () => runAll("backup", [name]) }] : []),
+            { label: t("Open"), icon: "folder-sync", onClick: () => page() },
+            { label: t("Snapshots"), icon: "camera", onClick: () => navigate(`snapshots?source=${encodeURIComponent(name)}`) },
+            { label: t("Runs"), icon: "activity", onClick: () => navigate(`runs?source=${encodeURIComponent(name)}`) },
+          ];
+      menu(b, items);
+    }));
+    el.querySelectorAll("tr[data-href],[data-href].card").forEach((r) => (r.onclick = (e) => {
+      if (!e.target.closest("button,a")) navigate(r.dataset.href);
+    }));
   }
 
   function drawFirstRun(o) {
@@ -227,10 +243,10 @@ function runningCard(r, o) {
 function sourcesTable(sources) {
   if (!sources.length) return h`<div class="empty-ok">${icon("info")}${t("No sources yet. Add one to the config (or the Sources page, coming soon).")}</div>`;
   return h`<div class="table-wrap"><table class="t">
-    <thead><tr><th>${t("Status")}</th><th>${t("Name")}</th><th class="hide-phone">${t("Repository")}</th><th class="hide-phone">${t("Next")}</th><th>${t("Last backup")}</th><th class="right hide-phone">${t("Size")}</th><th class="hide-phone">${t("Last 14 runs")}</th></tr></thead>
+    <thead><tr><th>${t("Status")}</th><th>${t("Name")}</th><th class="hide-phone">${t("Repository")}</th><th class="hide-phone">${t("Next")}</th><th>${t("Last backup")}</th><th class="right hide-phone">${t("Size")}</th><th class="hide-phone">${t("Last 14 runs")}</th><th></th></tr></thead>
     <tbody>${sources.map((s) => {
       const isErr = s.status === "error";
-      return h`<tr class="click ${isErr ? "err" : ""}" data-href="runs?source=${encodeURIComponent(s.name)}">
+      return h`<tr class="click ${isErr ? "err" : ""}" data-href="sources/${encodeURIComponent(s.name)}">
         <td>${badge(s.status)}</td>
         <td><div class="name">${s.name}</div><div class="sub">${sourcePath(s.path)}</div>${isErr && s.lastRun?.summary ? h`<div class="sub err">${s.lastRun.summary}</div>` : ""}</td>
         <td class="mono hide-phone nowrap">${s.repo}</td>
@@ -238,6 +254,7 @@ function sourcesTable(sources) {
         <td class="mono nowrap">${s.status === "running" ? t("in progress") : s.lastBackup ? when(s.lastBackup) : h`<span class="muted">${t("never")}</span>`}</td>
         <td class="num hide-phone">${s.size !== null ? bytes(s.size) : "—"}</td>
         <td class="hide-phone">${stripe(s.runs)}</td>
+        <td style="width:44px"><button class="btn ghost icon sm" data-menu="${s.name}" data-inbox="${s.path.startsWith("inbox://") ? "1" : ""}" aria-haspopup="menu" aria-label="${t("Actions for {name}", { name: s.name })}">${icon("ellipsis")}</button></td>
       </tr>`;
     })}</tbody></table></div>`;
 }
@@ -263,8 +280,8 @@ function repoCard(r) {
 
 function upcomingRow(u) {
   const d = new Date(u.at);
-  const today = new Date().toDateString() === d.toDateString();
-  const day = today ? "" : d.toLocaleDateString(locale, { weekday: "short" }) + " ";
+  const today = dayKey(d) === dayKey(Date.now());
+  const day = today ? "" : d.toLocaleDateString(locale, { timeZone: zone, weekday: "short" }) + " ";
   return h`<div class="list-row"><span class="mono small" style="width:84px">${day}${clock(u.at)}</span>
     <span class="grow">${u.name}${u.kind !== "backup" ? h` <span class="tag">${kindTag(u.kind)}</span>` : ""}</span><span class="mono small muted">${rel(u.at)}</span></div>`;
 }

@@ -1,5 +1,5 @@
 // Settings: what this server is and how it is set up; the web UI's own preferences; the config file.
-import { api, bindLang, can, h, ht, icon, langSelect, locale, modal, rel, t, tn, toast, toastError } from "../lib.js";
+import { api, bindLang, can, h, ht, icon, langSelect, locale, modal, rel, t, tn, toast, toastError, zone } from "../lib.js";
 
 export async function page(el, _params, { session }) {
   const s = session.server;
@@ -80,7 +80,7 @@ export async function page(el, _params, { session }) {
 
 /** A channel in the Settings card: type, name, when it last got something, and how that went. */
 function channelLine(c) {
-  const day = (iso) => new Date(iso).toLocaleDateString(locale, { day: "numeric", month: "short" });
+  const day = (iso) => new Date(iso).toLocaleDateString(locale, { timeZone: zone, day: "numeric", month: "short" });
   const type = c.type === "telegram" ? "Telegram" : "Webhook";
   const [when, badge] = !c.enabled
     ? [c.pausedSince ? t("since {date}", { date: day(c.pausedSince) }) : "", h`<span class="badge never">${icon("circle-help")}${t("Paused")}</span>`]
@@ -93,6 +93,6 @@ function channelLine(c) {
 }
 
 function row(label, hint, control) {
-  return h`<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:24px;padding:16px 24px;border-top:1px solid var(--border);align-items:center">
+  return h`<div class="set-row">
     <div><div style="font-weight:500">${label}</div><div class="muted small">${hint}</div></div><div>${control}</div></div>`;
 }

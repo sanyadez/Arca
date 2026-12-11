@@ -1,5 +1,5 @@
 // Runs: what is running now and the history of every backup, prune, check and restore.
-import { api, badge, h, icon, num, runDuration, sourcePath, t, tn, toast, toastError, trigger, when, duration } from "../lib.js";
+import { api, badge, h, icon, num, runDuration, sourcePath, t, tn, toast, toastError, trigger, when, duration, dayKey } from "../lib.js";
 import { progressOf } from "./overview.js";
 
 const PAGE = 25;
@@ -82,7 +82,9 @@ export async function page(el, _params, { navigate }) {
     });
     el.querySelector("#prev").onclick = () => ((f.offset = Math.max(0, f.offset - PAGE)), reload());
     el.querySelector("#next").onclick = () => ((f.offset += PAGE), reload());
-    el.querySelectorAll("tr[data-id], .list-row[data-id]").forEach((r) => (r.onclick = (e) => !e.target.closest("button") && navigate(`runs/${r.dataset.id}`)));
+    el.querySelectorAll("tr[data-id], .list-row[data-id]").forEach((r) => (r.onclick = (e) => {
+      if (!e.target.closest("button")) navigate(`runs/${r.dataset.id}`);
+    }));
     el.querySelectorAll("[data-cancel]").forEach((b) => (b.onclick = async () => {
       try {
         await api(`/api/runs/${b.dataset.cancel}/cancel`, { method: "POST" });
@@ -157,8 +159,8 @@ export async function page(el, _params, { navigate }) {
 }
 
 function dayGroup(iso) {
-  const d = new Date(iso);
-  if (d.toDateString() === new Date().toDateString()) return t("Today");
-  if (d.toDateString() === new Date(Date.now() - 86400_000).toDateString()) return t("Yesterday");
+  const k = dayKey(iso);
+  if (k === dayKey(Date.now())) return t("Today");
+  if (k === dayKey(Date.now() - 86400_000)) return t("Yesterday");
   return t("Earlier");
 }

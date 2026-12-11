@@ -1,5 +1,5 @@
 // Recovery kit: what to keep away from this server so the data can be read back without it.
-import { api, bytes, can, copyText, h, ht, icon, locale, raw, t, tn, toast, toastError, when } from "../lib.js";
+import { api, bytes, can, copyText, h, ht, icon, locale, raw, t, tn, toast, toastError, when, zone } from "../lib.js";
 
 export async function page(el, _params, { session }) {
   const isAdmin = can(session, "admin");
@@ -37,13 +37,15 @@ export async function page(el, _params, { session }) {
                 <p class="muted small" style="margin:8px 0 0">${ht("Other platforms: {link}, checked against their SHA256SUMS.", { link: h`<a href="https://github.com/sanyadez/Arca/releases" target="_blank" rel="noopener">${t("GitHub releases")}</a>` })}</p>`
               : h`<p class="muted" style="margin:12px 0 0">${ht("Get it from {link} (a file per platform, with SHA256SUMS to check it).", { link: h`<a href="https://github.com/sanyadez/Arca/releases" target="_blank" rel="noopener">${t("GitHub releases")}</a>` })}</p>`)}
           ${step(2, t("Keep the repository address and password away from this server"), t("The address says where the data is. The password unlocks it. Keep both somewhere that survives losing {host}, such as a password manager or paper in a drawer. Don't keep the password only inside a backup it protects.", { host }),
-            h`<div class="table-wrap" style="margin-top:14px"><table class="t" style="font-size:var(--text-sm)"><thead><tr><th>${t("Repository")}</th><th>${t("Address")}</th><th>${t("Password saved offline?")}</th></tr></thead>
+            h`<div class="show-phone" style="margin-top:14px">${k.repos.map((r) => h`<div class="kit-repo"><div class="name">${r.name} <span class="sub mono">${r.id ?? ""}</span></div><div class="mono small" style="word-break:break-all">${r.url}</div>
+                <label class="check"><input type="checkbox" data-saved="${r.name}" ${k.state.saved[r.name] ? raw("checked") : ""} ${isAdmin ? "" : "disabled"} /> ${k.state.saved[r.name] ? t("Yes, saved") : t("Not yet")}</label></div>`)}</div>
+              <div class="table-wrap hide-phone" style="margin-top:14px"><table class="t" style="font-size:var(--text-sm)"><thead><tr><th>${t("Repository")}</th><th>${t("Address")}</th><th>${t("Password saved offline?")}</th></tr></thead>
               <tbody>${k.repos.map((r) => h`<tr><td><div class="name">${r.name}</div><div class="sub mono">${r.id ?? ""}</div></td><td class="mono small" style="word-break:break-all">${r.url}</td>
                 <td><label class="check"><input type="checkbox" data-saved="${r.name}" ${k.state.saved[r.name] ? raw("checked") : ""} ${isAdmin ? "" : "disabled"} /> ${k.state.saved[r.name] ? t("Yes, saved") : t("Not yet")}</label></td></tr>`)}</tbody></table></div>
               <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="badge ${saved === k.repos.length ? "ok" : "warning"}"><span class="dot"></span>${t("{saved} of {total} confirmed", { saved, total: k.repos.length })}</span><span class="muted small">${t("Arca can't check this. The tick is your own reminder.")}</span></div>`)}
           ${step(3, t("Try it once"), t("Run this on another machine, such as your laptop. It asks for the password and lists your snapshots. It only reads, so it can't change anything. If you see your snapshots, you're covered."),
             first
-              ? h`<div class="code" style="margin-top:14px;padding-right:130px">arca-restore snapshots --repo ${first.url}<button class="btn secondary sm copy" data-copy="arca-restore snapshots --repo ${first.url}">${icon("copy")}${t("Copy")}</button></div>
+              ? h`<div class="code kit-code" style="margin-top:14px">arca-restore snapshots --repo ${first.url}<button class="btn secondary sm copy" data-copy="arca-restore snapshots --repo ${first.url}">${icon("copy")}${t("Copy")}</button></div>
                 ${k.repos.slice(1).map((r) => h`<p class="muted small" style="margin:8px 0 0">${ht("For {name}: {flag}", { name: r.name, flag: h`<span class="mono">--repo ${r.url}</span>` })}</p>`)}
                 <div style="margin-top:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><span class="badge ${k.state.testedAt ? "ok" : "warning"}"><span class="dot"></span>${ht("Last tested: {when}", { when: k.state.testedAt ? when(k.state.testedAt) : t("never") })}</span>
                   <button class="btn secondary" id="tested" ${isAdmin ? "" : "disabled"}>${icon("check")}${t("Mark as tested")}</button></div>`
@@ -53,7 +55,7 @@ export async function page(el, _params, { session }) {
           <h3>${t("Printable sheet")}</h3>
           <p class="muted" style="margin:-4px 0 16px">${t("One page with everything except the password. You write that in by hand, then keep the page away from {host}.", { host })}</p>
           <div class="sheet" id="sheet">
-            <b>${t("Arca recovery sheet")}</b><div class="mono small muted">${host} · Arca ${k.version} · ${new Date().toLocaleDateString(locale)}</div>
+            <b>${t("Arca recovery sheet")}</b><div class="mono small muted">${host} · Arca ${k.version} · ${new Date().toLocaleDateString(locale, { timeZone: zone })}</div>
             ${k.repos.map((r) => h`<div class="sheet-repo"><div style="display:flex;justify-content:space-between"><b>${r.name}</b><span class="mono small muted">${r.id ? `id ${r.id}` : ""}</span></div>
               <div class="mono small">${r.url}</div>${r.s3 ? h`<div class="small"><b>${t("The S3 access key is NOT in the kit: keep it with the password (arca-restore reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY).")}</b></div>` : ""}<div class="small muted">${t("Password (write by hand)")}</div><div class="sheet-line"></div></div>`)}
             <div class="small muted" style="margin-top:12px">${t("Command")}</div><div class="mono small">arca-restore snapshots --repo &lt;${t("address")}&gt;</div>
@@ -87,6 +89,6 @@ export async function page(el, _params, { session }) {
 }
 
 function step(n, title, sub, extra) {
-  return h`<div class="step" style="grid-template-columns:32px 1fr"><span class="num-c" style="background:var(--accent-soft);border-color:var(--accent-soft);color:var(--accent)">${n}</span>
+  return h`<div class="step" style="grid-template-columns:32px minmax(0,1fr)"><span class="num-c" style="background:var(--accent-soft);border-color:var(--accent-soft);color:var(--accent)">${n}</span>
     <div><div class="t1" style="font-weight:600;color:var(--text);font-size:var(--text-lg)">${title}</div><div class="t2">${sub}</div>${extra}</div></div>`;
 }

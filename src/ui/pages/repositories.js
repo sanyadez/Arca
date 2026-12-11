@@ -363,8 +363,14 @@ export async function page(el, _params, { session, navigate }) {
   async function removeRepo(name) {
     const ok = await modal({
       title: t("Forget {name}?", { name }),
-      body: h`<p style="margin:0">${ht("The server stops using this repository. {b}, and it can be connected again with its password.", { b: h`<b>${t("The data in the storage is not deleted")}</b>` })}</p>`,
+      body: h`<p style="margin:0">${ht("The server stops using this repository. {b}, and it can be connected again with its password.", { b: h`<b>${t("The data in the storage is not deleted")}</b>` })}</p>
+        <div class="field"><label for="confirm-name">${ht("Type {name} to confirm", { name: h`<b class="mono">${name}</b>` })}</label><input class="input mono" id="confirm-name" autocomplete="off" /></div>`,
       actions: [{ label: t("Forget repository"), kind: "danger", value: true }],
+      onMount: (m) => {
+        const btn = m.querySelector(".m-foot .btn.danger");
+        btn.disabled = true;
+        m.querySelector("#confirm-name").addEventListener("input", (e) => (btn.disabled = e.target.value.trim() !== name));
+      },
     });
     if (!ok) return;
     try {

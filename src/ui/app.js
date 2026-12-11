@@ -1,6 +1,6 @@
 // Arca web UI: shell (sidebar / phone tab bar), hash router, session, theme, sign-in, connection banner.
 import { SPRITE } from "./icons.js";
-import { api, bindLang, h, ht, icon, langSelect, onApi, raw, t, toast } from "./lib.js";
+import { api, bindLang, h, ht, icon, langSelect, onApi, raw, setZone, t, tn, toast } from "./lib.js";
 
 const NAV = [
   { path: "", label: t("Overview"), icon: "layout-grid" },
@@ -157,11 +157,18 @@ async function route() {
 
 function renderMore(el) {
   el.innerHTML = h`<div class="page-head"><div><h1>${t("More")}</h1></div></div>
-    <div class="card">${[...NAV.slice(4), ...NAV_BOTTOM].map((n) => h`<a class="list-row" href="#/${n.path}">${icon(n.icon)}<span class="grow">${n.label}</span>${icon("chevron-right")}</a>`)}
+    <div class="card pad more-me" style="margin-bottom:16px">${icon("key-round")}<div class="grow"><div class="name">${session.name}</div><div class="muted small mono">${session.scopes.join(" · ")} · ${session.server.host}</div></div></div>
+    <div class="card">${[...NAV.slice(4), ...NAV_BOTTOM].map((n) => h`<a class="list-row" href="#/${n.path}">${icon(n.icon)}<span class="grow">${n.label}</span><span data-count="${n.path}"></span>${icon("chevron-right")}</a>`)}
     <button class="list-row btn ghost" style="width:100%;justify-content:flex-start;border-radius:0" id="more-out">${icon("log-out")}<span class="grow" style="text-align:left">${t("Sign out")}</span></button></div>
     <div style="margin-top:16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">${themeSwitch()}${langSelect()}</div>`.s;
   el.querySelector("#more-out").onclick = () => signOut();
   bindLang(el);
+  // what still needs doing, next to the page it is on
+  api("/api/recovery").then((k) => {
+    const left = (k.repos.some((r) => !k.state.saved[r.name]) ? 1 : 0) + (k.state.testedAt ? 0 : 1);
+    const c = el.querySelector('[data-count="recovery"]');
+    if (c && left) c.innerHTML = h`<span class="badge warning"><span class="dot"></span>${tn("{n} step left", "{n} steps left", left)}</span>`.s;
+  }).catch(() => {});
 }
 
 /** Pages of later stages: a clear note instead of a broken screen. */
@@ -281,6 +288,28 @@ async function signOut(everywhere = false) {
   renderSignIn();
 }
 
+// ── keyboard: clickable rows and cards are reachable with Tab and open with Enter or Space ──
+
+const CLICKABLE = "tr.click, .card[data-href]";
+// Pages redraw their lists every few seconds; a focused row is found again by its data attributes.
+let focusedRow = null;
+const rowKey = (r) => [...r.attributes].filter((a) => a.name.startsWith("data-")).map((a) => `[${a.name}="${CSS.escape(a.value)}"]`).join("");
+document.addEventListener("focusin", (e) => (focusedRow = e.target.matches?.(CLICKABLE) ? { key: rowKey(e.target), el: e.target } : null));
+new MutationObserver(() => {
+  for (const r of app.querySelectorAll(CLICKABLE)) if (!r.hasAttribute("tabindex")) r.tabIndex = 0;
+  if (focusedRow && !focusedRow.el.isConnected && focusedRow.key && (document.activeElement === document.body || !document.activeElement)) {
+    const again = app.querySelector(focusedRow.key);
+    if (again?.matches(CLICKABLE)) again.focus({ preventScroll: true });
+  }
+}).observe(document.getElementById("app"), { childList: true, subtree: true });
+document.addEventListener("keydown", (e) => {
+  if ((e.key !== "Enter" && e.key !== " ") || e.altKey || e.ctrlKey || e.metaKey) return;
+  const r = e.target.closest?.(CLICKABLE);
+  if (r !== e.target) return; // a button or checkbox inside the row handles its own keys
+  e.preventDefault();
+  r.click();
+});
+
 // ── start ──
 
 async function start() {
@@ -295,6 +324,7 @@ async function start() {
     // A Bearer token in the browser is not a thing; treat it as signed out.
     return renderSignIn();
   }
+  setZone(session.server.timeZone);
   document.title = `Arca · ${session.server.host}`;
   renderShell();
   route();

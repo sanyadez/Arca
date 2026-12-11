@@ -1,6 +1,6 @@
 // Settings → Notifications: channels (webhook, Telegram), which events each gets, recent deliveries; add, edit, test,
 // pause and delete a channel.
-import { shortAt, api, can, clock, copyText, exact, h, icon, locale, menu, modal, raw, rel, t, tn, toast, toastError } from "../lib.js";
+import { shortAt, api, can, clock, copyText, exact, h, icon, locale, menu, modal, raw, rel, t, tn, toast, toastError, zone } from "../lib.js";
 
 const WEEKLY = ["0 9 * * 1", "0 18 * * 5", "0 9 * * 6", "0 20 * * 0"];
 const FULL = [70, 80, 85, 90, 95];
@@ -61,7 +61,7 @@ function lastDelivery(c) {
   return { badge: h`<span class="badge never">${icon("circle-help")}${t("Never sent")}</span>`, line: h`<span class="mono small muted">${c.created ? t("added {when}", { when: rel(c.created) }) : ""}</span>` };
 }
 
-const day = (iso) => new Date(iso).toLocaleDateString(locale, { day: "numeric", month: "short" });
+const day = (iso) => new Date(iso).toLocaleDateString(locale, { timeZone: zone, day: "numeric", month: "short" });
 
 /** The red explanation under a channel whose deliveries fail. */
 function failingNote(c) {

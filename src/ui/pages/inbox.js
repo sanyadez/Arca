@@ -1,6 +1,6 @@
 // An inbox source: files agents upload through MCP. Each upload is a snapshot; this page lists them with
 // refused and interrupted attempts, shows how to connect an agent, and the inbox's limits.
-import { api, badge, bytes, can, copyText, cronText, h, ht, icon, menu, modal, num, raw, rel, t, tn, toast, toastError, when, clock } from "../lib.js";
+import { api, badge, bytes, can, copyText, cronText, h, ht, icon, menu, modal, num, raw, rel, t, tn, toast, toastError, when, clock, zone } from "../lib.js";
 
 const PAGE = 20;
 
@@ -84,7 +84,7 @@ export async function inboxPage(el, d, { session, navigate, onStop }) {
 
   function emptyView() {
     const a = u.alert;
-    const example = JSON.stringify({ source: name, note: t("Notes, {date}", { date: new Date().toLocaleDateString(undefined, { month: "short", day: "numeric" }) }), session: "my-session", files: [{ path: "notes.md", content: "…" }] }, null, 2);
+    const example = JSON.stringify({ source: name, note: t("Notes, {date}", { date: new Date().toLocaleDateString(locale, { timeZone: zone, month: "short", day: "numeric" }) }), session: "my-session", files: [{ path: "notes.md", content: "…" }] }, null, 2);
     return h`<div class="side-grid">
       <div class="card pad stack" style="gap:20px">
         ${a?.kind === "token-expired" ? h`<div class="notice warn">${icon("key-round")}<div>${t("Upload token {token} expired {when}, so agents cannot upload here. Create a new token in step 1.", { token: a.token, when: rel(a.expired) })}</div></div>` : ""}
@@ -165,7 +165,7 @@ export async function inboxPage(el, d, { session, navigate, onStop }) {
     const isOpen = open.has(id);
     const cls = x.status === "rejected" || x.status === "error" ? "ln danger" : "";
     const pct = x.pending && x.total ? Math.round((x.received / x.total) * 100) : null;
-    return h`<tr class="${cls} ${isOpen ? "open" : ""}" data-row="${id}">
+    return h`<tr class="click ${cls} ${isOpen ? "open" : ""}" data-row="${id}" aria-expanded="${isOpen ? "true" : "false"}">
       <td style="vertical-align:top;padding-top:12px">${upBadge(x.status)}</td>
       <td style="padding-top:10px;padding-bottom:10px;min-width:220px"><div class="name">${title(x)}</div>
         <div class="sub">${meta(x)}${unchanged(x) ? h` <span class="tag">${t("unchanged")}</span>` : ""}${x.forgotten ? h` <span class="tag">${t("forgotten")}</span>` : ""}</div>

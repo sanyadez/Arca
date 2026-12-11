@@ -1,6 +1,6 @@
 // One source: size history, recent snapshots, the last run, schedule, retention, excludes, repository, connection.
 import { inboxPage } from "./inbox.js";
-import { api, badge, bytes, can, clientBadge, copyText, cronText, duration, esc, h, ht, icon, locale, menu, num, raw, rel, t, tn, toast, toastError, when, clock, stamp } from "../lib.js";
+import { api, badge, bytes, can, clientBadge, copyText, cronText, duration, esc, h, ht, icon, locale, menu, num, raw, rel, t, tn, toast, toastError, when, clock, stamp, zone, dayKey, dayName, dayKeyLabel, zoneTag } from "../lib.js";
 
 export async function page(el, { name }, { session, navigate }) {
   name = decodeURIComponent(name);
@@ -62,7 +62,7 @@ export async function page(el, { name }, { session, navigate }) {
         <div class="stack" style="gap:16px">
           <div class="card pad side-card"><h3>${t("Schedule")}</h3><dl class="kv">
             <dt>${t("Runs")}</dt><dd>${cronText(d.schedule)}</dd>
-            ${d.schedule ? h`<dt>Cron</dt><dd class="mono">${d.schedule}</dd><dt>${t("Next run")}</dt><dd class="mono">${when(d.next)}</dd>` : ""}
+            ${d.schedule ? h`<dt>Cron</dt><dd class="mono">${d.schedule}</dd><dt>${t("Next run")}</dt><dd class="mono">${when(d.next)}${zoneTag()}</dd>` : ""}
           </dl></div>
           <div class="card pad side-card"><h3>${t("Retention")}</h3>${retention(d)}</div>
           <div class="card pad side-card"><h3>${t("Excludes")}</h3>${d.exclude.length ? h`<div class="chips-row">${d.exclude.map((x) => h`<span class="tag">${x}</span>`)}</div>` : h`<span class="muted">${t("Nothing is excluded.")}</span>`}</div>
@@ -92,7 +92,9 @@ export async function page(el, { name }, { session, navigate }) {
         { label: t("Snapshots"), icon: "camera", onClick: () => navigate(`snapshots?source=${encodeURIComponent(d.name)}`) },
       ]);
     el.querySelector("#tbl-toggle")?.addEventListener("click", () => ((tableView = !tableView), draw()));
-    el.querySelectorAll("tr[data-snap]").forEach((r) => (r.onclick = (e) => !e.target.closest("button") && navigate(`snapshots/${d.repo}/${r.dataset.snap}`)));
+    el.querySelectorAll("tr[data-snap]").forEach((r) => (r.onclick = (e) => {
+      if (!e.target.closest("button")) navigate(`snapshots/${d.repo}/${r.dataset.snap}`);
+    }));
     el.querySelectorAll("[data-snap-menu]").forEach((b) => (b.onclick = () =>
       menu(b, [
         { label: t("Browse files"), icon: "folder-search", onClick: () => navigate(`snapshots/${d.repo}/${b.dataset.snapMenu}`) },
@@ -118,7 +120,7 @@ export async function page(el, { name }, { session, navigate }) {
     const now = snaps[0]?.stats?.bytes ?? 0;
     const first = recent[0]?.stats?.bytes ?? now;
     const added = recent.reduce((a, s) => a + (s.stats?.newBytes ?? 0), 0);
-    const p = { size: bytes(now), change: bytes(Math.abs(now - first)), date: recent.length ? new Date(recent[0].time).toLocaleDateString(locale, { month: "short", day: "numeric" }) : "" };
+    const p = { size: bytes(now), change: bytes(Math.abs(now - first)), date: recent.length ? new Date(recent[0].time).toLocaleDateString(locale, { timeZone: zone, month: "short", day: "numeric" }) : "" };
     const head = h`<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
       <div><h3 style="margin:0">${t("Snapshot size & new data, 30 days")}</h3>
       <div class="muted small" style="margin-top:4px">${recent.length > 1 ? (now >= first ? t("{size} now, up {change} since {date}", p) : t("{size} now, down {change} since {date}", p)) : t("{size} now", p)} · ${t("{size} of new data written", { size: bytes(added) })}</div></div>
@@ -141,7 +143,7 @@ export async function page(el, { name }, { session, navigate }) {
   function snapTable(rows) {
     return h`<div class="table-wrap"><table class="t"><thead><tr><th>ID</th><th>${t("Time")}</th><th class="right hide-phone">${t("Files")}</th><th class="right">${t("Size")}</th><th class="right">${t("Added")}</th><th class="right hide-phone">${t("Duration")}</th><th class="right hide-phone">${t("Errors")}</th><th></th></tr></thead>
       <tbody>${rows.map((s) => h`<tr class="click" data-snap="${s.id}">
-        <td class="mono">${s.id.slice(0, 8)}</td><td class="mono nowrap" title="${new Date(s.time).toLocaleString(locale)}">${dayLabel(s.time)} ${clock(s.time)}</td>
+        <td class="mono">${s.id.slice(0, 8)}</td><td class="mono nowrap" title="${new Date(s.time).toLocaleString(locale, { timeZone: zone })}">${dayLabel(s.time)} ${clock(s.time)}</td>
         <td class="num hide-phone">${num(s.stats?.files)}</td><td class="num">${bytes(s.stats?.bytes ?? null)}</td>
         <td class="num">${bytes(s.stats?.newBytes ?? null, { plus: true })}</td><td class="num hide-phone">${duration(s.stats?.seconds)}</td>
         <td class="num hide-phone">${s.stats?.errors ? h`<span style="color:var(--warn)">${icon("triangle-alert")}</span> ${s.stats.errors}` : h`<span class="muted">0</span>`}</td>
@@ -181,14 +183,7 @@ export async function page(el, { name }, { session, navigate }) {
   };
 }
 
-function dayLabel(iso) {
-  const d = new Date(iso);
-  const today = new Date();
-  const y = new Date(Date.now() - 86400_000);
-  if (d.toDateString() === today.toDateString()) return t("Today");
-  if (d.toDateString() === y.toDateString()) return t("Yesterday");
-  return d.toLocaleDateString(locale, { month: "short", day: "numeric" });
-}
+const dayLabel = (iso) => dayName(iso);
 
 /** SVG: total size (line, top) and new data per day (bars, bottom) over 30 days. */
 function sizeChart(snaps) {
@@ -204,7 +199,7 @@ function sizeChart(snaps) {
   const y1 = (v) => top + (1 - (v - lo) / (hi - lo)) * (mid - top - 20);
   const days = new Map();
   for (const s of snaps) {
-    const k = new Date(s.time).toDateString();
+    const k = dayKey(s.time);
     days.set(k, (days.get(k) ?? 0) + (s.stats?.newBytes ?? 0));
   }
   const maxNew = Math.max(1, ...days.values());
@@ -228,12 +223,12 @@ function sizeChart(snaps) {
   svg += `<text x="${L}" y="${mid - 2}" style="fill:var(--text)">■ ${esc(t("New data per day"))}</text><text x="${L}" y="${top - 12}" style="fill:var(--text)">— ${esc(t("Total size"))}</text>`;
   const bw = Math.max(4, (W - L - R) / 30 - 6);
   for (const [k, v] of days) {
-    const cx = x(new Date(k).getTime() + 43200_000);
-    svg += `<rect class="barr" x="${cx - bw / 2}" y="${y2(v)}" width="${bw}" height="${Math.max(1, bottom - y2(v))}" rx="2"><title>${new Date(k).toLocaleDateString(locale, { month: "short", day: "numeric" })}: +${fmtShort(v)}</title></rect>`;
+    const cx = x(Date.parse(`${k}T12:00:00Z`));
+    svg += `<rect class="barr" x="${cx - bw / 2}" y="${y2(v)}" width="${bw}" height="${Math.max(1, bottom - y2(v))}" rx="2"><title>${dayKeyLabel(k)}: +${fmtShort(v)}</title></rect>`;
   }
   for (let i = 0; i <= 4; i++) {
     const t = t0 + i * 7.5 * 86400_000;
-    svg += `<text x="${x(t)}" y="${H - 8}" text-anchor="middle">${new Date(t).toLocaleDateString(locale, { month: "short", day: "numeric" })}</text>`;
+    svg += `<text x="${x(t)}" y="${H - 8}" text-anchor="middle">${new Date(t).toLocaleDateString(locale, { timeZone: zone, month: "short", day: "numeric" })}</text>`;
   }
   return svg + "</svg>";
 }

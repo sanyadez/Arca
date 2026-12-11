@@ -5,6 +5,17 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ## Unreleased
 
+- Web UI fixes from a design audit: a folder in the snapshot browser can be ticked again (the row click cancelled
+  the checkbox); a picked table row no longer takes the filter-label style. Every time on screen is in the server's
+  time zone, the one schedules run in, with the zone named next to schedules when the browser is elsewhere. No page
+  is wider than a 390 px phone (Sources, Recovery kit, the snapshot browser with two-line rows); touch targets are
+  44 px on a phone; Settings puts labels above values there. Keyboard: table rows are reachable with Tab and open
+  with Enter; the `⋯` menu takes arrows, Home/End, Enter and Escape and gives focus back; dialogs keep Tab inside,
+  start on the first field or Cancel (never a danger button), return focus when closed, and keep their title and
+  buttons in view while the body scrolls. Forgetting a repository asks for its name. Sources shows the last 14 runs;
+  an Overview row opens the source and has a `⋯` menu; More shows who is signed in and Recovery kit steps left.
+  A browser test (headless Chromium, skipped without it) checks phone widths and the folder checkbox.
+
 - Inbox sources for agents ([docs/inbox.md](docs/inbox.md)): `inbox://<name>`, no schedule; each upload is a snapshot
   tagged `agent:<token>`, `session:<label>` and `mcp`, with the agent's note in the new optional snapshot field `note`
   (FORMAT.md; older readers ignore it). MCP tools `inbox_put` (inline, up to 8 MiB), `inbox_upload_url` + `inbox_commit`

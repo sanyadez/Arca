@@ -1,5 +1,5 @@
 // Sources: every folder Arca backs up, with its schedule and the state of its last backup.
-import { api, badge, bytes, can, clock, cronText, h, ht, icon, menu, num, rel, sourcePath, t, tn, toast, toastError, when } from "../lib.js";
+import { api, badge, bytes, can, clock, cronText, h, ht, icon, menu, num, rel, sourcePath, t, tn, toast, toastError, when, zoneNote, stripe } from "../lib.js";
 import { progressOf } from "./overview.js";
 
 const ORDER = { error: 0, warning: 1, running: 2, queued: 3, interrupted: 4, never: 5, ok: 6 };
@@ -48,7 +48,7 @@ export async function page(el, _params, { session, navigate }) {
     if (!data) return;
     const all = data.sources;
     const inboxes = all.filter(isInbox).length;
-    el.querySelector("#sub").textContent = [tn("{n} source", "{n} sources", all.length), tn("{n} repository", "{n} repositories", data.repos.length), ...(inboxes ? [tn("{n} inbox for agents", "{n} inboxes for agents", inboxes)] : [])].join(" · ");
+    el.querySelector("#sub").textContent = [tn("{n} source", "{n} sources", all.length), tn("{n} repository", "{n} repositories", data.repos.length), ...(inboxes ? [tn("{n} inbox for agents", "{n} inboxes for agents", inboxes)] : []), ...(zoneNote() ? [t("times in {zone}", { zone: zoneNote() })] : [])].join(" · ");
     const counts = { all: all.length, failing: all.filter(failing).length, running: all.filter(running).length, local: all.filter(isLocal).length, ssh: all.filter(isSsh).length, client: all.filter(isClient).length, inbox: inboxes };
     el.querySelector("#chips").innerHTML = [["all", t("All")], ["failing", t("Failing")], ["running", t("Running")], ["local", t("Local")], ["ssh", "SSH"], ["client", t("Clients")], ...(inboxes ? [["inbox", t("Inbox"), "inbox"]] : [])]
       .map(([k, l, ic]) => h`<button class="chip ${filter === k ? "on" : ""}" data-k="${k}">${ic ? icon(ic) : ""}${l} <span class="count">${counts[k]}</span></button>`.s)
@@ -63,10 +63,12 @@ export async function page(el, _params, { session, navigate }) {
     el.querySelector("#list").innerHTML = (shown.length
       ? h`<div class="show-phone">${shown.map((s) => h`<a class="m-row" href="#/sources/${encodeURIComponent(s.name)}"><span class="dot ${s.status}"></span><span class="grow">${s.name}${isInbox(s) ? h` <span class="tag info">${icon("inbox")}${t("Inbox")}</span>` : ""}<div class="mono small muted ellipsis" style="font-weight:400">${isInbox(s) ? inboxLine(s) : s.path}</div></span><span class="mono small muted">${s.lastBackup ? rel(s.lastBackup) : t("never")}</span>${icon("chevron-right")}</a>`)}</div>
         <div class="table-wrap hide-phone"><table class="t">
-        <thead><tr><th>${t("Status")} ↓</th><th>${t("Source")}</th><th class="hide-phone">${t("Repository")}</th><th class="hide-phone">${t("Schedule")}</th><th>${t("Last backup")}</th><th class="hide-phone">${t("Next")}</th><th class="right hide-phone">${t("Size")}</th><th></th></tr></thead>
+        <thead><tr><th>${t("Status")} ↓</th><th>${t("Source")}</th><th class="hide-phone">${t("Repository")}</th><th class="hide-phone">${t("Schedule")}</th><th>${t("Last backup")}</th><th class="hide-phone">${t("Next")}</th><th class="right hide-phone">${t("Size")}</th><th class="hide-phone hide-narrow">${t("Last 14 runs")}</th><th></th></tr></thead>
         <tbody>${shown.map(row)}</tbody></table></div>`
       : h`<div class="empty-ok">${icon("info")}${all.length ? t("No source matches.") : ht("No sources yet. {link}.", { link: h`<a href="#/sources/new">${t("Add the first one")}</a>` })}</div>`).s;
-    el.querySelectorAll("tr[data-name]").forEach((r) => (r.onclick = (e) => !e.target.closest("button,a") && navigate(`sources/${encodeURIComponent(r.dataset.name)}`)));
+    el.querySelectorAll("tr[data-name]").forEach((r) => (r.onclick = (e) => {
+      if (!e.target.closest("button,a")) navigate(`sources/${encodeURIComponent(r.dataset.name)}`);
+    }));
     el.querySelectorAll("[data-menu]").forEach((b) => (b.onclick = () => (b.dataset.inbox ? inboxMenu(b, b.dataset.menu) : rowMenu(b, b.dataset.menu))));
   }
 
@@ -93,6 +95,7 @@ export async function page(el, _params, { session, navigate }) {
       <td class="mono nowrap" style="vertical-align:top;padding-top:12px">${s.status === "running" ? h`<div>${t("Uploading")}</div>` : s.lastBackup ? h`<div>${when(s.lastBackup)}</div>${s.inbox?.lastAgent ? h`<div class="sub">${t("by {agent}", { agent: s.inbox.lastAgent })}</div>` : ""}` : h`<div class="muted">${t("never")}</div>`}</td>
       <td class="mono nowrap hide-phone muted" style="vertical-align:top;padding-top:12px">—</td>
       <td class="num hide-phone" style="vertical-align:top;padding-top:14px">${s.size !== null ? bytes(s.size) : "—"}</td>
+      <td class="hide-phone hide-narrow" style="vertical-align:top;padding-top:16px">${stripe(s.runs)}</td>
       <td style="vertical-align:top;padding-top:8px;width:44px"><button class="btn ghost icon sm" data-menu="${s.name}" data-inbox="1" aria-label="${t("Actions")}">${icon("ellipsis")}</button></td>
     </tr>`;
   }
@@ -115,6 +118,7 @@ export async function page(el, _params, { session, navigate }) {
         ${s.status === "error" ? h`<div class="sub">${t("attempt failed")}</div>` : s.newBytes ? h`<div class="sub">${t("{size} new", { size: bytes(s.newBytes, { plus: true }) })}</div>` : ""}</td>
       <td class="mono nowrap hide-phone" style="vertical-align:top;padding-top:12px">${s.next ? h`<div>${rel(s.next)}</div><div class="sub">${clock(s.next)}</div>` : h`<span class="muted">${t("manual")}</span>`}</td>
       <td class="num hide-phone" style="vertical-align:top;padding-top:14px">${s.size !== null ? bytes(s.size) : "—"}</td>
+      <td class="hide-phone hide-narrow" style="vertical-align:top;padding-top:16px">${stripe(s.runs)}</td>
       <td style="vertical-align:top;padding-top:8px;width:44px"><button class="btn ghost icon sm" data-menu="${s.name}" aria-label="${t("Actions")}">${icon("ellipsis")}</button></td>
     </tr>`;
   }

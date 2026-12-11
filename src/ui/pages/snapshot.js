@@ -81,16 +81,17 @@ export async function page(el, { repo, id }, { session, navigate }) {
         ${l.comparedWith ? h`<span class="muted small">${ht("Compared with {id} {time}", { id: h`<span class="mono" style="color:var(--text)">${l.comparedWith.id.slice(0, 8)}</span>`, time: stamp(Date.parse(l.comparedWith.time)) })}</span>` : ""}</div>
       ${path ? h`<button class="list-row btn ghost" id="up" style="width:100%;justify-content:flex-start;border-radius:0">${icon("chevron-left")}<span class="mono small">..</span></button>` : ""}
       <div class="table-wrap"><table class="t">
-        <thead><tr><th class="cb"><input type="checkbox" class="cbx" id="all" aria-label="${t("Select all")}" /></th><th>${t("Name")}</th>${compare ? h`<th>${t("Change")}</th>` : ""}<th class="right">${t("Size")}</th><th>${t("Modified")}</th><th class="hide-phone">${t("Permissions")}</th><th class="hide-phone">${t("Owner")}</th></tr></thead>
+        <thead><tr><th class="cb"><input type="checkbox" class="cbx" id="all" aria-label="${t("Select all")}" /></th><th>${t("Name")}</th>${compare ? h`<th class="hide-phone">${t("Change")}</th>` : ""}<th class="right hide-phone">${t("Size")}</th><th class="hide-phone">${t("Modified")}</th><th class="hide-phone">${t("Permissions")}</th><th class="hide-phone">${t("Owner")}</th></tr></thead>
         <tbody>${l.items.map((it) => {
           const p = full(it.name);
           const sel = selected.has(p);
-          return h`<tr class="${it.type === "dir" ? "click" : ""} ${sel ? "sel" : ""}" data-p="${p}" data-dir="${it.type === "dir" ? "1" : ""}">
+          return h`<tr class="${it.type === "dir" ? "click" : ""} ${sel ? "picked" : ""}" data-p="${p}" data-dir="${it.type === "dir" ? "1" : ""}">
             <td class="cb"><input type="checkbox" class="cbx" data-sel="${p}" ${sel ? raw("checked") : ""} aria-label="${t("Select {name}", { name: it.name })}" /></td>
-            <td class="mono" style="font-size:var(--text-sm)">${icon(it.type === "dir" ? "folder" : it.type === "symlink" ? "link" : "file")} ${it.name}${it.type === "dir" ? "/" : ""}${it.target ? h` <span class="muted">→ ${it.target}</span>` : ""}${it.damaged ? h` <span class="tag damaged" title="${t("The last check found part of this file's data missing or damaged")}">${t("damaged")}</span>` : ""}</td>
-            ${compare ? h`<td>${it.change === "new" ? h`<span class="tag new">${t("new")}</span>` : it.change === "changed" ? h`<span class="tag changed">${t("changed")}</span>` : ""}${it.type === "dir" && it.added ? h` <span class="mono small muted">${bytes(it.added, { plus: true })}</span>` : ""}</td>` : ""}
-            <td class="num">${it.type === "dir" ? "—" : bytes(it.size ?? 0)}</td>
-            <td class="mono nowrap">${stamp(it.mtime)}</td>
+            <td class="mono" style="font-size:var(--text-sm)">${icon(it.type === "dir" ? "folder" : it.type === "symlink" ? "link" : "file")} ${it.name}${it.type === "dir" ? "/" : ""}${it.target ? h` <span class="muted">→ ${it.target}</span>` : ""}${it.damaged ? h` <span class="tag damaged" title="${t("The last check found part of this file's data missing or damaged")}">${t("damaged")}</span>` : ""}
+              <div class="sub show-phone">${it.change === "new" ? h`<span class="tag new">${t("new")}</span> ` : it.change === "changed" ? h`<span class="tag changed">${t("changed")}</span> ` : ""}${it.type === "dir" ? "" : `${bytes(it.size ?? 0)} · `}${stamp(it.mtime)}</div></td>
+            ${compare ? h`<td class="hide-phone">${it.change === "new" ? h`<span class="tag new">${t("new")}</span>` : it.change === "changed" ? h`<span class="tag changed">${t("changed")}</span>` : ""}${it.type === "dir" && it.added ? h` <span class="mono small muted">${bytes(it.added, { plus: true })}</span>` : ""}</td>` : ""}
+            <td class="num hide-phone">${it.type === "dir" ? "—" : bytes(it.size ?? 0)}</td>
+            <td class="mono nowrap hide-phone">${stamp(it.mtime)}</td>
             <td class="mono muted hide-phone">${modeString(it.mode, it.type)}</td>
             <td class="mono muted hide-phone">${it.uid}:${it.gid}</td></tr>`;
         })}</tbody></table></div>
@@ -98,11 +99,13 @@ export async function page(el, { repo, id }, { session, navigate }) {
         <div class="btns">${l.items.length < l.total ? h`<button class="btn secondary" id="load-more">${icon("chevron-down")}${t("Load more")}</button>` : ""}</div></div>`.s;
     const f = el.querySelector("#folder");
     f.querySelector("#up")?.addEventListener("click", () => openFolder(path.split("/").slice(0, -1).join("/")));
-    f.querySelectorAll("tr[data-dir='1']").forEach((r) => (r.onclick = (e) => !e.target.closest("input") && openFolder(r.dataset.p)));
+    f.querySelectorAll("tr[data-dir='1']").forEach((r) => (r.onclick = (e) => {
+      if (!e.target.closest("input,.cb")) openFolder(r.dataset.p);
+    }));
     f.querySelectorAll("input[data-sel]").forEach((c) => (c.onchange = () => {
       const it = listing.items.find((i) => full(i.name) === c.dataset.sel);
       c.checked ? selected.set(c.dataset.sel, it) : selected.delete(c.dataset.sel);
-      c.closest("tr").classList.toggle("sel", c.checked);
+      c.closest("tr").classList.toggle("picked", c.checked);
       drawBulk();
     }));
     const allBox = f.querySelector("#all");

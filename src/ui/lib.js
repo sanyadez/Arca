@@ -125,12 +125,48 @@ export function rel(iso, now = Date.now()) {
   if (a < 3600) s = t("{n} min", { n: Math.round(a / 60) });
   else if (a < 86400) s = t("{n} h", { n: Math.round(a / 3600) });
   else if (a < 86400 * 60) s = t("{n} d", { n: Math.round(a / 86400) });
-  else return new Date(iso).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" });
+  else return new Date(iso).toLocaleDateString(locale, { timeZone: zone, day: "numeric", month: "short", year: "numeric" });
   return d < 0 ? t("{time} ago", { time: s }) : t("in {time}", { time: s });
 }
 
-/** Exact local time for a title attribute. */
-export const exact = (iso) => (iso ? new Date(iso).toLocaleString(locale) : "");
+/**
+ * The server's time zone. Schedules run in it, so every time on screen is shown in it too; when the browser
+ * is elsewhere, the places that show times of day say which zone (zoneNote).
+ */
+export let zone;
+export function setZone(z) {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: z });
+    zone = z;
+  } catch {
+    zone = undefined;
+  }
+}
+export const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+/** The server's zone name when it differs from the browser's, else "". */
+export const zoneNote = () => (zone && zone !== browserZone ? zone : "");
+/** A small label with the server's zone, next to times of day, when the browser is elsewhere. */
+export const zoneTag = () => (zoneNote() ? h` <span class="tag zone-tag" title="${t("Times are in the server's time zone")}">${zoneNote()}</span>` : "");
+/** Calendar day of a moment in the server's zone: "2026-12-11". */
+export const dayKey = (d) => new Date(d).toLocaleDateString("en-CA", { timeZone: zone });
+/** "Today", "Yesterday" or "Dec 9" in the server's zone. */
+export function dayName(iso, now = Date.now()) {
+  const k = dayKey(iso);
+  if (k === dayKey(now)) return t("Today");
+  if (k === dayKey(now - 86400_000)) return t("Yesterday");
+  return new Date(iso).toLocaleDateString(locale, { timeZone: zone, month: "short", day: "numeric" });
+}
+
+/** "Dec 9" for a dayKey. */
+export const dayKeyLabel = (k, opts = { month: "short", day: "numeric" }) => new Date(`${k}T12:00:00Z`).toLocaleDateString(locale, { ...opts, timeZone: "UTC" });
+/** The last n dayKeys, oldest first, ending today. */
+export function lastDays(n, now = Date.now()) {
+  const base = Date.parse(`${dayKey(now)}T00:00:00Z`);
+  return Array.from({ length: n }, (_, i) => new Date(base - (n - 1 - i) * 86400_000).toISOString().slice(0, 10));
+}
+
+/** Exact time for a title attribute. */
+export const exact = (iso) => (iso ? new Date(iso).toLocaleString(locale, { timeZone: zone }) : "");
 
 /** Relative time in a <time> with the exact time on hover. */
 export const when = (iso) => h`<time datetime="${iso ?? ""}" title="${exact(iso)}">${rel(iso)}</time>`;
@@ -149,15 +185,15 @@ export function runDuration(run, now = Date.now()) {
   return ((run.finished ? Date.parse(run.finished) : now) - Date.parse(run.started)) / 1000;
 }
 
-export const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false }) : "");
+export const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString(locale, { timeZone: zone, hour: "2-digit", minute: "2-digit", hour12: false }) : "");
 
 /** A recent moment, short: "13:10" today, "Tue 02:00" within a week, "Nov 30" before that. */
 export function shortAt(iso, now = new Date()) {
   if (!iso) return "";
   const d = new Date(iso);
-  if (d.toDateString() === now.toDateString()) return clock(iso);
-  if (now - d < 6 * 86400_000) return `${d.toLocaleDateString(locale, { weekday: "short" })} ${clock(iso)}`;
-  return d.toLocaleDateString(locale, { day: "numeric", month: "short" });
+  if (dayKey(d) === dayKey(now)) return clock(iso);
+  if (now - d < 6 * 86400_000) return `${d.toLocaleDateString(locale, { timeZone: zone, weekday: "short" })} ${clock(iso)}`;
+  return d.toLocaleDateString(locale, { timeZone: zone, day: "numeric", month: "short" });
 }
 
 /** "api:admin-laptop" → "api: admin-laptop". */
@@ -300,13 +336,25 @@ export function modal({ title, body, actions = [{ label: t("OK"), kind: "primary
         <button class="btn secondary" data-v="__cancel">${cancel}</button>
         ${actions.map((a, i) => (a.left ? "" : h`<button class="btn ${a.kind ?? "primary"}" data-i="${i}">${a.icon ? icon(a.icon) : ""}${a.label}</button>`))}
       </div></div>`.s;
+    const opener = document.activeElement;
     const done = (v) => {
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
       scrim.remove();
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
       resolve(v);
     };
-    const onKey = (e) => e.key === "Escape" && done(null);
-    document.addEventListener("keydown", onKey);
+    // Escape closes; Tab stays inside the dialog
+    const onKey = (e) => {
+      if (!scrim.isConnected) return;
+      if (e.key === "Escape") return (e.stopPropagation(), done(null));
+      if (e.key !== "Tab") return;
+      const f = [...scrim.querySelectorAll("button,a[href],input,select,textarea,[tabindex]:not([tabindex='-1'])")].filter((x) => !x.disabled && x.offsetParent !== null);
+      if (!f.length) return;
+      const [first, last] = [f[0], f.at(-1)];
+      if (e.shiftKey && (document.activeElement === first || !scrim.contains(document.activeElement))) (e.preventDefault(), last.focus());
+      else if (!e.shiftKey && (document.activeElement === last || !scrim.contains(document.activeElement))) (e.preventDefault(), first.focus());
+    };
+    document.addEventListener("keydown", onKey, true);
     scrim.addEventListener("click", (e) => {
       if (e.target === scrim) return done(null);
       const b = e.target.closest("button[data-i],button[data-v]");
@@ -318,7 +366,11 @@ export function modal({ title, body, actions = [{ label: t("OK"), kind: "primary
     });
     document.body.append(scrim);
     onMount?.(scrim.querySelector(".modal"));
-    (scrim.querySelector(".m-foot .btn:last-child") ?? scrim).focus();
+    // first focus: what onMount chose, else the first field, else Cancel (never a danger button)
+    if (!scrim.contains(document.activeElement)) {
+      const field = [...scrim.querySelectorAll(".m-body input:not([type=hidden]):not([disabled]),.m-body select:not([disabled]),.m-body textarea:not([disabled])")].find((x) => x.offsetParent !== null);
+      (field ?? scrim.querySelector("[data-v='__cancel']")).focus({ preventScroll: true });
+    }
   });
 }
 
@@ -338,12 +390,32 @@ export function menu(anchor, items) {
   const w = el.offsetWidth;
   el.style.top = `${Math.min(r.bottom + 4, innerHeight - el.offsetHeight - 8)}px`;
   el.style.left = `${Math.max(8, Math.min(r.right - w, innerWidth - w - 8))}px`;
-  const close = () => {
+  anchor.setAttribute("aria-expanded", "true");
+  const buttons = [...el.querySelectorAll("button[data-i]")];
+  const close = (refocus = true) => {
+    if (!el.isConnected) return;
     el.remove();
+    anchor.setAttribute("aria-expanded", "false");
     document.removeEventListener("mousedown", outside, true);
+    document.removeEventListener("keydown", keys, true);
+    if (refocus && anchor.isConnected) anchor.focus();
   };
-  const outside = (e) => !el.contains(e.target) && close();
+  // a click elsewhere closes the menu; focus stays where that click put it
+  const outside = (e) => !el.contains(e.target) && close(e.target === anchor || !e.target.closest("button,a,input,select,textarea,[tabindex]"));
+  // the keyboard: arrows, Home and End move, Enter and Space pick (native for buttons), Escape and Tab close
+  const keys = (e) => {
+    const i = buttons.indexOf(document.activeElement);
+    const go = (j) => (e.preventDefault(), buttons[(j + buttons.length) % buttons.length]?.focus());
+    if (e.key === "ArrowDown") go(i + 1);
+    else if (e.key === "ArrowUp") go(i < 0 ? -1 : i - 1);
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(-1);
+    else if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), close());
+    else if (e.key === "Tab") close(false);
+  };
   setTimeout(() => document.addEventListener("mousedown", outside, true));
+  document.addEventListener("keydown", keys, true);
+  buttons[0]?.focus();
   el.addEventListener("click", (e) => {
     const b = e.target.closest("button[data-i]");
     if (!b) return;
@@ -406,10 +478,11 @@ export function modeString(mode, type) {
   return t + s;
 }
 
-/** "2026-10-29 18:47" in local time. */
+/** "2026-10-29 18:47" in the server's zone. */
 export function stamp(ms) {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const f = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const p = Object.fromEntries(f.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
 }
 
 /** A labelled select that looks like the filter buttons of the design. */

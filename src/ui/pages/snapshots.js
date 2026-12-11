@@ -1,5 +1,5 @@
 // Snapshots of all repositories: filters, per-day chart, grouping by day, file search, bulk forget.
-import { adminTag, api, bytes, can, clock, copyText, duration, esc, h, ht, icon, locale, menu, modal, num, raw, select, shortAt, stamp, t, tn, toast, toastError } from "../lib.js";
+import { adminTag, api, bytes, can, clock, copyText, duration, esc, h, ht, icon, locale, menu, modal, num, raw, select, shortAt, stamp, t, tn, toast, toastError, zone, dayKey, dayName, lastDays, dayKeyLabel } from "../lib.js";
 import { checkMode, damageWhy, forgetUnreadable, marksTitle, reasonText, short } from "../integrity.js";
 
 const DAY_PAGE = 7; // days shown at first; "Load older days" adds more
@@ -176,20 +176,20 @@ export async function page(el, _params, { session, navigate }) {
     drawChart(rows);
     const groups = [];
     for (const s of rows) {
-      const k = new Date(s.time).toDateString();
-      if (groups.at(-1)?.key !== k) groups.push({ key: k, rows: [] });
+      const k = dayKey(s.time);
+      if (groups.at(-1)?.key !== k) groups.push({ key: k, at: s.time, rows: [] });
       groups.at(-1).rows.push(s);
     }
     const shown = groups.slice(0, days);
     const nShown = shown.reduce((a, g) => a + g.rows.length, 0);
     const phoneDays = f.status === "problems"
       ? (rows.length ? h`<div class="m-day">${t("Damaged files")}</div>${rows.map(phoneDamaged)}` : "")
-      : shown.map((g) => h`<div class="m-day">${dayTitle(g.key)} · ${tn("{n} snapshot", "{n} snapshots", g.rows.length)}</div>${g.rows.map((s) => (damageOf(s) ? phoneDamaged(s) : phoneCard(s)))}`);
+      : shown.map((g) => h`<div class="m-day">${dayName(g.at)} · ${tn("{n} snapshot", "{n} snapshots", g.rows.length)}</div>${g.rows.map((s) => (damageOf(s) ? phoneDamaged(s) : phoneCard(s)))}`);
     el.querySelector("#list").innerHTML = (rows.length || bad.length
       ? h`<div class="show-phone" style="padding:4px 12px 12px">${bad.length ? h`<div class="m-day">${t("Cannot be read")}</div>${bad.map(phoneUnreadable)}` : ""}${phoneDays}</div>
         <div class="table-wrap hide-phone"><table class="t">
         <thead><tr><th class="cb"></th><th>${t("Status")}</th><th>ID</th><th>${t("Time")}</th><th>${t("Source")}</th><th class="hide-phone">${t("Host")}</th><th class="hide-phone">${t("Tags")}</th><th class="right hide-phone">${t("Files")}</th><th class="right">${t("Size")}</th><th class="right">${t("Added")}</th><th class="right hide-phone">${t("Duration")}</th><th></th></tr></thead>
-        <tbody>${unreadableRows(bad)}${shown.map((g) => h`<tr class="day-row"><td colspan="12"><b>${dayTitle(g.key)}</b> <span class="muted">${new Date(g.key).toLocaleDateString(locale, { weekday: "short", month: "short", day: "numeric" })} · ${tn("{n} snapshot, {size} added", "{n} snapshots, {size} added", g.rows.length, { size: bytes(g.rows.reduce((a, s) => a + (s.stats?.newBytes ?? 0), 0), { plus: true }) })}</span></td></tr>
+        <tbody>${unreadableRows(bad)}${shown.map((g) => h`<tr class="day-row"><td colspan="12"><b>${dayName(g.at)}</b> <span class="muted">${new Date(g.at).toLocaleDateString(locale, { timeZone: zone, weekday: "short", month: "short", day: "numeric" })} · ${tn("{n} snapshot, {size} added", "{n} snapshots, {size} added", g.rows.length, { size: bytes(g.rows.reduce((a, s) => a + (s.stats?.newBytes ?? 0), 0), { plus: true }) })}</span></td></tr>
           ${g.rows.map(row)}`)}</tbody></table></div>`
       : h`<div class="empty-ok">${icon("info")}${all.length ? t("No snapshot matches these filters.") : t("No snapshots yet: they appear after the first backup.")}</div>`).s;
     el.querySelector("#more").innerHTML = rows.length
@@ -205,7 +205,7 @@ export async function page(el, _params, { session, navigate }) {
     el.querySelectorAll("input[data-sel]").forEach((c) => (c.onchange = () => {
       const s = byKey(c.dataset.sel);
       c.checked ? selected.set(c.dataset.sel, s) : selected.delete(c.dataset.sel);
-      c.closest("tr").classList.toggle("sel", c.checked);
+      c.closest("tr").classList.toggle("picked", c.checked);
       drawBulk();
     }));
     el.querySelectorAll("[data-go]").forEach((c) => (c.onclick = (e) => {
@@ -241,11 +241,11 @@ export async function page(el, _params, { session, navigate }) {
     const errs = s.stats?.errors ?? 0;
     const k = key(s);
     const d = damageOf(s);
-    return h`<tr class="click ${selected.has(k) ? "sel" : ""} ${d ? "ln warn" : ""}" data-k="${k}">
+    return h`<tr class="click ${selected.has(k) ? "picked" : ""} ${d ? "ln warn" : ""}" data-k="${k}">
       <td class="cb"><input type="checkbox" class="cbx" data-sel="${k}" ${selected.has(k) ? raw("checked") : ""} aria-label="${t("Select {id}", { id: s.id.slice(0, 8) })}" /></td>
       <td>${d ? h`<span class="badge warning"><span class="dot"></span>${t("Damaged")}</span>` : errs ? h`<span class="badge warning"><span class="dot"></span>${tn("{n} error", "{n} errors", errs)}</span>` : h`<span class="badge ok"><span class="dot"></span>${t("OK")}</span>`}</td>
       <td class="mono">${s.id.slice(0, 8)}</td>
-      <td class="mono" title="${new Date(s.time).toLocaleString(locale)}">${clock(s.time)}</td>
+      <td class="mono" title="${new Date(s.time).toLocaleString(locale, { timeZone: zone })}">${clock(s.time)}</td>
       <td class="name">${s.source}</td>
       <td class="mono muted hide-phone">${s.host}</td>
       <td class="hide-phone">${s.tags.map((tag) => h`<span class="tag">${tag}</span> `)}</td>
@@ -274,13 +274,12 @@ export async function page(el, _params, { session, navigate }) {
 
   function drawChart(rows) {
     const N = 35;
-    const start = new Date();
-    start.setHours(0, 0, 0, 0);
-    start.setDate(start.getDate() - (N - 1));
+    const keys = lastDays(N);
+    const index = new Map(keys.map((k, i) => [k, i]));
     const buckets = Array.from({ length: N }, () => ({ ok: 0, err: 0 }));
     for (const s of rows) {
-      const i = Math.floor((Date.parse(s.time) - start.getTime()) / 86400_000);
-      if (i >= 0 && i < N) buckets[i][s.stats?.errors ? "err" : "ok"]++;
+      const i = index.get(dayKey(s.time));
+      if (i !== undefined) buckets[i][s.stats?.errors ? "err" : "ok"]++;
     }
     const max = Math.max(1, ...buckets.map((b) => b.ok + b.err));
     const W = 1100, H = 150, B = 120, bw = W / N;
@@ -296,8 +295,7 @@ export async function page(el, _params, { session, navigate }) {
       svg += `<text x="${x + (bw - 6) / 2}" y="${B - hOk - hErr - 6}" text-anchor="middle" style="fill:var(--text)">${tot}</text>`;
     });
     for (let i = 0; i < N; i += 7) {
-      const d = new Date(start.getTime() + i * 86400_000);
-      svg += `<text x="${i * bw + 3}" y="${H - 6}">${d.toLocaleDateString(locale, { month: "short", day: "numeric" })}</text>`;
+      svg += `<text x="${i * bw + 3}" y="${H - 6}">${dayKeyLabel(keys[i])}</text>`;
     }
     el.querySelector("#chart").innerHTML = h`<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><h3 style="margin:0">${t("Snapshots per day, last 5 weeks")}</h3>
       <div class="muted small" style="margin-top:4px">${t("Older days thin out under each source's retention.")}</div></div>
@@ -354,13 +352,6 @@ export async function page(el, _params, { session, navigate }) {
 
   toolbar();
   draw();
-}
-
-function dayTitle(k) {
-  const d = new Date(k);
-  if (d.toDateString() === new Date().toDateString()) return t("Today");
-  if (d.toDateString() === new Date(Date.now() - 86400_000).toDateString()) return t("Yesterday");
-  return d.toLocaleDateString(locale, { month: "short", day: "numeric" });
 }
 
 function parentOf(p) {

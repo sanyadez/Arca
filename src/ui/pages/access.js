@@ -1,5 +1,5 @@
 // Access: tokens and their scopes, creating one (shown once), connecting an MCP agent, who can do what.
-import { adminTag, api, can, copyText, h, ht, icon, locale, menu, modal, raw, rel, t, tn, toast, toastError, when } from "../lib.js";
+import { adminTag, api, can, copyText, h, ht, icon, locale, menu, modal, raw, rel, t, tn, toast, toastError, when, zone } from "../lib.js";
 
 const MATRIX = [
   [t("Look through sources and snapshots"), ["read"]],
@@ -51,7 +51,7 @@ export async function page(el, _params, { session }) {
               <td>${scopeTags(tk)}</td>
               <td class="hide-phone">${tk.usedBy.length ? tk.usedBy.join(" · ") : h`<span class="muted">—</span>`}</td>
               <td class="mono nowrap">${tk.lastUsed ? when(tk.lastUsed) : h`<span class="muted">${t("never")}</span>`}</td>
-              <td class="mono nowrap hide-phone">${tk.created ? new Date(tk.created).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" }) : h`<span class="muted">—</span>`}</td>
+              <td class="mono nowrap hide-phone">${tk.created ? new Date(tk.created).toLocaleDateString(locale, { timeZone: zone, day: "numeric", month: "short", year: "numeric" }) : h`<span class="muted">—</span>`}</td>
               <td class="mono nowrap hide-phone">${tk.expires ? (Date.parse(tk.expires) < Date.now() ? h`<span style="color:var(--danger)">${t("expired")}</span>` : rel(tk.expires)) : t("Never")}</td>
               <td style="width:44px"><button class="btn ghost icon sm" data-menu="${tk.name}" aria-label="${t("Actions")}">${icon("ellipsis")}</button></td></tr>`)}</tbody></table></div>`
           : h`<div class="empty-ok">${icon("shield")}${ht("Only tokens with the admin scope can see and manage tokens. You are signed in as {name} ({scopes}).", { name: h`<b>${session.name}</b>`, scopes: session.scopes.join(", ") })}</div>`}
