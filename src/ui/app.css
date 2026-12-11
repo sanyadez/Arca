@@ -854,3 +854,5 @@ table.t tr.click:focus-visible td { background: var(--surface-2); }
 .more-me { display: flex; align-items: center; gap: 12px; }
 .more-me .name { font-weight: 600; }
 @media (max-width: 767px) { .toolbar .search { flex: 1 1 100%; min-width: 0; } }
+.menu button:focus { background: var(--surface-2); outline: none; }
+.menu button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
