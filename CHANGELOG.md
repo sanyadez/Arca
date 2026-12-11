@@ -3,7 +3,7 @@
 Versions follow [semver](https://semver.org/). While on 0.x, the storage format and the API may change;
 a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
-## Unreleased
+## 0.1.0-beta.3 — 2026-12-11
 
 - Notifications (docs/notifications.md): webhook (JSON or plain text for ntfy, optional HMAC signature and extra headers) and Telegram
   channels, each with its own events: `run-failed`, `check-failed`, `client-offline`, `repo-full`, `weekly-summary`
