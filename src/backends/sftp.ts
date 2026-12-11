@@ -39,6 +39,15 @@ export function parseSftpUrl(url: string): SftpOptions {
   };
 }
 
+/**
+ * Commands that publish one file. `put -f` has the server fsync the file (fsync@openssh.com) before the rename:
+ * without it the name can reach the disk before the contents, and a power cut a few seconds after a write leaves
+ * an empty file under a valid name. The size listing lets put catch a short write.
+ */
+export function putBatch(local: string, tmp: string, dst: string): string[] {
+  return [`put -f ${q(local)} ${q(tmp)}`, `-ls -ln ${q(tmp)}`, `rename ${q(tmp)} ${q(dst)}`];
+}
+
 export class SftpBackend implements Backend {
   readonly ranged = false;
   readonly label: string;
@@ -101,9 +110,8 @@ export class SftpBackend implements Backend {
       await writeFile(local, data, { mode: 0o600 });
       const dirs = this.mkdirs(posix.dirname(dst));
       try {
-        // The size check rides in the same batch: a short write (full disk, dropped link) is caught before the
-        // name is published.
-        const out = await this.run([...dirs, `put ${q(local)} ${q(tmpName)}`, `-ls -ln ${q(tmpName)}`, `rename ${q(tmpName)} ${q(dst)}`]);
+        // The size check rides in the same batch; a short write (full disk, dropped link) is removed again.
+        const out = await this.run([...dirs, ...putBatch(local, tmpName, dst)]);
         const got = this.parseListing(out).get(tmpName)?.find((e) => !e.dir)?.size;
         if (got !== data.length) {
           await this.run([`-rm ${q(dst)}`]).catch(() => {});

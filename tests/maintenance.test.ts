@@ -156,6 +156,20 @@ describe("a damaged snapshot file", () => {
     await prune(fresh);
   });
 
+  test("an empty snapshot file (contents lost in a power cut) is skipped, not fatal", async () => {
+    const { repo, dir } = await newRepo();
+    const src = await tmp();
+    await makeTree(src);
+    const r1 = await backup(repo, { root: src, source: "s" });
+    const r2 = await backup(repo, { root: src, source: "s" });
+    await writeFile(join(dir, "snapshots", r2.id), "");
+    const fresh = await Repository.open(new LocalBackend(dir), "test-pass");
+    const r3 = await backup(fresh, { root: src, source: "s" });
+    expect(r3.snapshot.parent).toBe(r1.id);
+    expect(fresh.unreadable.get(r2.id)).toBe("the file is empty");
+    expect((await forget(fresh, { last: 1 })).removed).toEqual([r1.id]);
+  });
+
   test("an intact file sealed with another key is told apart from damage", async () => {
     const a = await newRepo();
     const b = await newRepo();

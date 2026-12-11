@@ -15,7 +15,8 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
   each one as an error with the reason (contents changed after writing, or intact but sealed with another key), and
   `prune` refuses to run until they are removed. `arca forget --id <id>` and `POST /api/repos/:name/forget` remove
   them.
-- SFTP: every write checks the size of the uploaded file before giving it its final name.
+- SFTP: every upload is fsynced on the server (`fsync@openssh.com`) before it gets its final name, and its size is
+  checked. Before, a power cut a few seconds after a backup could leave an empty snapshot file under a valid name.
 
 ## 0.1.0-beta.2 — 2026-10-30
 

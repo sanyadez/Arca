@@ -6,7 +6,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { SftpBackend, parseSftpUrl } from "../src/backends/sftp";
+import { SftpBackend, parseSftpUrl, putBatch } from "../src/backends/sftp";
 import { NotFoundError } from "../src/backends/types";
 import { Repository } from "../src/core/repo";
 import { backup } from "../src/core/backup";
@@ -17,6 +17,13 @@ import { FAST_KDF, SMALL_CHUNKER, cleanup, makeTree, tmp } from "./helpers";
 
 const BASE = process.env.ARCA_SFTP_TEST;
 const suite = BASE ? describe : describe.skip;
+
+test("put has the server fsync the file before it gets its name", () => {
+  // A power cut seconds after an unsynced upload left a valid snapshot name over an empty file.
+  const b = putBatch("/tmp/x/f", "snapshots/ab.tmp-1", "snapshots/ab");
+  expect(b[0]).toBe('put -f "/tmp/x/f" "snapshots/ab.tmp-1"');
+  expect(b.at(-1)).toBe('rename "snapshots/ab.tmp-1" "snapshots/ab"');
+});
 
 suite("sftp", () => {
   const opts = BASE ? parseSftpUrl(BASE) : { host: "", path: "" };
