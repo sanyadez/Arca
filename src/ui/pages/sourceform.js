@@ -1,5 +1,6 @@
 // New / edit source: a five-step wizard (Where → What → When → Keep → Review); an inbox for agents skips What and When.
-import { adminTag, api, bytes, can, clientBadge, copyText, cronText, h, ht, icon, locale, modal, num, raw, stamp, t, tn, toast, toastError, zone, zoneTag } from "../lib.js";
+// A database / command source dumps one command's output; any source but an inbox can run Before and After commands.
+import { adminTag, api, bytes, can, clientBadge, copyText, cronText, h, ht, icon, locale, modal, num, raw, rel, stamp, t, tn, toast, toastError, zone, zoneTag } from "../lib.js";
 
 const STEPS = [t("Where"), t("What"), t("When"), t("Keep"), t("Review")];
 const SUBTITLE = [t("Where the folder lives"), t("What to back up"), t("When to back up"), t("What to keep"), t("Check and create")];
@@ -16,6 +17,17 @@ const RETENTION_PRESETS = {
   inbox: { withinDays: 90, last: 20 },
 };
 const MIB = 1024 * 1024;
+const DUMPS = {
+  postgres: { label: "PostgreSQL", sub: t("One database or all of them"), icon: "database", image: /postgres|postgis|timescale/i, pw: "PGPASSWORD" },
+  mysql: { label: "MySQL / MariaDB", sub: t("Without locking the tables"), icon: "database", image: /mysql|mariadb|percona/i, pw: "MYSQL_PWD" },
+  sqlite: { label: "SQLite", sub: t("One file, opened read-only"), icon: "file", image: null, pw: "" },
+  custom: { label: t("Custom command"), sub: t("Anything that prints to stdout"), icon: "terminal", image: null, pw: "" },
+};
+const NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$/;
+const CONTAINER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+/** The closing line a complete dump ends with. */
+const CLOSING = { pg_dump: "-- PostgreSQL database dump complete", pg_dumpall: "-- PostgreSQL database cluster dump complete", mysql: "-- Dump completed", sqlite: "COMMIT;" };
+const shw = (s) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 const RET_KEYS = [
   ["last", t("Keep last"), t("The most recent snapshots, of any age")],
   ["hourly", t("Hourly"), t("Newest per hour")],
@@ -88,15 +100,80 @@ export async function page(el, params, { session, navigate }) {
     maxFiles: "10000",
     types: "",
     description: "",
+    // database / command
+    runOn: "local",
+    cmd: { preset: "postgres", mode: "docker", container: "", db: "", user: "", file: "", command: "", from: null, fromText: "", fileName: "", fileNameTouched: false, timeoutVal: "1", timeoutUnit: "h", minVal: "1", minUnit: "KiB" },
+    dbTyped: false,
+    contTyped: false,
+    password: "",
+    showPw: false,
+    passwordSet: false,
+    clearPassword: false,
+    cont: null,
+    contFor: "",
+    defaultsFor: "",
+    conn: null,
+    connFor: "",
+    connecting: false,
+    line: null,
+    lineFor: "",
+    showLine: false,
+    allowed: null,
+    allowedFor: "",
+    test: null,
+    testFor: "",
+    testAt: 0,
+    testRunning: false,
+    skipTest: false,
+    hooks: { before: { command: "", timeoutVal: "1", timeoutUnit: "min", onFail: "stop" }, after: { command: "", timeoutVal: "1", timeoutUnit: "min", when: "always" } },
+    hooksOpen: false,
+    hookCheck: null,
+    hookCheckFor: "",
   };
   let key = null;
+  let testAbort = null;
 
   if (editing) {
     const d = await api(`/api/sources/${encodeURIComponent(editing)}`);
     Object.assign(st, { name: d.name, nameTouched: true, repo: d.repo, exclude: [...d.exclude], retention: d.retention ?? {}, retPreset: d.retention ? "custom" : "everything", step: 4 });
     const m = /^ssh:\/\/(?:([^@/]+)@)?([^/:]+)(?::(\d+))?(\/.*)$/.exec(d.path);
     const c = /^client:\/\/([^/]+)(\/.*)$/.exec(d.path);
-    if (d.path.startsWith("inbox://"))
+    if (d.hooks) {
+      for (const k of ["before", "after"]) {
+        const x = d.hooks[k];
+        if (!x) continue;
+        const sec = x.timeoutSec ?? 600;
+        Object.assign(st.hooks[k], { command: x.command, ...(sec % 60 === 0 ? { timeoutVal: String(sec / 60), timeoutUnit: "min" } : { timeoutVal: String(sec), timeoutUnit: "s" }) });
+        if (k === "before") st.hooks.before.onFail = x.onFail ?? "stop";
+        else st.hooks.after.when = x.when ?? "always";
+      }
+      st.hooksOpen = true;
+    }
+    if (d.command) {
+      const x = d.command;
+      const sm = /^ssh:\/\/(?:([^@/]+)@)?([^/:]+)(?::(\d+))?\/?$/.exec(d.path);
+      const cm = /^client:\/\/([^/]+)\/?$/.exec(d.path);
+      Object.assign(st, { type: "command", runOn: sm ? "ssh" : cm ? "client" : "local", passwordSet: !!x.passwordSet, skipTest: true });
+      if (sm) Object.assign(st, { user: sm[1] ?? "", host: sm[2], port: sm[3] ?? "22", forced: true });
+      if (cm) st.client = cm[1];
+      const tsec = x.timeoutSec ?? 3600;
+      const mb = x.minBytes ?? 1024;
+      Object.assign(st.cmd, {
+        preset: x.preset,
+        mode: x.container === "@host" ? "host" : "docker",
+        container: x.container && x.container !== "@host" ? x.container : "",
+        db: x.db ?? "",
+        user: x.user ?? "",
+        file: x.file ?? "",
+        command: x.command ?? "",
+        fileName: x.fileName ?? "",
+        fileNameTouched: !!x.fileName,
+        ...(tsec % 3600 === 0 ? { timeoutVal: String(tsec / 3600), timeoutUnit: "h" } : { timeoutVal: String(Math.max(1, Math.round(tsec / 60))), timeoutUnit: "min" }),
+        ...(mb % MIB === 0 && mb ? { minVal: String(mb / MIB), minUnit: "MiB" } : { minVal: String(Math.round(mb / 1024)), minUnit: "KiB" }),
+      });
+      st.contTyped = !!st.cmd.container;
+      st.dbTyped = !!st.cmd.db && st.cmd.db !== "all";
+    } else if (d.path.startsWith("inbox://"))
       Object.assign(st, {
         type: "inbox",
         step: 4,
@@ -148,17 +225,99 @@ export async function page(el, params, { session, navigate }) {
   const last = () => flow().at(-1);
   const allowedExt = () => [...new Set(st.types.split(/[\s,]+/).map((x) => x.trim().toLowerCase().replace(/^\./, "")).filter(Boolean))];
 
+  const isCmd = () => st.type === "command";
+  const sshHost = () => `${st.user ? `${st.user}@` : ""}${st.host.trim()}${st.port && st.port !== "22" ? `:${st.port}` : ""}`;
   const sourcePath = () =>
-    st.type === "inbox" ? `inbox://${st.name}`
+    st.type === "command" ? (st.runOn === "local" ? "command://local" : st.runOn === "ssh" ? `ssh://${sshHost()}` : `client://${st.client}/`)
+    : st.type === "inbox" ? `inbox://${st.name}`
     : st.type === "local" ? st.path.trim()
     : st.type === "client" ? `client://${st.client}${st.cpath.trim()}`
     : `ssh://${st.user ? `${st.user}@` : ""}${st.host.trim()}${st.port && st.port !== "22" ? `:${st.port}` : ""}${st.rpath.trim()}`;
   const rootPath = () => (st.type === "local" ? st.path.trim() : st.type === "client" ? st.cpath.trim() : st.rpath.trim());
-  const where = () => (isInbox() ? /^[a-z0-9][a-z0-9_-]{0,62}$/.test(st.name) && Number(st.maxMiB) > 0 && Number.isInteger(Number(st.maxFiles)) && Number(st.maxFiles) > 0 : st.type === "local" ? st.path.trim() : st.type === "client" ? st.client && st.cpath.trim().startsWith("/") : st.host.trim() && st.rpath.trim().startsWith("/"));
-  const sshBody = () => (st.type === "ssh" ? { forced: st.forced, identity: key?.identity, sshOptions: ["StrictHostKeyChecking=accept-new"] } : undefined);
+  const where = () => (isCmd() ? (st.runOn === "local" || (st.runOn === "ssh" ? !!st.host.trim() : !!st.client)) : isInbox() ? /^[a-z0-9][a-z0-9_-]{0,62}$/.test(st.name) && Number(st.maxMiB) > 0 && Number.isInteger(Number(st.maxFiles)) && Number(st.maxFiles) > 0 : st.type === "local" ? st.path.trim() : st.type === "client" ? st.client && st.cpath.trim().startsWith("/") : st.host.trim() && st.rpath.trim().startsWith("/"));
+  const overSsh = () => st.type === "ssh" || (isCmd() && st.runOn === "ssh");
+  const sshBody = () => (overSsh() ? { forced: isCmd() || st.forced, identity: editing ? undefined : key?.identity, sshOptions: ["StrictHostKeyChecking=accept-new"] } : undefined);
+  /** Where commands of this source run, for the screen: "this server", the host, the client. */
+  const placeName = () => (isCmd() ? (st.runOn === "local" ? overview.server.host : st.runOn === "ssh" ? st.host.trim() || "…" : st.client) : st.type === "ssh" ? st.host.trim() || "…" : st.type === "client" ? st.client : overview.server.host);
+  const hookWhere = () => (isCmd() ? st.runOn : st.type === "ssh" ? (st.forced ? "ssh" : "raw") : st.type);
+
+  // ── the command of a database / command source ──
+
+  const timeoutSec = () => Math.round(Number(st.cmd.timeoutVal) * (st.cmd.timeoutUnit === "h" ? 3600 : st.cmd.timeoutUnit === "min" ? 60 : 1));
+  const minBytes = () => Math.round(Number(st.cmd.minVal) * (st.cmd.minUnit === "MiB" ? MIB : 1024));
+  const container = () => (st.cmd.mode === "host" ? "@host" : st.cmd.container.trim());
+  const mysqlTool = () => (st.cont?.containers?.find((c) => c.name === st.cmd.container)?.image ?? "").match(/mysql/i) && !/mariadb/i.test(st.cont?.containers?.find((c) => c.name === st.cmd.container)?.image ?? "") ? "mysqldump" : "mariadb-dump";
+  /** The command as the server stores it. */
+  function spec() {
+    const c = st.cmd;
+    const base = { fileName: fileName(), timeoutSec: timeoutSec(), minBytes: minBytes() };
+    if (c.preset === "postgres" || c.preset === "mysql") return { preset: c.preset, container: container(), db: c.db.trim(), user: c.user.trim(), ...base };
+    if (c.preset === "sqlite") return { preset: "sqlite", file: c.file.trim(), ...base };
+    return { preset: "custom", command: c.command.trim(), ...base };
+  }
+  function fileName() {
+    if (st.cmd.fileNameTouched && st.cmd.fileName.trim()) return st.cmd.fileName.trim();
+    const base = st.cmd.preset === "postgres" || st.cmd.preset === "mysql" ? (st.cmd.db && st.cmd.db !== "all" ? st.cmd.db.trim() : st.name || "dump") : st.name || "dump";
+    return `${base}${st.cmd.preset === "custom" ? ".out" : ".sql"}`;
+  }
+  /** Why the fields cannot make a command yet, or "". */
+  function specError() {
+    const c = st.cmd;
+    if (c.preset === "postgres" || c.preset === "mysql") {
+      if (c.mode === "docker" && !CONTAINER_RE.test(c.container.trim())) return c.container.trim() ? t("Invalid container name") : t("Choose a container");
+      if (c.db !== "all" && !NAME_RE.test(c.db.trim())) return c.db.trim() ? t("Use letters, digits, _ . and -. For other names use Edit command.") : t("Set Database");
+      if (!NAME_RE.test(c.user.trim())) return c.user.trim() ? t("Use letters, digits, _ . and -. For other names use Edit command.") : t("Set User");
+    } else if (c.preset === "sqlite") {
+      if (!c.file.trim().startsWith("/") || /(^|\/)\.\.?(\/|$)/.test(c.file.trim())) return t("The full path of the database file, from /");
+    } else if (!c.command.trim()) return t("Type the command");
+    else if (/[\r\n]/.test(c.command)) return t("The command must be one line");
+    if (!(timeoutSec() > 0) || !Number.isFinite(minBytes()) || minBytes() < 0) return t("Check the limits");
+    if (!fileName() || fileName().includes("/")) return t("Invalid file name");
+    return "";
+  }
+  /** The command line, for the screen (the server builds the same one). */
+  function commandLine() {
+    const c = st.cmd;
+    if (c.preset === "custom") return c.command.trim();
+    const PH = "\u0000";
+    const v = (x, ph) => (x.trim() ? x.trim() : PH + ph);
+    const join = (a) => a.map((x) => (x.startsWith(PH) ? x.slice(1) : shw(x))).join(" ");
+    const pw = !!(st.password || (st.passwordSet && !st.clearPassword));
+    const docker = c.mode === "docker" ? ["docker", "exec", ...(pw ? ["-e", DUMPS[c.preset].pw] : []), v(c.container, "<container>")] : [];
+    if (c.preset === "postgres") return join([...docker, ...(c.db === "all" ? ["pg_dumpall", "-U", v(c.user, "<user>")] : ["pg_dump", "-U", v(c.user, "<user>"), "-d", v(c.db, "<database>"), "--no-owner"])]);
+    if (c.preset === "mysql") return join([...docker, mysqlTool(), "--single-transaction", "--quick", "--routines", "--skip-dump-date", "-u", v(c.user, "<user>"), ...(c.db === "all" ? ["--all-databases"] : [v(c.db, "<database>")])]);
+    return join(["sqlite3", "-readonly", v(c.file, "<file>"), ".dump"]);
+  }
+  /** Field errors show once something is typed. */
+  const showErr = () => !!(st.cmd.container || st.cmd.db || st.cmd.user || st.cmd.file || st.cmd.command.trim());
+  const closingLine = () => (st.cmd.preset === "postgres" ? (st.cmd.db === "all" ? CLOSING.pg_dumpall : CLOSING.pg_dump) : CLOSING[st.cmd.preset] ?? "");
+  /** What arca-src or the client must allow: a dump pattern or the exact command. */
+  const dumpTargetText = () => (st.cmd.preset === "sqlite" ? `sqlite:${st.cmd.file.trim()}` : st.cmd.preset === "custom" ? st.cmd.command.trim() : `${st.cmd.preset}:${container()}`);
+  const hookList = () => ["before", "after"].map((k) => st.hooks[k].command.trim()).filter(Boolean);
+  const hookBody = () => {
+    const out = {};
+    for (const k of ["before", "after"]) {
+      const x = st.hooks[k];
+      if (!x.command.trim()) continue;
+      const sec = Math.round(Number(x.timeoutVal) * (x.timeoutUnit === "min" ? 60 : 1));
+      out[k] = { command: x.command.trim(), timeoutSec: sec > 0 ? sec : undefined, ...(k === "before" ? { onFail: x.onFail } : { when: x.when }) };
+    }
+    return Object.keys(out).length ? out : undefined;
+  };
+  /** A test result counts only for the command, place, password and limits it ran with. */
+  const testKey = () => JSON.stringify([sourcePath(), spec(), st.password, st.clearPassword]);
+  const testOk = () => st.test && st.testFor === testKey() && st.test.ok && !st.test.result?.error;
+  const testFailed = () => st.test && st.testFor === testKey() && !testOk();
+  const lineKey = () => JSON.stringify([sourcePath(), isCmd() ? spec() : null, hookList()]);
 
   function autoName() {
     if (st.nameTouched || isInbox()) return;
+    if (isCmd()) {
+      const c = st.cmd;
+      const base = c.preset === "sqlite" ? (c.file.trim().split("/").pop() ?? "").replace(/\.(db|sqlite3?)$/i, "") : c.preset === "custom" ? "" : c.mode === "docker" && c.container.trim() ? c.container.trim() : c.db !== "all" ? c.db.trim() : "";
+      st.name = base.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63);
+      return;
+    }
     const seg = rootPath().replace(/\/+$/, "").split("/").pop() ?? "";
     // On a client the machine is part of the name: two machines often have the same folders.
     const base = st.type === "client" && rootPath() ? `${st.client}-${seg}` : seg;
@@ -168,25 +327,347 @@ export async function page(el, params, { session, navigate }) {
   // ── rendering ──
 
   function draw() {
-    el.innerHTML = h`
+    el.innerHTML = h`<div class="wiz-root" data-wiz="${wizId}">
       <div class="crumbs"><a href="#/sources">${t("Sources")}</a>${icon("chevron-right")}${editing ? h`<a href="#/sources/${encodeURIComponent(editing)}">${editing}</a>${icon("chevron-right")}<span class="cur">${t("Edit")}</span>` : h`<span class="cur">${t("New source")}</span>`}</div>
-      <div class="page-head"><div><h1>${editing ? t("Edit {name}", { name: editing }) : t("New source")}</h1><div class="sub">${t("Step {n} of {total}", { n: pos() + 1, total: flow().length })} · ${isInbox() && st.step === 0 ? t("Where the files come from") : SUBTITLE[st.step]}</div></div>
+      <div class="page-head"><div><h1>${editing ? t("Edit {name}", { name: editing }) : t("New source")}</h1><div class="sub">${t("Step {n} of {total}", { n: pos() + 1, total: flow().length })} · ${isInbox() && st.step === 0 ? t("Where the files come from") : isCmd() && st.step === 0 ? t("Where the data comes from") : isCmd() && st.step === 1 ? t("What to dump") : SUBTITLE[st.step]}</div></div>
         <div class="actions">${editing ? h`<button class="btn ghost" id="remove" style="color:var(--danger)">${icon("x")}${t("Remove source")}</button>` : ""}<a class="btn ghost" href="#/sources${editing ? `/${encodeURIComponent(editing)}` : ""}">${icon("x")}${t("Cancel")}</a></div></div>
       <div class="stepper">${flow().map((i, n) => h`<button type="button" class="stp ${i < st.step ? "done" : i === st.step ? "cur" : ""}" data-go="${i}" ${i > st.step && !canGo(i) ? "disabled" : ""}><span class="c">${i < st.step ? icon("check") : n + 1}</span><span>${STEPS[i]}</span></button>${n < flow().length - 1 ? raw(`<span class="stp-line ${i < st.step ? "done" : ""}"></span>`) : ""}`)}${isInbox() ? h`<span class="muted small stp-note">${t("An inbox skips What and When: agents choose the files, and uploads start the backup.")}</span>` : ""}</div>
       <div id="body">${[stepWhere, stepWhat, stepWhen, stepKeep, stepReview][st.step]()}</div>
       <div class="wiz-foot"><div class="grow">${footSummary()}</div>
+        ${isCmd() && st.step === 1 && !testOk() && !st.skipTest && !st.testRunning ? h`<button class="btn ghost" id="skip-test">${testFailed() ? t("Continue without a working test") : t("Skip the test")}</button>` : ""}
         ${st.step > 0 ? h`<button class="btn secondary" id="back">${icon("chevron-left")}${t("Back")}</button>` : ""}
-        ${st.step < last() ? h`<button class="btn primary" id="next" ${canGo(flow()[pos() + 1]) ? "" : "disabled"}>${t("Next")}${icon("arrow-right")}</button>` : h`<button class="btn primary" id="save">${icon(editing ? "check" : "plus")}${editing ? t("Save changes") : t("Create source")}</button>`}</div>`.s;
+        ${st.step < last() ? h`<button class="btn primary" id="next" ${canGo(flow()[pos() + 1]) ? "" : "disabled"}>${t("Next")}${icon("arrow-right")}</button>` : h`<button class="btn primary" id="save">${icon(editing ? "check" : "plus")}${editing ? t("Save changes") : t("Create source")}</button>`}</div></div>`.s;
     bind();
+    afterDraw();
   }
+
+  // ── database / command and hooks: events by delegation, so that typing never redraws the form ──
+
+  const wizId = Math.random().toString(36).slice(2);
+  const mine = (e) => e.target.closest?.(`.wiz-root[data-wiz="${wizId}"]`);
+
+  /** Redraw only what depends on the fields: the command line, the right column, the hooks' allow part, the footer. */
+  function partial() {
+    refreshChrome();
+    const $ = (q) => el.querySelector(q);
+    const line = $("#cmd-line");
+    if (line) line.firstChild.textContent = commandLine();
+    const err = $("#spec-err");
+    if (err) err.innerHTML = specError() && showErr() ? h`<span class="hint" style="color:var(--danger)">${specError()}</span>`.s : "";
+    const fn = $("#f-filename");
+    if (fn && document.activeElement !== fn) fn.value = fileName();
+    const right = $("#cmd-right");
+    if (right) right.innerHTML = h`${allowCard()}${testCard()}`.s;
+    const ha = $("#hooks-allow");
+    if (ha) {
+      const tmp = document.createElement("div");
+      tmp.innerHTML = hooksSection().s;
+      ha.innerHTML = tmp.querySelector("#hooks-allow")?.innerHTML ?? "";
+    }
+    const skip = $("#skip-test");
+    if (skip) skip.style.display = testOk() || st.skipTest || st.testRunning ? "none" : "";
+    afterDraw();
+  }
+
+  /** Fetches the current step needs: containers, the authorized_keys line, the check of what is allowed. */
+  function afterDraw() {
+    if (isCmd() && st.step === 1 && (st.cmd.preset === "postgres" || st.cmd.preset === "mysql") && st.cmd.mode === "docker" && st.contFor !== sourcePath() && st.contFor !== "…") loadContainers();
+    const wantLine = (isCmd() && st.runOn === "ssh" && st.step === 1 && !specError()) || (st.type === "ssh" && st.forced && (st.step === 0 || (st.step === 1 && hookList().length)) && st.host.trim() && st.rpath.trim().startsWith("/"));
+    if (wantLine && st.lineFor !== lineKey()) {
+      clearTimeout(lineTimer);
+      lineTimer = setTimeout(loadLine, 350);
+    }
+  }
+  let lineTimer;
+
+  async function loadLine() {
+    const k = lineKey();
+    if (st.lineFor === k) return;
+    await loadKey();
+    try {
+      const r = await api("/api/commands/authorized-line", { method: "POST", body: { path: sourcePath(), source: editing ?? undefined, ...(isCmd() ? { command: spec() } : {}), hooks: hookBody() } });
+      if (lineKey() !== k) return;
+      Object.assign(st, { line: r, lineFor: k });
+      partialOrDraw();
+    } catch {
+      // the old static line stays
+    }
+  }
+  const partialOrDraw = () => (st.step === 0 ? draw() : partial());
+
+  async function loadContainers() {
+    const k = sourcePath();
+    st.contFor = "…";
+    const r = await api("/api/commands/containers", { method: "POST", body: { path: k, ssh: sshBody(), source: editing ?? undefined } }).catch((e) => ({ ok: false, error: e.message }));
+    Object.assign(st, { cont: r, contFor: k });
+    if (st.step === 1 && isCmd()) draw();
+  }
+
+  async function loadDefaults(container) {
+    if (!container || st.cmd.mode !== "docker") return;
+    const r = await api("/api/commands/defaults", { method: "POST", body: { path: sourcePath(), ssh: sshBody(), source: editing ?? undefined, container } }).catch(() => null);
+    if (!r?.ok || st.cmd.container !== container) return;
+    if (r.db && !st.dbTyped && st.cmd.db !== "all") st.cmd.db = r.db;
+    if (r.user && (!st.cmd.user || st.cmd.user === st.lastDefaultUser)) st.cmd.user = r.user;
+    st.lastDefaultUser = r.user;
+    st.defaultsFor = container;
+    autoName();
+    draw();
+  }
+
+  async function connect() {
+    st.connecting = true;
+    draw();
+    const k = sourcePath();
+    if (st.runOn === "ssh") await loadKey();
+    const r = await api("/api/commands/connect", { method: "POST", body: { path: k, ssh: sshBody(), source: editing ?? undefined } }).catch((e) => ({ ok: false, error: e.message }));
+    Object.assign(st, { conn: r, connFor: k, connecting: false });
+    draw();
+  }
+
+  async function checkAllowed(hooksOnly) {
+    const k = hooksOnly ? JSON.stringify([sourcePath(), hookList()]) : lineKey();
+    if (hooksOnly) Object.assign(st, { hookCheck: "running", hookCheckFor: k });
+    else Object.assign(st, { allowed: "running", allowedFor: k });
+    partial();
+    const body = { path: sourcePath(), ssh: sshBody(), source: editing ?? undefined, run: hookList(), ...(hooksOnly ? { hooks: true } : { dump: spec() }) };
+    const r = await api("/api/commands/check", { method: "POST", body }).catch((e) => ({ ok: false, error: e.message }));
+    if (hooksOnly) st.hookCheck = r;
+    else st.allowed = r;
+    partial();
+  }
+
+  async function runCmdTest() {
+    if (specError()) return;
+    const k = testKey();
+    testAbort = new AbortController();
+    st.testRunning = true;
+    partial();
+    try {
+      const r = await api("/api/commands/test", { method: "POST", body: { path: sourcePath(), ssh: sshBody(), source: editing ?? undefined, command: spec(), password: st.password || undefined }, signal: testAbort.signal });
+      Object.assign(st, { test: r, testFor: k, testAt: Date.now() });
+      if (r.ok && !r.result?.error) st.skipTest = false;
+      // A dump that worked is allowed there: fold the allow card.
+      if (r.ok && !r.result?.error && st.runOn !== "local") Object.assign(st, { allowed: { ok: true, results: [{ what: dumpTargetText(), allowed: true }] }, allowedFor: lineKey() });
+    } catch (e) {
+      if (e.name !== "AbortError") Object.assign(st, { test: { ok: false, error: e.message }, testFor: k, testAt: Date.now() });
+    }
+    st.testRunning = false;
+    testAbort = null;
+    partial();
+  }
+
+  async function onClick(e) {
+    if (!mine(e)) return;
+    const b = e.target.closest("button,[data-copy],[data-copy-line]");
+    if (!b) return;
+    const id = b.id;
+    const d = b.dataset;
+    if (d.copy !== undefined) return copyText(d.copy);
+    if (d.copyLine !== undefined) return copyText(commandLine());
+    if (d.runOn) {
+      st.runOn = d.runOn;
+      if (st.runOn === "ssh") {
+        if (!st.user || st.user === "arca-src") st.user = "arca-src";
+        loadKey();
+      }
+      Object.assign(st, { cont: null, contFor: "" });
+      return draw();
+    }
+    if (d.presetKind) {
+      if (st.cmd.preset === d.presetKind) return;
+      st.cmd.preset = d.presetKind;
+      st.cmd.from = null;
+      autoName();
+      return draw();
+    }
+    if (d.mode) {
+      st.cmd.mode = d.mode;
+      autoName();
+      return draw();
+    }
+    if (d.hookOpt) {
+      const [k, v] = d.hookOpt.split(":");
+      if (k === "before") st.hooks.before.onFail = v;
+      else st.hooks.after.when = v;
+      return draw();
+    }
+    if (d.hookClear) {
+      st.hooks[d.hookClear].command = "";
+      return draw();
+    }
+    switch (id) {
+      case "connect":
+      case "connect-again":
+        return connect();
+      case "run-test":
+        return runCmdTest();
+      case "cancel-test":
+        return testAbort?.abort();
+      case "skip-test":
+        return skipTest();
+      case "edit-command":
+        Object.assign(st.cmd, { from: st.cmd.preset, fromText: commandLine(), command: commandLine(), preset: "custom" });
+        return draw();
+      case "back-preset": {
+        if (st.cmd.command.trim() !== st.cmd.fromText) {
+          const ok = await modal({ title: t("Back to {preset}?", { preset: DUMPS[st.cmd.from].label }), body: h`<p style="margin:0">${t("Your changes to the command are lost: the fields build it again.")}</p>`, actions: [{ label: t("Back to {preset}", { preset: DUMPS[st.cmd.from].label }), kind: "primary", value: true }] });
+          if (!ok) return;
+        }
+        Object.assign(st.cmd, { preset: st.cmd.from, from: null });
+        return draw();
+      }
+      case "show-line":
+        st.showLine = true;
+        return partial();
+      case "check-allow":
+        return checkAllowed(false);
+      case "check-hooks":
+        return checkAllowed(true);
+      case "hooks-toggle":
+        st.hooksOpen = !st.hooksOpen;
+        return draw();
+      case "pw-eye":
+        st.showPw = !st.showPw;
+        return draw();
+      case "pw-clear":
+        st.clearPassword = true;
+        return draw();
+      case "db-all":
+        st.cmd.db = "all";
+        st.dbTyped = false;
+        st.defaultsFor ||= "-";
+        return draw();
+      case "pick-container":
+        st.contTyped = false;
+        return draw();
+    }
+  }
+
+  async function skipTest() {
+    if (testFailed()) {
+      const r = st.test.result?.error ?? st.test.error;
+      const ok = await modal({
+        title: t("Continue without a working test?"),
+        body: h`<p style="margin:0">${t("The last test failed: {error}. Backups of this source will fail the same way until the command works.", { error: r })}</p>`,
+        actions: [{ label: t("Continue anyway"), kind: "secondary", value: true }],
+        cancel: t("Fix the command"),
+      });
+      if (!ok) return;
+    }
+    st.skipTest = true;
+    go(2);
+  }
+
+  function onInput(e) {
+    if (!mine(e)) return;
+    const x = e.target;
+    const v = x.value;
+    const c = st.cmd;
+    const hook = /^f-hook-(before|after)(-t)?$/.exec(x.id);
+    if (hook) {
+      if (hook[2]) st.hooks[hook[1]].timeoutVal = v.trim();
+      else st.hooks[hook[1]].command = v;
+      return partial();
+    }
+    switch (x.id) {
+      case "f-container":
+        c.container = v.trim();
+        break;
+      case "f-db":
+        c.db = v.trim();
+        st.dbTyped = true;
+        break;
+      case "f-dbuser":
+        c.user = v.trim();
+        break;
+      case "f-dbpass":
+        st.password = v;
+        break;
+      case "f-dbfile":
+        c.file = v.trim();
+        break;
+      case "f-command":
+        c.command = v;
+        break;
+      case "f-filename":
+        c.fileName = v;
+        c.fileNameTouched = !!v.trim();
+        break;
+      case "f-timeout":
+        c.timeoutVal = v.trim();
+        break;
+      case "f-minsize":
+        c.minVal = v.trim();
+        break;
+      default:
+        return;
+    }
+    autoName();
+    partial();
+  }
+
+  function onChange(e) {
+    if (!mine(e)) return;
+    const x = e.target;
+    const c = st.cmd;
+    const hook = /^f-hook-(before|after)-u$/.exec(x.id);
+    if (hook) return ((st.hooks[hook[1]].timeoutUnit = x.value), partial());
+    switch (x.id) {
+      case "f-container-sel":
+        if (x.value === "__type") Object.assign(st, { contTyped: true });
+        else {
+          c.container = x.value;
+          autoName();
+          loadDefaults(x.value);
+        }
+        return draw();
+      case "f-db-sel":
+        if (x.value === "__type") Object.assign(st, { dbTyped: true }), (c.db = c.db === "all" ? "" : c.db);
+        else c.db = x.value;
+        return draw();
+      case "f-container":
+        loadDefaults(c.container);
+        return;
+      case "f-timeout-unit":
+        c.timeoutUnit = x.value;
+        return partial();
+      case "f-minsize-unit":
+        c.minUnit = x.value;
+        return partial();
+      case "f-command":
+        return draw(); // warnings under the field
+    }
+  }
+  el.addEventListener("click", onClick);
+  el.addEventListener("input", onInput);
+  el.addEventListener("change", onChange);
 
   function canGo(i) {
     if (i >= 1 && !(st.name && where() && st.repo)) return false;
+    if (isCmd() && i >= 1 && st.runOn === "ssh" && st.conn?.arcaSrc?.state === "old" && st.connFor === sourcePath()) return false;
+    if (isCmd() && i >= 2 && (specError() || !(testOk() || st.skipTest))) return false;
     if (i >= 3 && st.schedMode === "custom" && !st.cron.trim()) return false;
     return true;
   }
 
   function footSummary() {
+    if (isCmd() && st.step === 0) {
+      if (!where()) return h`<span class="muted">${t("Choose where the command runs")}</span>`;
+      if (st.runOn === "ssh" && st.conn?.arcaSrc?.state === "old" && st.connFor === sourcePath()) return h`<span class="mono small">${st.host}</span> · <span class="muted">${t("Database / command needs a newer arca-src there")}</span>`;
+      return st.runOn === "ssh"
+        ? h`${ht("Runs on {host} as {user}, saved to {repo}", { host: h`<span class="mono small">${st.host}</span>`, user: st.user || "root", repo: st.repo })}`
+        : h`${ht("Runs on {host}, saved to {repo}", { host: h`<span class="mono small">${placeName()}</span>`, repo: st.repo })}`;
+    }
+    if (isCmd() && st.step === 1) {
+      const err = specError();
+      if (err) return h`<span class="mono small">${fileName()}</span> · <span class="muted">${err}</span>`;
+      if (st.testRunning) return h`<span class="mono small">${fileName()}</span> · <span class="muted">${t("Testing…")}</span>`;
+      if (testOk()) return h`<span class="mono small">${fileName()}</span> · ${t("{size} per dump", { size: bytes(st.test.result.bytes) })} · ${icon("circle-check")} ${t("tested {ago}", { ago: rel(new Date(st.testAt).toISOString()) })}`;
+      if (testFailed()) return h`<span class="mono small">${fileName()}</span> · <span style="color:var(--danger)">${t("The test failed")}</span>`;
+      if (st.skipTest) return h`<span class="mono small">${fileName()}</span> · <span class="muted">${t("Not tested")}</span>`;
+      return h`<span class="mono small">${fileName()}</span> · <span class="muted">${t("Test the command to continue")}</span>`;
+    }
     if (isInbox() && st.step === 0) return h`${t("Inbox {name} in {repo} · agents upload on demand, no schedule", { name: st.name || "…", repo: st.repo })}`;
     if (st.step === 0) return where() ? h`<span class="mono small">${sourcePath()}</span>` : h`<span class="muted">${t("Choose where the folder lives")}</span>`;
     if (st.step === 1) {
@@ -223,15 +704,16 @@ export async function page(el, params, { session, navigate }) {
 
   function stepWhere() {
     const card = (ty, ic, title, sub) => h`<button type="button" class="card choice ${st.type === ty ? "on" : ""}" data-type="${ty}"><span class="choice-ic">${icon(ic)}</span><span style="flex:1;text-align:left"><b>${title}</b><span class="muted">${sub}</span></span><span class="radio"></span></button>`;
-    const line = key ? `restrict,from="${key.serverAddresses.join(",")}",command="/usr/local/bin/arca-src ${st.rpath || "/path"}" ${key.publicKey}` : "";
+    const line = st.line && st.lineFor === lineKey() ? st.line.line : key ? `restrict,from="${key.serverAddresses.join(",")}",command="/usr/local/bin/arca-src ${st.rpath || "/path"}" ${key.publicKey}` : "";
     return h`
-      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr));margin-bottom:20px">
+      <div class="grid type-cards" style="margin-bottom:20px">
         ${card("local", "server", t("This server"), t("A folder on {host}, the machine Arca runs on.", { host: overview.server.host }))}
         ${card("ssh", "folder-sync", t("Another machine over SSH"), t("A folder on a different machine, read over SSH."))}
         ${card("client", "laptop", t("A client on the machine"), t("The machine runs Arca and sends its own folders. It works behind NAT."))}
         ${card("inbox", "inbox", t("Inbox for agents"), t("Agents upload through MCP"))}
+        ${card("command", "database", t("Database / command"), t("Dump a database or save a command's output"))}
       </div>
-      ${isInbox() ? inboxFields() : h`<div class="grid" style="grid-template-columns:${st.type === "ssh" ? "minmax(0,1fr) minmax(0,1.3fr)" : "1fr"}">
+      ${isInbox() ? inboxFields() : isCmd() ? cmdWhere() : h`<div class="grid" style="grid-template-columns:${st.type === "ssh" ? "minmax(0,1fr) minmax(0,1.3fr)" : "1fr"}">
         <div class="card pad stack">
           <h3 style="margin:0">${t("Connection")}</h3>
           ${st.type === "local"
@@ -251,7 +733,10 @@ export async function page(el, params, { session, navigate }) {
           <label class="check"><input type="checkbox" id="f-forced" ${st.forced ? raw("checked") : ""} /> ${t("Use the read-only forced command (recommended)")}</label>
           ${st.forced
             ? h`<div class="code" style="padding-right:130px">${key ? line : t("Loading the server key…")}${key ? h`<button class="btn secondary sm copy" id="copy-line">${icon("copy")}${t("Copy")}</button>` : ""}</div>
-              <p class="muted small" style="margin:0">${ht("On the machine, install the script from the release archive first: {cmd}.", { cmd: h`<span class="mono">install -m 755 arca-src.sh /usr/local/bin/arca-src</span>` })} <a href="https://github.com/sanyadez/Arca/blob/main/docs/ssh-sources.md" target="_blank" rel="noopener">${t("Step-by-step guide")}</a></p>`
+              ${st.line && st.lineFor === lineKey() && st.line.allows.length > 1 ? allowList(st.line) : ""}
+              <p class="muted small" style="margin:0">${t("On the machine, install arca-src first: this downloads it from this server and checks it.")}</p>
+              ${key?.arcaSrc ? h`<div class="code wrap" style="padding-right:130px">${key.arcaSrc.install}<button class="btn secondary sm copy" data-copy="${key.arcaSrc.install}">${icon("copy")}${t("Copy")}</button></div>` : ""}
+              <p class="muted small" style="margin:0"><a href="https://github.com/sanyadez/Arca/blob/main/docs/ssh-sources.md" target="_blank" rel="noopener">${t("Step-by-step guide")}</a></p>`
             : h`<div class="code" style="padding-right:130px">${key ? key.publicKey : "…"}${key ? h`<button class="btn secondary sm copy" id="copy-line">${icon("copy")}${t("Copy")}</button>` : ""}</div>
               <div class="notice warn">${icon("triangle-alert")}<div>${st.user ? t("Without the forced command, this key can run anything on the machine as {user}.", { user: st.user }) : t("Without the forced command, this key can run anything on the machine as that user.")}</div></div>`}
           <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">${testButton()}</div>
@@ -259,12 +744,60 @@ export async function page(el, params, { session, navigate }) {
       </div>`}`;
   }
 
-  function clientFields() {
+  function cmdWhere() {
+    const p = st.connFor === sourcePath() ? st.conn : null;
+    const old = st.runOn === "ssh" && p?.arcaSrc?.state === "old";
+    const runOn = [["local", "archive", t("This server")], ["ssh", "server", t("SSH host")], ["client", "laptop", t("Client")]];
+    return h`<div class="grid" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);align-items:start">
+      <div class="card pad stack">
+        <h3 style="margin:0">${t("Where the command runs")}</h3>
+        <div class="field"><label>${t("Run on")}</label><div class="seg wide" id="run-on">${runOn.map(([v, ic, l]) => h`<button type="button" data-run-on="${v}" class="${st.runOn === v ? "on" : ""}" ${editing && st.runOn !== v ? raw("disabled") : ""}>${icon(ic)}${l}</button>`)}</div></div>
+        ${st.runOn === "local" ? h`<p class="muted small" style="margin:0">${t("The command runs on {host} as the user of the Arca server.", { host: overview.server.host })}</p>`
+          : st.runOn === "client" ? clientFields(false)
+          : h`<div class="field"><label for="f-host">${t("SSH host")}</label><input class="input big mono" id="f-host" value="${st.host}" placeholder="git.example.lan" spellcheck="false" ${editing ? raw("disabled") : ""} /><span class="hint">${knownHost()}</span></div>
+            <div style="display:grid;grid-template-columns:1fr 110px;gap:12px"><div class="field"><label for="f-user">${t("User")}</label><input class="input big mono" id="f-user" value="${st.user}" spellcheck="false" ${editing ? raw("disabled") : ""} /></div>
+              <div class="field"><label for="f-port">${t("Port")}</label><input class="input big mono" id="f-port" value="${st.port}" inputmode="numeric" ${editing ? raw("disabled") : ""} /></div></div>`}
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="btn secondary" id="connect" ${where() ? "" : "disabled"}>${icon(st.connecting ? "loader-circle" : "plug", st.connecting ? "spin" : "")}${t("Test connection")}</button>
+          ${st.connecting ? h`<span class="muted small">${t("Connecting…")}</span>` : p ? (p.ok ? h`<span class="badge ${old ? "warning" : "ok"}"><span class="dot"></span>${old ? t("Connected · arca-src is too old") : p.arcaSrc ? t("Connected · arca-src {v}", { v: p.arcaSrc.version }) : t("Connected")}</span>` : h`<span class="badge error" title="${p.error}"><span class="dot"></span>${String(p.error).slice(0, 120)}</span>`) : ""}</div>
+        ${st.runOn === "ssh" ? h`<div class="notice info">${icon("info")}<div>${t("This key can only do what {host} allows. The next step gives you the line to add there.", { host: st.host.trim() || t("the host") })}</div></div>
+          ${!old && key?.arcaSrc ? h`<details class="small"><summary class="muted">${t("arca-src is not on the host yet?")}</summary><p class="muted" style="margin:8px 0">${t("Run this there: it downloads arca-src from this server and checks it.")}</p><div class="code wrap" style="padding-right:130px">${key.arcaSrc.install}<button class="btn secondary sm copy" data-copy="${key.arcaSrc.install}">${icon("copy")}${t("Copy")}</button></div></details>` : ""}` : ""}
+      </div>
+      <div class="card pad stack"><h3 style="margin:0">${t("Source")}</h3>
+        <div class="field"><label for="f-name">${t("Name")}</label><input class="input big" id="f-name" value="${st.name}" ${editing ? raw("disabled") : ""} placeholder="gitea-db" /><span class="hint">${editing ? t("The name of a source cannot change.") : t("Letters, digits and dashes. It cannot change later.")}</span></div>
+        <div class="field"><label for="f-repo">${t("Repository")}</label><select class="input big" id="f-repo">${repoOptions()}</select><span class="hint">${repoUse(st.repo)}</span></div>
+      </div>
+    </div>
+    ${old ? h`<div class="notice warn big-notice" style="margin-top:20px">${icon("triangle-alert")}<div class="stack" style="gap:10px;min-width:0;flex:1">
+        <div><b style="font-size:var(--text-lg)">${t("Connected, but arca-src there is too old for dumps")}</b><div>${t("Folder backups from this host keep working. To save dumps, update arca-src: run this on {host}, then test again.", { host: st.host })}</div></div>
+        <div class="code wrap" style="padding-right:130px;background:var(--surface)">${p.arcaSrc.install}<button class="btn secondary sm copy" data-copy="${p.arcaSrc.install}">${icon("copy")}${t("Copy")}</button></div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="btn secondary" id="connect-again">${icon("plug")}${t("Test again")}</button><span class="small">${t("The line in authorized_keys stays as it is.")}</span></div>
+      </div></div>` : ""}`;
+  }
+
+  /** "Already connected for the source gitea." when another source uses this host. */
+  function knownHost() {
+    const host = st.host.trim();
+    if (!host) return t("The machine with the database.");
+    const other = (overview.sources ?? []).find((x) => x.name !== editing && typeof x.path === "string" && new RegExp(`^ssh://(?:[^@/]+@)?${host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?::\\d+)?(/|$)`).test(x.path));
+    return other ? t("Already connected for the source {name}.", { name: other.name }) : t("The machine with the database.");
+  }
+
+  /** "It allows": folders and commands in mono, patterns in words, the source on the right. */
+  function allowList(l) {
+    const what = (a) =>
+      a.kind === "dir" ? h`${icon("folder")}<span class="mono">${a.value}</span>`
+      : a.kind === "run" ? h`${icon("terminal")}<span class="mono">${a.value}</span>`
+      : a.value.startsWith("sqlite:") ? h`${icon("file")}<span>${t("Dumps of {file}", { file: a.value.slice(7) })}</span>`
+      : h`${icon("database")}<span>${t("{kind} dumps of {target}", { kind: a.value.startsWith("postgres:") ? "PostgreSQL" : "MySQL / MariaDB", target: a.value.split(":")[1] === "@host" ? t("the host") : a.value.split(":")[1] })}</span>`;
+    return h`<div><b class="small">${t("It allows")}</b><div class="allow-list">${l.allows.map((a) => h`<div class="allow-row">${what(a)}<span style="flex:1"></span>${a.new ? h`<span class="tag new-tag">${t("new")}</span>` : h`<span class="muted small">${a.source}</span>`}</div>`)}</div></div>`;
+  }
+
+  function clientFields(withPath = true) {
     if (!clients.length) return h`<div class="notice info">${icon("info")}<div>${ht("No machines run a client yet. {link}.", { link: h`<a href="#/clients?new=1">${t("Add a client")}</a>` })}</div></div>`;
     const c = clients.find((x) => x.name === st.client);
     return h`<div class="field"><label for="f-client">${t("Client")}</label><select class="input big" id="f-client" ${editing ? raw("disabled") : ""}>${[...clients, ...(c ? [] : [{ name: st.client }])].map((x) => h`<option value="${x.name}" data-icon="laptop" ${x.host ? h`data-meta="${x.host}"` : ""} ${x.name === st.client ? raw("selected") : ""}>${x.name}</option>`)}</select>
         <span class="hint" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${c ? clientBadge(c) : clientBadge({ known: false })}${c?.host ? h`<span class="mono small">${c.host}</span>` : ""}<a href="#/clients">${t("All clients")}</a></span></div>
-      <div class="field"><label for="f-cpath">${t("Path on the machine")}</label><input class="input big mono" id="f-cpath" value="${st.cpath}" placeholder="/home/me" spellcheck="false" /><span class="hint">${t("Give each client its own repository, so that a compromised machine sees only its own snapshots.")}</span></div>`;
+      ${withPath ? h`<div class="field"><label for="f-cpath">${t("Path on the machine")}</label><input class="input big mono" id="f-cpath" value="${st.cpath}" placeholder="/home/me" spellcheck="false" /><span class="hint">${t("Give each client its own repository, so that a compromised machine sees only its own snapshots.")}</span></div>` : ""}`;
   }
 
   function testButton() {
@@ -295,7 +828,209 @@ export async function page(el, params, { session, navigate }) {
   const dirPattern = (p) => `/${p}/`;
   const isDirExcluded = (p) => !!p && (st.exclude.includes(dirPattern(p)) || st.exclude.includes(`${p.split("/").pop()}/`) || isDirExcluded(parentOf(p)));
 
+  function cmdWhat() {
+    const c = st.cmd;
+    const card = (k) => h`<button type="button" class="card choice ${c.preset === k ? "on" : ""}" data-preset-kind="${k}"><span class="choice-ic">${icon(DUMPS[k].icon)}</span><span style="flex:1;text-align:left"><b>${DUMPS[k].label}</b><span class="muted">${DUMPS[k].sub}</span></span><span class="radio"></span></button>`;
+    return h`<div class="card pad" style="margin-bottom:20px"><h3 style="margin:0 0 14px">${t("What to dump")}</h3><div class="grid preset-cards">${Object.keys(DUMPS).map(card)}</div></div>
+      <div class="grid what-grid">
+        <div class="stack" style="gap:20px;min-width:0">${dumpFields()}${hooksSection()}</div>
+        <div class="stack" style="gap:20px;min-width:0" id="cmd-right">${allowCard()}${testCard()}</div>
+      </div>`;
+  }
+
+  function dumpFields() {
+    const c = st.cmd;
+    const d = DUMPS[c.preset];
+    const where = placeName();
+    const err = specError();
+    const fieldErr = () => (showErr() && err ? h`<span class="hint" style="color:var(--danger)">${err}</span>` : "");
+    let body;
+    if (c.preset === "postgres" || c.preset === "mysql") {
+      const conts = st.contFor === sourcePath() ? st.cont : null;
+      const list = conts?.ok ? conts.containers : [];
+      const fits = list.filter((x) => d.image.test(x.image));
+      const others = list.filter((x) => !d.image.test(x.image));
+      const contField = c.mode === "host" ? ""
+        : !conts?.ok || st.contTyped || !list.length
+          ? h`<div class="field"><label for="f-container">${t("Container")}</label><input class="input big mono" id="f-container" value="${c.container}" placeholder="gitea-db" spellcheck="false" />${conts && !conts.ok ? h`<span class="hint" style="color:var(--warn)">${t("Cannot list containers: type the name")}</span>` : list.length ? h`<span class="hint"><button type="button" class="link-btn" id="pick-container">${t("Pick from the list")}</button></span>` : ""}</div>`
+          : h`<div class="field"><label for="f-container-sel">${t("Container")}</label><select class="input big" id="f-container-sel" data-search="${t("Search containers…")}">
+              <option value="" ${!c.container ? raw("selected") : ""}>${t("Choose…")}</option>
+              ${fits.length ? h`<optgroup label="${d.label}">${fits.map((x) => h`<option value="${x.name}" data-icon="box" data-meta="${x.image}" ${x.name === c.container ? raw("selected") : ""}>${x.name}</option>`)}</optgroup>` : ""}
+              ${others.length ? h`<optgroup label="${t("Other containers")}">${others.map((x) => h`<option value="${x.name}" data-icon="box" data-meta="${x.image}" ${x.name === c.container ? raw("selected") : ""}>${x.name}</option>`)}</optgroup>` : ""}
+              <option value="__type">${t("Type a name…")}</option></select></div>`;
+      const dbField = st.dbTyped || c.db === "" && !st.defaultsFor
+        ? h`<div class="field"><label for="f-db">${t("Database")}</label><input class="input big mono" id="f-db" value="${c.db === "all" ? "" : c.db}" placeholder="gitea" spellcheck="false" /><span class="hint"><button type="button" class="link-btn" id="db-all">${t("All databases")}</button></span></div>`
+        : h`<div class="field"><label for="f-db-sel">${t("Database")}</label><select class="input big mono" id="f-db-sel">
+            ${c.db && c.db !== "all" ? h`<option value="${c.db}" selected>${c.db}</option>` : ""}
+            <option value="all" ${c.db === "all" ? raw("selected") : ""}>${t("All databases")}</option>
+            <option value="__type">${t("Type a name…")}</option></select></div>`;
+      body = h`<div class="seg wide" id="dump-mode">${[["docker", "box", t("In a Docker container")], ["host", "server", t("Installed on the host")]].map(([v, ic, l]) => h`<button type="button" data-mode="${v}" class="${c.mode === v ? "on" : ""}">${icon(ic)}${l}</button>`)}</div>
+        <div class="grid dump-row" style="grid-template-columns:${c.mode === "host" ? "1fr 1fr" : "minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr)"}">
+          ${contField}${dbField}
+          <div class="field"><label for="f-dbuser">${t("User")}</label><input class="input big mono" id="f-dbuser" value="${c.user}" placeholder="${c.preset === "postgres" ? "postgres" : "root"}" spellcheck="false" /></div>
+        </div>
+        <span id="spec-err">${fieldErr()}</span>
+        ${c.mode === "docker" && st.defaultsFor ? h`<span class="hint muted small">${t("Database and User are filled from the container.")}</span>` : ""}
+        <div class="field"><label for="f-dbpass">${t("Password")} <span class="muted">${t("optional")}</span></label>
+          <div class="input-wrap"><input class="input big" id="f-dbpass" type="${st.showPw ? "text" : "password"}" value="${st.password}" autocomplete="new-password" placeholder="${st.passwordSet && !st.clearPassword ? t("Saved. Type to replace it") : c.mode === "docker" ? t("Usually not needed inside the container") : t("Not needed for a local socket")}" /><button type="button" class="suffix icon-btn" id="pw-eye" aria-label="${st.showPw ? t("Hide") : t("Show")}">${icon(st.showPw ? "eye-off" : "eye")}</button></div>
+          <span class="hint">${t("Arca passes it as {var}, never in the command, and does not show it again.", { var: d.pw })}${st.passwordSet && !st.clearPassword && !st.password ? h` <button type="button" class="link-btn" id="pw-clear">${t("Remove the saved password")}</button>` : ""}</span></div>`;
+    } else if (c.preset === "sqlite") {
+      body = h`<div class="field"><label for="f-dbfile">${t("Database file")}</label><input class="input big mono" id="f-dbfile" value="${c.file}" placeholder="/srv/app/data.db" spellcheck="false" /><span id="spec-err">${fieldErr()}</span><span class="hint">${t("Opened read-only: sqlite3 must be installed where the command runs.")}</span></div>`;
+    } else {
+      const warns = customWarnings(c.command);
+      body = h`<div class="field"><label for="f-command">${t("Command")}</label><input class="input big mono" id="f-command" value="${c.command}" placeholder="mongodump --archive" spellcheck="false" />
+          <span class="hint">${err && c.command.trim() ? h`<span style="color:var(--danger)">${err}</span>` : t("One line. What it prints to stdout is saved; stderr is shown when it fails.")}</span></div>
+        ${warns.map((w) => h`<div class="notice warn soft">${icon("triangle-alert")}<div>${w}</div></div>`)}
+        ${c.from ? h`<div><button type="button" class="btn ghost sm" id="back-preset">${icon("chevron-left")}${t("Back to {preset}", { preset: DUMPS[c.from].label })}</button></div>` : ""}`;
+    }
+    return h`<div class="card pad stack">
+      <h3 style="margin:0">${c.preset === "custom" ? t("Command on {host}", { host: where }) : t("{preset} on {host}", { preset: d.label, host: where })}</h3>
+      ${body}
+      ${c.preset !== "custom" ? h`<div class="field"><div style="display:flex;align-items:center;gap:8px"><label style="margin:0">${t("Command")}</label><span class="muted small grow">${t("built from the fields above")}</span><button type="button" class="btn ghost sm" id="edit-command">${icon("pencil")}${t("Edit command")}</button></div>
+        <div class="code wrap" style="padding-right:56px" id="cmd-line">${commandLine()}<button class="btn ghost sm icon copy" data-copy-line aria-label="${t("Copy")}">${icon("copy")}</button></div>
+        <span class="hint">${t("Plain SQL: Arca compresses it and stores only changes.")}</span></div>` : ""}
+      <div class="grid limits-row">
+        <div class="field"><label for="f-filename">${t("File name")}</label><input class="input big mono" id="f-filename" value="${fileName()}" spellcheck="false" /><span class="hint">${t("Keep it the same every day.")}</span></div>
+        <div class="field"><label for="f-timeout">${t("Timeout")}</label><div class="unit-field"><input class="input big mono" id="f-timeout" value="${c.timeoutVal}" inputmode="numeric" /><select class="input big" id="f-timeout-unit" aria-label="${t("Unit")}">${[["min", t("min")], ["h", t("h")]].map(([v, l]) => h`<option value="${v}" ${c.timeoutUnit === v ? raw("selected") : ""}>${l}</option>`)}</select></div></div>
+        <div class="field"><label for="f-minsize">${t("Fail if smaller than")}</label><div class="unit-field"><input class="input big mono" id="f-minsize" value="${c.minVal}" inputmode="decimal" /><select class="input big" id="f-minsize-unit" aria-label="${t("Unit")}">${["KiB", "MiB"].map((v) => h`<option value="${v}" ${c.minUnit === v ? raw("selected") : ""}>${v}</option>`)}</select></div></div>
+      </div>
+    </div>`;
+  }
+
+  function customWarnings(cmd) {
+    const w = [];
+    if (/\b(gzip|zstd|xz|bzip2|lz4)\b|\s-Fc\b|--format[= ]c/.test(cmd)) w.push(t("Compressed output defeats deduplication: every dump is stored in full. Arca compresses the chunks itself."));
+    if (cmd.includes("|")) w.push(t("With a pipe, a failure of the first command can be lost. Arca runs the command with pipefail where bash exists."));
+    return w;
+  }
+
+  /** "1. Allow it": the authorized_keys line (SSH) or the allow lists in client.json (client). */
+  function allowCard() {
+    if (st.runOn === "local") return "";
+    const host = placeName();
+    const target = dumpTargetText();
+    const allowed = st.allowedFor === lineKey() && st.allowed?.ok && st.allowed.results.length && st.allowed.results.every((r) => r.allowed);
+    const denied = st.allowedFor === lineKey() && st.allowed?.ok ? st.allowed.results.filter((r) => !r.allowed) : [];
+    const what = st.cmd.preset === "custom" ? t("{host} allows this command", { host }) : t("Dumps of {target} are allowed", { target: st.cmd.preset === "sqlite" ? st.cmd.file : container() === "@host" ? t("the host") : container() });
+    if (allowed && !st.showLine)
+      return h`<div class="card pad" style="display:flex;align-items:center;gap:10px">${icon("circle-check", "ok-ic")}<span style="flex:1">${what}</span><button type="button" class="btn ghost sm" id="show-line">${icon("chevron-down")}${t("Show line")}</button></div>`;
+    if (st.runOn === "client") {
+      const k = st.cmd.preset === "custom" ? "allowCommands" : "allowDumps";
+      const snippet = `"${k}": [${JSON.stringify(target)}${hookList().length ? `], "allowCommands": [${hookList().map((x) => JSON.stringify(x)).join(", ")}` : ""}]`;
+      return h`<div class="card pad stack"><div><h3 style="margin:0">${t("1. Allow it on {host}", { host })}</h3><div class="muted small">${t("A client runs only the dumps and commands its own config allows.")}</div></div>
+        <div class="small">${ht("Add this to {file} on {host}, then restart arca client:", { file: h`<span class="mono">/etc/arca/client.json</span>`, host })}</div>
+        <div class="code wrap" style="padding-right:56px">${snippet}<button class="btn ghost sm icon copy" data-copy="${snippet}" aria-label="${t("Copy")}">${icon("copy")}</button></div>
+        <span class="hint">${st.cmd.preset === "custom" ? t("The command must match character for character.") : t("Covers any database and user of this container, so changing Database or User does not change the file.")}</span>
+        ${checkRow(denied)}</div>`;
+    }
+    const l = st.lineFor === lineKey() ? st.line : null;
+    return h`<div class="card pad stack"><div><h3 style="margin:0">${t("1. Allow it on {host}", { host })}</h3><div class="muted small">${t("Over SSH Arca can only do what authorized_keys there allows.")}</div></div>
+      <div class="small"><b>${t("Replace the arca-src line with this one")}</b></div>
+      <div class="code" style="padding-right:56px">${l ? l.line : t("Loading…")}${l ? h`<button class="btn ghost sm icon copy" data-copy="${l.line}" aria-label="${t("Copy")}">${icon("copy")}</button>` : ""}</div>
+      ${l ? h`<span class="hint">${ht("In {file} on {host}. sshd uses the first line of a key, so replace the old one.", { file: h`<span class="mono">~${st.user || "root"}/.ssh/authorized_keys</span>`, host })}</span>${allowList(l)}` : ""}
+      ${l && st.cmd.preset !== "custom" && st.cmd.preset !== "sqlite" ? h`<span class="hint">${t("Covers any database and user of this container, so changing Database or User does not change the line.")}</span>` : ""}
+      ${l ? dockerNote(l) : ""}
+      ${checkRow(denied)}</div>`;
+  }
+
+  function dockerNote(l) {
+    if (!l.docker.needed) return "";
+    if (!l.docker.first) return h`<span class="hint">${t("arca-src already has Docker access there.")}</span>`;
+    const cmd = `sudo usermod -aG docker ${st.user || "arca-src"}`;
+    return h`<div class="notice warn soft">${icon("shield")}<div><b>${t("The docker group gives {user} root-level access to this host", { user: st.user || "arca-src" })}</b><div class="small">${t("The line in authorized_keys is what keeps its SSH key to these commands.")}</div></div></div>
+      <div class="code" style="padding-right:56px">${cmd}<button class="btn ghost sm icon copy" data-copy="${cmd}" aria-label="${t("Copy")}">${icon("copy")}</button></div>`;
+  }
+
+  /** Check: asks arca-src or the client whether it allows the commands; runs nothing. */
+  function checkRow(denied) {
+    const fresh = st.allowedFor === lineKey() ? st.allowed : null;
+    return h`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="btn secondary sm" id="check-allow">${icon(fresh === "running" ? "loader-circle" : "shield-check", fresh === "running" ? "spin" : "")}${t("Check")}</button>
+      ${fresh === "running" ? h`<span class="muted small">${t("Asking {host}…", { host: placeName() })}</span>`
+        : !fresh ? h`<span class="muted small">${t("Not checked yet · does not run the commands")}</span>`
+        : !fresh.ok ? h`<span class="small" style="color:var(--danger)">${fresh.error}</span>`
+        : denied.length ? h`<span class="small" style="color:var(--danger)">${t("Does not allow {what}", { what: denied.map((d) => d.what).join(", ") })}</span>`
+        : h`<span class="small" style="color:var(--ok)">${icon("circle-check")} ${t("Allowed")}</span>`}</div>`;
+  }
+
+  function testCard() {
+    const r = st.testFor === testKey() ? st.test : null;
+    const res = r?.result;
+    const n = st.runOn === "local" ? "" : "2. ";
+    let out;
+    if (st.testRunning) out = h`<div class="test-box">${icon("loader-circle", "spin")}<div><b>${t("Running the command…")}</b><div class="muted small">${t("The whole dump runs once; nothing is saved.")}</div></div></div>`;
+    else if (!r) out = h`<div class="test-box">${icon("circle-help")}<div><b>${t("Not tested yet")}</b><div class="muted small">${t("You will see the exit code, the size of the dump and its first lines here.")}</div></div></div>`;
+    else if (!r.ok) out = h`<div class="notice danger">${icon("circle-x")}<div>${r.error}</div></div>`;
+    else {
+      const ok = !res.error;
+      out = h`${ok ? h`<div class="notice ok">${icon("circle-check")}<div>${res.kind ? t("The command works and prints a {kind} dump", { kind: res.kind }) : t("The command works")}</div></div>`
+          : h`<div class="notice danger">${icon("circle-x")}<div><b>${t("Failed: {error}", { error: res.error })}</b>${res.advice ? h`<div>${res.advice}</div>` : ""}</div></div>`}
+        <div class="test-stats"><div><span class="muted small">${t("Exit code")}</span><b class="mono">${res.exitCode ?? "—"}</b></div><div><span class="muted small">${t("Output")}</span><b class="mono">${bytes(res.bytes)}</b></div><div><span class="muted small">${t("Took")}</span><b class="mono">${(res.durationMs / 1000).toFixed(res.durationMs < 10000 ? 1 : 0)}s</b></div></div>
+        ${res.bytes ? h`<div><b class="small">${t("Output")}</b> <span class="muted small">${res.binary ? t("binary · first 64 bytes") : t("first 8 lines of {n}", { n: num(res.lines) })}</span><pre class="code pre">${res.head}</pre></div>` : ""}
+        <div><b class="small">${t("Errors (stderr)")}</b> ${res.stderr ? h`<pre class="code pre">${res.stderr}</pre>` : h`<span class="muted small">${t("none")}</span>`}</div>
+        ${res.complete === true ? h`<div class="small">${icon("circle-check", "ok-ic")} ${t("Complete, ends with:")} <span class="mono">${closingLine()}</span></div>` : ""}`;
+    }
+    return h`<div class="card pad stack"><h3 style="margin:0">${n}${r ? t("Test") : t("Test it")}</h3>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${st.testRunning ? h`<button type="button" class="btn secondary" id="cancel-test">${icon("x")}${t("Cancel")}</button>` : h`<button type="button" class="btn secondary" id="run-test" ${specError() ? "disabled" : ""}>${icon("play")}${r ? t("Test again") : t("Test command")}</button>`}<span class="muted small" style="flex:1;min-width:160px">${t("Runs the whole command once. Nothing is saved.")}</span></div>
+      ${st.test && st.testFor !== testKey() && !st.testRunning ? h`<div class="muted small">${icon("info")} ${t("Command changed, test again")}</div>` : ""}
+      ${out}</div>`;
+  }
+
+  /** Before and after: for every type but an inbox. Empty, the section stays folded. */
+  function hooksSection() {
+    const hw = hookWhere();
+    const set = hookList().length;
+    const head = h`<button type="button" class="hooks-head" id="hooks-toggle" aria-expanded="${st.hooksOpen ? "true" : "false"}">${icon(st.hooksOpen ? "chevron-down" : "chevron-right")}<span><b>${t("Before and after")}</b><span class="muted small">${st.hooksOpen ? (hw === "ssh" ? t("Both commands run on {host} as {user}", { host: placeName(), user: st.user || "root" }) : hw === "client" ? t("Both commands run on {host}", { host: placeName() }) : t("Both commands run on {host}", { host: overview.server.host })) : set ? hookList().join(" · ") : t("Nothing set. Run a command around the backup, for example stop and start a container.")}</span></span></button>`;
+    if (!st.hooksOpen) return h`<div class="card hooks">${head}</div>`;
+    if (hw === "raw") return h`<div class="card hooks">${head}<div class="pad"><div class="notice info">${icon("info")}<div>${t("Before and after commands over SSH need the forced command arca-src: turn it on in Where.")}</div></div></div></div>`;
+    const one = (k) => {
+      const x = st.hooks[k];
+      const seg = k === "before" ? [["stop", t("Stop the backup")], ["continue", t("Continue with a warning")]] : [["always", t("Always")], ["success", t("Only after success")]];
+      const val = k === "before" ? x.onFail : x.when;
+      return h`<div class="stack hook-col"><div style="display:flex;align-items:center;gap:8px">${icon(k === "before" ? "log-in" : "log-out")}<b class="grow">${k === "before" ? t("Before backup") : t("After backup")}</b>${x.command ? h`<button type="button" class="btn ghost sm" data-hook-clear="${k}">${icon("x")}${t("Clear")}</button>` : ""}</div>
+        <div class="grid hook-row"><div class="field"><label for="f-hook-${k}">${t("Command")}</label><input class="input big mono" id="f-hook-${k}" value="${x.command}" placeholder="${k === "before" ? "docker stop app" : "docker start app"}" spellcheck="false" /></div>
+          <div class="field"><label for="f-hook-${k}-t">${t("Timeout")}</label><div class="unit-field"><input class="input big mono" id="f-hook-${k}-t" value="${x.timeoutVal}" inputmode="numeric" /><select class="input big" id="f-hook-${k}-u" aria-label="${t("Unit")}">${[["s", t("s")], ["min", t("min")]].map(([v, l]) => h`<option value="${v}" ${x.timeoutUnit === v ? raw("selected") : ""}>${l}</option>`)}</select></div></div></div>
+        <div class="field"><label>${k === "before" ? t("If it fails") : t("Run it")}</label><div class="seg wide">${seg.map(([v, l]) => h`<button type="button" data-hook-opt="${k}:${v}" class="${val === v ? "on" : ""}">${l}</button>`)}</div>
+          <span class="hint">${k === "before" ? (x.onFail === "stop" ? t("No snapshot is made and the run ends with Error. The After command still runs.") : t("The backup goes on and the run ends with Warning.")) : x.when === "always" ? t("Also runs after a failed or cancelled backup. If it fails, the service may stay stopped: the run ends with Warning and you get an alert.") : t("Runs only when the backup worked.")}</span></div></div>`;
+    };
+    let allow = "";
+    if (set && hw === "ssh") {
+      const l = st.lineFor === lineKey() ? st.line : null;
+      const old = !isCmd() && st.preview?.arcaSrc?.state === "old" && st.previewFor === sourcePath();
+      allow = old
+        ? h`<div class="notice warn">${icon("triangle-alert")}<div class="stack" style="gap:8px;min-width:0;flex:1"><b>${t("arca-src on {host} is too old for commands", { host: placeName() })}</b><div class="code wrap" style="padding-right:56px;background:var(--surface)">${key?.arcaSrc?.install ?? ""}<button class="btn ghost sm icon copy" data-copy="${key?.arcaSrc?.install ?? ""}" aria-label="${t("Copy")}">${icon("copy")}</button></div><div><button type="button" class="btn secondary sm" id="test">${icon("plug")}${t("Test again")}</button></div></div></div>`
+        : isCmd() ? h`<div class="pad-x">${hookCheckRow()}<span class="hint">${t("The line in step 1 allows these commands too.")}</span></div>`
+        : h`<div class="grid hooks-allow">${l?.docker?.first ? h`<div class="stack"><b>${t("1. Give arca-src access to Docker")}</b>${dockerNote(l)}</div>` : ""}
+            <div class="stack"><b>${l?.docker?.first ? t("2. Allow both commands on {host}", { host: placeName() }) : t("Allow the commands on {host}", { host: placeName() })}</b>
+              <div class="code" style="padding-right:56px">${l ? l.line : t("Loading…")}${l ? h`<button class="btn ghost sm icon copy" data-copy="${l.line}" aria-label="${t("Copy")}">${icon("copy")}</button>` : ""}</div>
+              <span class="hint">${ht("Replace the arca-src line in {file}.", { file: h`<span class="mono">~${st.user || "root"}/.ssh/authorized_keys</span>` })}</span>${hookCheckRow()}</div></div>`;
+    } else if (set && hw === "client") {
+      const snippet = `"allowCommands": [${hookList().map((x) => JSON.stringify(x)).join(", ")}]`;
+      allow = h`<div class="stack"><b>${t("Allow the commands on {host}", { host: placeName() })}</b><div class="code wrap" style="padding-right:56px">${snippet}<button class="btn ghost sm icon copy" data-copy="${snippet}" aria-label="${t("Copy")}">${icon("copy")}</button></div><span class="hint">${ht("In {file} on the machine, then restart arca client.", { file: h`<span class="mono">/etc/arca/client.json</span>` })}</span>${hookCheckRow()}</div>`;
+    }
+    return h`<div class="card hooks">${head}
+      <div class="grid hooks-body ${isCmd() ? "narrow" : ""}">${one("before")}${one("after")}</div>
+      <div id="hooks-allow">${allow ? h`<div class="hooks-allow-wrap">${allow}</div>` : ""}</div>
+      <div class="hooks-vars"><b class="small">${t("Variables for your commands")}</b>
+        <span><span class="mono">ARCA_SOURCE</span> <span class="muted small">${t("source name")}</span></span>
+        <span><span class="mono">ARCA_STATUS</span> <span class="muted small">${t("ok, warning, error · After only")}</span></span>
+        <span><span class="mono">ARCA_SNAPSHOT</span> <span class="muted small">${t("id or empty · After only")}</span></span></div>
+    </div>`;
+  }
+
+  function hookCheckRow() {
+    const key2 = JSON.stringify([sourcePath(), hookList()]);
+    const r = st.hookCheckFor === key2 ? st.hookCheck : null;
+    const denied = r?.ok ? r.results.filter((x) => !x.allowed) : [];
+    return h`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="btn secondary sm" id="check-hooks">${icon(r === "running" ? "loader-circle" : "shield-check", r === "running" ? "spin" : "")}${t("Check")}</button>
+      ${r === "running" ? h`<span class="muted small">${t("Asking {host}…", { host: placeName() })}</span>`
+        : !r ? h`<span class="muted small">${t("Not checked yet · does not run the commands")}</span>`
+        : !r.ok ? h`<span class="small" style="color:var(--danger)">${r.error}</span>`
+        : denied.length ? h`<span class="small" style="color:var(--danger)">${t("Does not allow {what}", { what: denied.map((d) => d.what).join(", ") })}</span>`
+        : h`<span class="small" style="color:var(--ok)">${icon("circle-check")} ${tn("{host} allows the command", "{host} allows both commands", r.results.length, { host: placeName() })}</span>`}</div>`;
+  }
+
   function stepWhat() {
+    if (isCmd()) return cmdWhat();
     const p = st.preview && st.previewFor === sourcePath() ? st.preview : null;
     const top = p?.ok ? p.dirs.filter((d) => !d.path.includes("/")) : [];
     return h`<div class="grid" style="grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);align-items:start">
@@ -317,7 +1052,8 @@ export async function page(el, params, { session, navigate }) {
             const on = v.patterns.every((x) => st.exclude.includes(x));
             return h`<button type="button" class="btn secondary preset ${on ? "on" : ""}" data-preset="${k}">${icon(on ? "check" : v.icon)}${v.label}</button>`;
           })}</div></div>
-      </div></div>`;
+      </div></div>
+      <div style="margin-top:20px">${hooksSection()}</div>`;
   }
 
   function dirRow(d, p, depth) {
@@ -397,9 +1133,35 @@ export async function page(el, params, { session, navigate }) {
         ${card(t("Where"), 0, [[t("Name"), h`<b>${st.name}</b>`], [t("Type"), t("Inbox for agents")], [t("Repository"), st.repo], [t("Per upload"), t("{size}, {files}", { size: `${st.maxMiB} MiB`, files: tn("{n} file", "{n} files", Number(st.maxFiles), { n: num(Number(st.maxFiles)) }) })], [t("File types"), allowedExt().length ? h`<span class="mono">${allowedExt().map((x) => `.${x}`).join(" ")}</span>` : t("Any")]])}
         ${card(t("Keep"), 3, [[t("Rules"), ret || t("Keep everything")], [t("Runs"), t("On upload, no schedule")]])}
       </div>`;
+    const hooksRows = [
+      ...(st.hooks.before.command.trim() ? [[t("Before"), h`<span class="mono small">${st.hooks.before.command}</span> <span class="muted small">· ${st.hooks.before.onFail === "stop" ? t("stops the backup if it fails") : t("a warning if it fails")}</span>`]] : []),
+      ...(st.hooks.after.command.trim() ? [[t("After"), h`<span class="mono small">${st.hooks.after.command}</span> <span class="muted small">· ${st.hooks.after.when === "always" ? t("always") : t("only after success")}</span>`]] : []),
+    ];
+    const hooksCard = hooksRows.length ? card(t("Before and after"), 1, hooksRows) : "";
+    if (isCmd()) {
+      const tr = st.testFor === testKey() ? st.test : null;
+      const testState = testOk() ? h`<span style="color:var(--ok)">${icon("circle-check")} ${t("Passed {ago}: {size}", { ago: rel(new Date(st.testAt).toISOString()), size: bytes(tr.result.bytes) })}</span>`
+        : tr ? h`<span style="color:var(--danger)">${t("Last test failed {ago}: {error}", { ago: rel(new Date(st.testAt).toISOString()), error: tr.result?.error ?? tr.error })}</span>`
+        : editing ? h`<span class="muted">${t("Not tested after this edit")}</span>` : h`<span class="muted">${t("Not tested")}</span>`;
+      return h`<div class="grid" style="grid-template-columns:1fr 1fr">
+        ${card(t("Where"), 0, [[t("Name"), h`<b>${st.name}</b>`], [t("Type"), t("Database / command")], [t("Runs on"), h`<span class="mono small">${st.runOn === "ssh" ? sshHost() : placeName()}</span>`], [t("Repository"), st.repo]])}
+        ${card(t("What"), 1, [
+          [t("Dump"), st.cmd.preset === "custom" ? t("Custom command") : DUMPS[st.cmd.preset].label],
+          [t("Command"), h`<span class="mono small">${commandLine()}</span>`],
+          [t("File"), h`<span class="mono small">${fileName()}</span>`],
+          ...(st.cmd.preset === "postgres" || st.cmd.preset === "mysql" ? [[t("Password"), st.password ? t("New, saved on create") : st.passwordSet && !st.clearPassword ? t("Saved") : t("None")]] : []),
+          [t("Limits"), t("{time} · fails below {size}", { time: `${st.cmd.timeoutVal} ${st.cmd.timeoutUnit}`, size: `${st.cmd.minVal} ${st.cmd.minUnit}` })],
+          [t("Test"), testState],
+        ])}
+        ${hooksCard}
+        ${card(t("When"), 2, [[t("Runs"), cronText(schedule())], ...(schedule() ? [["Cron", h`<span class="mono">${schedule()}</span>`]] : [])])}
+        ${card(t("Keep"), 3, [[t("Rules"), ret || t("Keep everything")]])}
+      </div>`;
+    }
     return h`<div class="grid" style="grid-template-columns:1fr 1fr">
       ${card(t("Where"), 0, [[t("Name"), h`<b>${st.name}</b>`], [t("Path"), h`<span class="mono small">${sourcePath()}</span>`], [t("Repository"), st.repo], ...(st.type === "ssh" ? [[t("Forced command"), st.forced ? t("On") : t("Off")]] : [])])}
       ${card(t("What"), 1, [[t("Excludes"), st.exclude.length ? h`<span class="chips-row">${st.exclude.map((x) => h`<span class="tag">${x}</span>`)}</span>` : t("Nothing excluded")]])}
+      ${hooksCard}
       ${card(t("When"), 2, [[t("Runs"), cronText(schedule())], ...(schedule() ? [["Cron", h`<span class="mono">${schedule()}</span>`]] : [])])}
       ${card(t("Keep"), 3, [[t("Rules"), ret || t("Keep everything")]])}
     </div>`;
@@ -424,7 +1186,7 @@ export async function page(el, params, { session, navigate }) {
       }
       autoName();
       draw();
-      if (st.type === "ssh") loadKey();
+      if (overSsh()) loadKey();
     }));
     const input = (id, fn) => $(id)?.addEventListener("input", (e) => {
       fn(e.target.value);
@@ -458,7 +1220,7 @@ export async function page(el, params, { session, navigate }) {
       st.forced = e.target.checked;
       draw();
     });
-    $("#copy-line")?.addEventListener("click", () => copyText(st.forced ? `restrict,from="${key.serverAddresses.join(",")}",command="/usr/local/bin/arca-src ${st.rpath}" ${key.publicKey}` : key.publicKey));
+    $("#copy-line")?.addEventListener("click", () => copyText(st.forced ? (st.line && st.lineFor === lineKey() ? st.line.line : `restrict,from="${key.serverAddresses.join(",")}",command="/usr/local/bin/arca-src ${st.rpath}" ${key.publicKey}`) : key.publicKey));
     $("#test")?.addEventListener("click", runTest);
     // What
     el.querySelectorAll("input[data-dir]").forEach((c) => {
@@ -521,6 +1283,8 @@ export async function page(el, params, { session, navigate }) {
     if (next) next.disabled = !canGo(flow()[pos() + 1]);
     const test = el.querySelector("#test");
     if (test) test.disabled = !where();
+    const conn = el.querySelector("#connect");
+    if (conn) conn.disabled = !where();
   }
 
   async function go(i) {
@@ -528,7 +1292,7 @@ export async function page(el, params, { session, navigate }) {
     st.step = i;
     draw();
     window.scrollTo(0, 0);
-    if (i === 1 && !(st.preview && st.previewFor === sourcePath())) runTest();
+    if (i === 1 && !isCmd() && !(st.preview && st.previewFor === sourcePath())) runTest();
   }
 
   async function loadKey() {
@@ -548,12 +1312,14 @@ export async function page(el, params, { session, navigate }) {
       path: sourcePath(),
       repo: st.repo,
       schedule: schedule() || undefined,
-      exclude: st.exclude,
+      exclude: isCmd() ? undefined : st.exclude,
       retention: st.retention,
       // a new SSH source uses the server's source key; an edited one keeps its own (the server keeps it)
-      ssh: st.type === "ssh" ? { forced: st.forced, identity: editing ? undefined : key?.identity, sshOptions: ["StrictHostKeyChecking=accept-new"] } : undefined,
+      ssh: overSsh() ? { forced: isCmd() || st.forced, identity: editing ? undefined : key?.identity, sshOptions: ["StrictHostKeyChecking=accept-new"] } : undefined,
+      hooks: hookBody(),
+      ...(isCmd() ? { command: spec(), password: st.password || undefined, clearPassword: st.clearPassword || undefined } : {}),
     };
-    if (st.type === "ssh" && !editing && !key) await loadKey(), (body.ssh.identity = key?.identity);
+    if (overSsh() && !editing && !key) await loadKey(), (body.ssh.identity = key?.identity);
     try {
       if (editing) await api(`/api/sources/${encodeURIComponent(editing)}`, { method: "PUT", body });
       else await api("/api/sources", { method: "POST", body });
@@ -612,6 +1378,6 @@ export async function page(el, params, { session, navigate }) {
   }
 
   draw();
-  if (st.type === "ssh") loadKey();
+  if (overSsh()) loadKey();
   if (editing && new URLSearchParams(location.hash.split("?")[1] ?? "").get("remove")) removeSource();
 }

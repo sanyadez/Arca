@@ -201,7 +201,7 @@ export const trigger = (t) => (t ? t.replace(/^(api|mcp):/, "$1: ") : "");
 
 // ── status badges ──
 
-const LABELS = { ok: t("OK"), warning: t("Warning"), error: t("Error"), running: t("Running"), queued: t("Queued"), interrupted: t("Interrupted"), never: t("Never run") };
+const LABELS = { ok: t("OK"), warning: t("Warning"), error: t("Error"), running: t("Running"), queued: t("Queued"), interrupted: t("Interrupted"), never: t("Never run"), failed: t("Failed") };
 
 export function badge(status) {
   const s = status in LABELS ? status : "never";

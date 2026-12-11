@@ -21,6 +21,8 @@ let svc: Service;
 let server: ReturnType<typeof Bun.serve>;
 let base = "";
 let snapId = "";
+let dumpSnap = "";
+let hookRun = 0;
 let browser: Browser;
 
 /** The bare minimum of the DevTools protocol: one page, evaluate, navigate, viewport. */
@@ -94,6 +96,12 @@ beforeAll(async () => {
         "documents-with-a-rather-long-name": { path: join(root, "src"), repo: "main", schedule: "0 3 * * *" },
         broken: { path: join(root, "missing"), repo: "main", schedule: "30 */6 * * *" },
         "agent-reports": { path: "inbox://agent-reports", repo: "main", description: "Reports an agent saves" },
+        "app-dump": {
+          path: "command://local",
+          repo: "main",
+          command: { preset: "custom", command: "seq 1 3000", minBytes: 1 },
+          hooks: { before: { command: "echo stopping app" }, after: { command: "echo 'Bind for 0.0.0.0:3000 failed: port is already allocated' >&2; exit 1" } },
+        },
       },
     },
     root,
@@ -101,11 +109,14 @@ beforeAll(async () => {
   svc = new Service(cfg, () => {}, new RunsDb(":memory:"));
   await svc.runBackup("documents-with-a-rather-long-name", "manual").done;
   await svc.runBackup("broken", "manual").done.catch(() => {});
+  const dump = await svc.runBackup("app-dump", "manual").done;
+  dumpSnap = dump.snapshot!;
+  hookRun = dump.id;
   const handler = makeHandler(svc);
   server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: handler });
   base = `http://127.0.0.1:${server.port}`;
   const snaps: any = await (await handler(new Request(`${base}/api/snapshots`, { headers: { authorization: `Bearer ${ADMIN}` } }))).json();
-  snapId = (snaps.snapshots ?? snaps)[0].id;
+  snapId = (snaps.snapshots ?? snaps).find((x: any) => x.source === "documents-with-a-rather-long-name").id;
   browser = new Browser();
   await browser.open();
   await browser.send("Page.navigate", { url: `${base}/` });
@@ -123,7 +134,7 @@ afterAll(async () => {
 describe.skipIf(!CHROME)("web UI in a browser", () => {
   test("no page scrolls sideways on a 390 px phone", async () => {
     await browser.viewport(390, 844);
-    const pages = ["", "sources", "sources/documents-with-a-rather-long-name", "sources/agent-reports", "sources/new", "snapshots", `snapshots/main/${snapId}`, "runs", "clients", "repositories", "access", "recovery", "settings", "settings/notifications", "more"];
+    const pages = ["", "sources", "sources/documents-with-a-rather-long-name", "sources/agent-reports", "sources/new", "snapshots", `snapshots/main/${snapId}`, "runs", "clients", "repositories", "access", "recovery", "settings", "settings/notifications", "more", `snapshots/main/${dumpSnap}`, `runs/${hookRun}`];
     const wide: string[] = [];
     for (const p of pages) {
       await browser.go(p);
@@ -142,6 +153,39 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(wide).toEqual([]);
     expect(browser.errors).toEqual([]);
   }, 120_000);
+
+  test("the database / command wizard: test a command, no sideways scroll on a phone", async () => {
+    await browser.viewport(390, 844);
+    await browser.go("sources/new");
+    const r = await browser.eval(`(async () => {
+      const w = (ms) => new Promise((r) => setTimeout(r, ms));
+      const q = (s) => document.querySelector(s);
+      const type = (s, v) => { const e = q(s); e.value = v; e.dispatchEvent(new Event("input", { bubbles: true })); };
+      q("[data-type=command]").click();
+      await w(200);
+      type("#f-name", "seq-dump");
+      q("#next").click();
+      await w(300);
+      q("[data-preset-kind=custom]").click();
+      await w(200);
+      type("#f-command", "seq 1 3000");
+      q("#f-minsize").value = "0";
+      q("#f-minsize").dispatchEvent(new Event("input", { bubbles: true }));
+      const nextBefore = q("#next").disabled;
+      q("#run-test").click();
+      for (let i = 0; i < 50 && !q(".test-stats"); i++) await w(100);
+      return { nextBefore, nextAfter: q("#next").disabled, ok: !!q("#cmd-right .notice.ok"), width: document.documentElement.scrollWidth };
+    })()`);
+    expect(r).toEqual({ nextBefore: true, nextAfter: false, ok: true, width: 390 });
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
+
+  test("a run whose After command failed offers to run it again", async () => {
+    await browser.viewport(1440, 900);
+    await browser.go(`runs/${hookRun}`);
+    const r = await browser.eval(`(() => ({ banner: document.querySelector(".after-banner b")?.textContent, steps: document.querySelectorAll(".after-step").length, stages: [...document.querySelectorAll(".stage-top b")].map((b) => b.textContent.trim()) }))()`);
+    expect(r).toEqual({ banner: "After command failed: app-dump may still be stopped", steps: 2, stages: ["Before", "Backup", "After"] });
+  }, 30_000);
 
   test("the ⋯ menu works from the keyboard and gives focus back", async () => {
     await browser.viewport(1440, 900);

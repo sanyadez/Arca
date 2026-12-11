@@ -65,7 +65,15 @@ export async function page(el, { name }, { session, navigate }) {
             ${d.schedule ? h`<dt>Cron</dt><dd class="mono">${d.schedule}</dd><dt>${t("Next run")}</dt><dd class="mono">${when(d.next)}${zoneTag()}</dd>` : ""}
           </dl></div>
           <div class="card pad side-card"><h3>${t("Retention")}</h3>${retention(d)}</div>
-          <div class="card pad side-card"><h3>${t("Excludes")}</h3>${d.exclude.length ? h`<div class="chips-row">${d.exclude.map((x) => h`<span class="tag">${x}</span>`)}</div>` : h`<span class="muted">${t("Nothing is excluded.")}</span>`}</div>
+          ${d.command ? h`<div class="card pad side-card"><h3>${t("Command")}</h3><div class="code wrap" style="padding-right:56px">${d.command.text}<button class="btn ghost sm icon copy" id="copy-cmd" aria-label="${t("Copy")}">${icon("copy")}</button></div>
+            <dl class="kv" style="margin-top:12px"><dt>${t("File")}</dt><dd class="mono small">${d.command.fileName ?? `${d.name}${d.command.preset === "custom" ? ".out" : ".sql"}`}</dd>
+            <dt>${t("Timeout")}</dt><dd class="mono small">${duration(d.command.timeoutSec ?? 3600)}</dd>
+            <dt>${t("Fails below")}</dt><dd class="mono small">${bytes(d.command.minBytes ?? 1024)}</dd>
+            ${d.command.preset === "postgres" || d.command.preset === "mysql" ? h`<dt>${t("Password")}</dt><dd class="small">${d.command.passwordSet ? t("Saved") : t("None")}</dd>` : ""}</dl></div>`
+          : h`<div class="card pad side-card"><h3>${t("Excludes")}</h3>${d.exclude.length ? h`<div class="chips-row">${d.exclude.map((x) => h`<span class="tag">${x}</span>`)}</div>` : h`<span class="muted">${t("Nothing is excluded.")}</span>`}</div>`}
+          ${d.hooks ? h`<div class="card pad side-card"><h3>${t("Before and after")}</h3><dl class="kv">
+            ${d.hooks.before ? h`<dt>${t("Before")}</dt><dd class="mono small" style="word-break:break-all;text-align:left">${d.hooks.before.command}</dd>` : ""}
+            ${d.hooks.after ? h`<dt>${t("After")}</dt><dd class="mono small" style="word-break:break-all;text-align:left">${d.hooks.after.command}</dd>` : ""}</dl></div>` : ""}
           <div class="card pad side-card"><h3>${t("Repository")}</h3>
             <div style="display:flex;align-items:center;gap:6px">${icon("database")}<a href="#/repositories">${d.repoInfo.name}</a></div>
             <div class="path" style="max-width:100%;margin:4px 0 12px">${d.repoInfo.url}</div>
@@ -85,6 +93,7 @@ export async function page(el, { name }, { session, navigate }) {
       </div>`.s;
 
     el.querySelector("#copy-path").onclick = () => copyText(d.path);
+    el.querySelector("#copy-cmd")?.addEventListener("click", () => copyText(d.command.text));
     el.querySelector("#backup").onclick = backupNow;
     el.querySelector("#more").onclick = (e) =>
       menu(e.currentTarget, [

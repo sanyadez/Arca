@@ -11,7 +11,7 @@ import { HttpError } from "./service";
 import type { SourceConf } from "./config";
 import { type CommandPlace, type SshExtra, commandPlace, hookPlace, runnerFor } from "../sources";
 import { sshKey } from "./admin";
-import { type CommandConf, type DumpSpec, SshRunner, checkDumpSpec, commandText, dumpTarget, shWord, testCommand } from "../sources/command";
+import { type CommandConf, type DumpSpec, type Runner, SshRunner, checkDumpSpec, commandText, dumpTarget, shWord, testCommand } from "../sources/command";
 
 const arcaSrcText: string = (arcaSrcM as any).default ?? arcaSrcM;
 export const arcaSrc = { text: arcaSrcText, sha256: createHash("sha256").update(arcaSrcText).digest("hex"), version: /^VERSION=(\d+)/m.exec(arcaSrcText)?.[1] ?? "" };
@@ -41,6 +41,13 @@ async function withIdentity(svc: Service, ssh: SshExtra, source?: string): Promi
   return { ...ssh, identity: ssh.identity ?? old ?? (await sshKey(svc)).identity };
 }
 
+/** The wizard's runner: on an SSH host always over a new connection, so a just-replaced line counts. */
+async function wizardRunner(svc: Service, place: CommandPlace, ssh: SshExtra, source?: string): Promise<Runner> {
+  const r = runnerFor(place, await withIdentity(svc, ssh, source));
+  if (r instanceof SshRunner) await r.fresh();
+  return r;
+}
+
 function commandFromBody(c: any): CommandConf {
   if (!c || typeof c !== "object") throw new HttpError(400, "command is required");
   const out: CommandConf = { preset: c.preset };
@@ -68,7 +75,7 @@ export async function connect(svc: Service, b: any, origin: string) {
     const c = svc.clients.state(place.client);
     return { ok: c.online, where: place.client, ...(c.online ? {} : { error: `${place.client} is offline` }) };
   }
-  const r = new SshRunner({ user: place.user, host: place.host, port: place.port, ...(await withIdentity(svc, ssh, b.source)) }, ssh.sshCommand);
+  const r = (await wizardRunner(svc, place, ssh, b.source)) as SshRunner;
   const v = await r.version();
   if (v.state === "error") return { ok: false, error: v.error };
   if (v.state === "old") return { ok: true, where: place.host, arcaSrc: { state: "old", install: installCommand(origin) } };
@@ -85,7 +92,7 @@ export async function test(svc: Service, b: any, signal: AbortSignal) {
     return { ok: true, command: commandText(c), result: a.result };
   }
   const password = typeof b.password === "string" && b.password ? b.password : await savedPassword(svc, b.source);
-  const runner = runnerFor(place, await withIdentity(svc, ssh, b.source));
+  const runner = await wizardRunner(svc, place, ssh, b.source);
   try {
     const result = await testCommand(runner, c, password, signal);
     return { ok: true, command: commandText(c, { password: !!password }), result };
@@ -99,7 +106,7 @@ export async function containers(svc: Service, b: any) {
   const { place, ssh } = draftPlace(b);
   try {
     if (place.kind === "client") return { ok: true, containers: (await svc.clients.ask(place.client, { kind: "containers" }, "list containers")).containers };
-    return { ok: true, containers: await runnerFor(place, await withIdentity(svc, ssh, b.source)).containers() };
+    return { ok: true, containers: await (await wizardRunner(svc, place, ssh, b.source)).containers() };
   } catch (e: any) {
     return { ok: false, error: e?.message ?? String(e) };
   }
@@ -136,7 +143,7 @@ export async function check(svc: Service, b: any) {
         results.push({ what: label(i), allowed: !!a.allowed, reason: a.reason ?? "" });
       }
     } else {
-      const r = new SshRunner({ user: place.user, host: place.host, port: place.port, ...(await withIdentity(svc, ssh, b.source)) }, ssh.sshCommand);
+      const r = (await wizardRunner(svc, place, ssh, b.source)) as SshRunner;
       for (const i of items) {
         const what = "dump" in i && i.dump.preset === "custom" ? { run: i.dump.command! } : i;
         results.push({ what: label(i), ...(await r.check(what)) });
@@ -189,7 +196,9 @@ export async function authorizedLine(svc: Service, b: any) {
     }
     if (hostKey(p) === key) allows.push(...allowsOf(name, s));
   }
-  const old = new Set(allows.map((a) => `${a.kind}\0${a.value}`));
+  // "new": not allowed yet by the line as the saved sources make it (the source being edited counts as saved).
+  const saved = self && svc.cfg.sources[self] ? allowsOf(self, svc.cfg.sources[self]!) : [];
+  const old = new Set([...allows, ...saved].map((a) => `${a.kind}\0${a.value}`));
   const draft: Pick<SourceConf, "path" | "command" | "hooks"> = { path: b.path.trim() };
   if (b.command) draft.command = commandFromBody(b.command);
   if (b.hooks && typeof b.hooks === "object") {

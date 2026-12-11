@@ -20,7 +20,7 @@
  * `-e PGPASSWORD` without a value and takes it from its own environment); over SSH it is the first line of stdin.
  */
 import type { ByteReader, ListResult, ReadItem, Source } from "../core/source";
-import { type SshConn, sshOptionArgs, sshTarget } from "../ssh";
+import { type SshConn, sshCloseMaster, sshOptionArgs, sshTarget } from "../ssh";
 
 export type Preset = "postgres" | "mysql" | "sqlite" | "custom";
 export const PRESETS: Preset[] = ["postgres", "mysql", "sqlite", "custom"];
@@ -333,6 +333,14 @@ export class SshRunner implements Runner {
     // No AcceptEnv needed: the variables go on stdin, and arca-src takes only ARCA_* with plain values.
     const lines = Object.entries(env).filter(([k, v]) => ENV_KEYS.includes(k) && ENV_VALUE_RE.test(v)).map(([k, v]) => `${k}=${v}\n`).join("");
     return wrap(await this.spawn(`arca-src run ${b64url(command)}`, lines));
+  }
+
+  /**
+   * Drop the shared background connection: sshd applies the key's options (the forced command) when a
+   * connection is made, so after a change of authorized_keys only a new connection sees the new line.
+   */
+  async fresh() {
+    if (!this.sshCommand) await sshCloseMaster(this.conn);
   }
 
   /** stdout of a short request; a refusal throws with arca-src's own reason. */

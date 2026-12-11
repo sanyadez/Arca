@@ -19,8 +19,10 @@ export async function page(el, { id }, { session }) {
       <div><h1 id="h1"></h1><div class="sub" id="sub"></div></div>
       <div class="actions" id="actions"></div>
     </div>
+    <div id="banner"></div>
     <div class="side-grid">
       <div>
+        <div id="stages"></div>
         <div class="card" id="main"></div>
         <div id="errors"></div>
         <div class="section-row" style="margin-top:28px"><h2 class="section" style="margin:0">${t("Log")} <span class="muted" id="log-state"></span></h2>
@@ -166,6 +168,7 @@ export async function page(el, { id }, { session }) {
       [t("Repository"), h`<span>${r.repo}</span>`],
       [t("Run"), h`<span class="mono small">#${r.id}</span>`],
       r.snapshot && [t("Snapshot"), h`<span class="mono small">${r.snapshot.slice(0, 8)}</span>`],
+      src?.command && [t("Command"), h`<span class="mono small" style="word-break:break-all">${src.command.text}</span>`],
       src && [t("Retention"), src.retention ? h`<span>${badge("ok")}</span>` : h`<span class="muted">${t("Off")}</span>`],
     ].filter(Boolean);
     const ret = src?.retention ? Object.entries(src.retention).map(([k, v]) => `${k} ${v}`).join(", ") : "";
@@ -174,7 +177,75 @@ export async function page(el, { id }, { session }) {
       ${ret ? h`<p class="muted small" style="margin:14px 0 0">${t("After the snapshot, retention keeps: {rules}.", { rules: ret })}</p>` : ""}`.s;
   }
 
+  /** Before → Backup → After, each with its time, exit code and the end of its output. */
+  function drawStages() {
+    const stages = state.run.details?.stages ?? [];
+    const box = $("#stages");
+    if (!stages.length || live()) return (box.innerHTML = "");
+    const label = { before: t("Before"), backup: t("Backup"), after: t("After") };
+    const where = src?.path?.startsWith("ssh://") ? src.path.replace(/^ssh:\/\/(?:[^@/]+@)?([^/:]+).*$/, "$1") : null;
+    box.innerHTML = h`<div class="card stages-card" style="margin-bottom:20px"><div class="card-head" style="font-weight:400"><div><b style="font-weight:600;display:block">${t("Stages")}</b><span class="muted small">${where ? t("In the order they ran on {host}", { host: where }) : t("In the order they ran")}</span></div></div>
+      ${stages.map((x) => {
+        const ok = x.status === "ok";
+        const bad = x.status === "error";
+        return h`<div class="stage-row">
+          <span class="stage-ic ${ok ? "ok" : bad ? "bad" : "warn"}">${icon(ok ? "check" : bad ? "x" : "triangle-alert")}</span>
+          <div class="stage-body">
+            <div class="stage-top"><b>${label[x.stage] ?? x.stage}${x.retry ? h` <span class="muted small">${t("run again")}</span>` : ""}</b>${badge(ok ? "ok" : bad ? (x.stage === "backup" ? "error" : "failed") : x.status)}
+              <span class="grow"></span><span class="mono small muted">${clock(x.startedAt)}:${new Date(x.startedAt).getSeconds().toString().padStart(2, "0")}</span><span class="mono small" style="min-width:44px;text-align:right">${duration(Math.max(1, Math.round(x.durationMs / 1000)))}</span></div>
+            ${x.command ? h`<div class="stage-cmd"><span class="mono small"><span class="muted">$</span> ${x.command}</span><span class="small ${x.exitCode ? "bad-text" : "muted"}">${x.timedOut ? t("timed out") : x.exitCode === null || x.exitCode === undefined ? "" : t("exit code {n}", { n: x.exitCode })}</span></div>` : ""}
+            ${x.stage === "backup" ? h`<div class="small">${x.error ?? (state.run.details?.afterFailed ? String(state.run.summary ?? "").split(" · ").slice(1).join(" · ") : state.run.summary) ?? ""}</div>` : x.output ? h`<pre class="code pre">${x.output}</pre>` : x.error ? h`<div class="small bad-text">${x.error}</div>` : ""}
+          </div></div>`;
+      })}</div>`.s;
+  }
+
+  /** After failed, the snapshot is saved: the service may still be down. Steps, and Run After command again. */
+  let retry = null;
+  function drawBanner() {
+    const d = state.run.details ?? {};
+    const box = $("#banner");
+    if (!d.afterFailed || live()) return (box.innerHTML = "");
+    const stages = d.stages ?? [];
+    const after = stages.filter((x) => x.stage === "after").at(-1);
+    const before = stages.find((x) => x.stage === "before");
+    if (d.afterRecovered && after?.status === "ok")
+      return (box.innerHTML = h`<div class="notice ok" style="margin-bottom:20px">${icon("circle-check")}<div>${t("The After command worked when run again at {time}. The run stays a warning in the history.", { time: clock(d.afterRecovered) })}</div></div>`.s);
+    const out = `${after?.output ?? ""}\n${after?.error ?? ""}`;
+    const port = /(?:port|:)(\d{2,5})\b[^\n]*(?:already allocated|already in use)|(?:already allocated|already in use)[^\n]*?:(\d{2,5})\b/i.exec(out);
+    const steps = [
+      ...(port ? [[t("Free port {port}. See what holds it:", { port: port[1] ?? port[2] }), `docker ps --filter publish=${port[1] ?? port[2]}`]] : []),
+      [d.hasBefore ? t("Start {source} again:", { source: state.run.source }) : t("Run the After command:"), after?.command ?? ""],
+    ];
+    const sinceMin = before ? Math.round((Date.now() - Date.parse(before.startedAt)) / 1000) : 0;
+    const client = src?.path?.startsWith("client://");
+    box.innerHTML = h`<div class="notice warn big-notice after-banner" style="margin-bottom:20px">${icon("triangle-alert")}<div class="stack" style="gap:12px;min-width:0;flex:1">
+      <div><b style="font-size:var(--text-lg)">${d.hasBefore ? t("After command failed: {source} may still be stopped", { source: state.run.source }) : t("After command failed: {source}", { source: state.run.source })}</b>
+        <div>${before ? t("Stopped since {time}, {ago}. The backup itself is saved.", { time: clock(before.startedAt), ago: duration(sinceMin) }) : t("The backup itself is saved.")}</div></div>
+      ${steps.map(([l, cmd], i) => h`<div class="after-step"><span>${steps.length > 1 ? `${i + 1}. ` : ""}${l}</span><div class="code wrap" style="padding-right:56px;background:var(--surface)">${cmd}<button class="btn ghost sm icon copy" data-copy="${cmd}" aria-label="${t("Copy")}">${icon("copy")}</button></div>
+        ${i === steps.length - 1 && can(session, "admin") && !client ? h`<button class="btn primary" id="after-again" ${retry === "running" ? "disabled" : ""}>${icon(retry === "running" ? "loader-circle" : "rotate-cw", retry === "running" ? "spin" : "")}${t("Run After command again")}</button>` : ""}</div>`)}
+      ${retry === "running" ? h`<div class="small muted">${t("Running the After command…")}</div>`
+        : retry?.error && !retry.stage ? h`<div class="small">${t("Arca could not reach the machine: {error}. Run the command there by hand.", { error: retry.error })}</div>`
+        : retry?.status === "error" ? h`<div class="small"><b>${t("It failed again:")}</b><pre class="code pre" style="background:var(--surface)">${retry.output || retry.error}</pre></div>` : ""}
+      ${client ? h`<div class="small muted">${t("The After command of a client source runs on the client: run it there.")}</div>` : ""}
+    </div></div>`.s;
+    box.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = () => copyText(b.dataset.copy)));
+    $("#after-again")?.addEventListener("click", async () => {
+      retry = "running";
+      drawBanner();
+      try {
+        retry = await api(`/api/runs/${state.run.id}/after`, { method: "POST" });
+      } catch (e) {
+        retry = { error: e.message };
+      }
+      const full = await api(`/api/runs/${id}`).catch(() => null);
+      if (full) state.run = full;
+      drawAll();
+    });
+  }
+
   function drawAll() {
+    drawBanner();
+    drawStages();
     drawHead();
     drawMain();
     drawErrors();

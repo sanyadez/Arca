@@ -1,5 +1,5 @@
 // Snapshot browser: folder tree, files with new/changed marks against the parent snapshot, restore.
-import { api, bytes, can, clock, duration, h, ht, icon, modal, modeString, num, raw, stamp, t, tn, toast, toastError } from "../lib.js";
+import { api, bytes, can, clock, copyText, duration, h, ht, icon, modal, modeString, num, raw, stamp, t, tn, toast, toastError, trigger } from "../lib.js";
 
 const PAGE = 200;
 
@@ -13,6 +13,7 @@ export async function page(el, { repo, id }, { session, navigate }) {
   const expanded = new Set([""]);
   const treeCache = new Map(); // path → items (dirs only) of that folder
   const st = snap.stats ?? {};
+  if (snap.made && st.files === 1) return dumpPage();
 
   el.innerHTML = h`
     <div class="crumbs"><a href="#/snapshots">${t("Snapshots")}</a>${icon("chevron-right")}<a href="#/sources/${encodeURIComponent(snap.source)}">${snap.source}</a>${icon("chevron-right")}<span class="cur mono">${snap.id.slice(0, 8)}</span></div>
@@ -230,8 +231,114 @@ export async function page(el, { repo, id }, { session, navigate }) {
     }
   }
 
+  /** A snapshot of a database / command source: one file, how it was made and how to load it back. */
+  async function dumpPage() {
+    const [list, history] = await Promise.all([
+      api(`/api/repos/${encodeURIComponent(repo)}/snapshots/${encodeURIComponent(snap.id)}/browse?path=&limit=5`),
+      api(`/api/snapshots?repo=${encodeURIComponent(repo)}&source=${encodeURIComponent(snap.source)}`).catch(() => []),
+    ]);
+    const file = list.items.find((i) => i.type === "file") ?? list.items[0];
+    const res = snap.made.run?.command ?? null;
+    const c = snap.made.command;
+    const host = (snap.made.path ?? "").startsWith("ssh://") ? snap.made.path.replace(/^ssh:\/\/(?:([^@/]+)@)?([^/:]+).*$/, "$2") : snap.host;
+    const hostUser = (snap.made.path ?? "").match(/^ssh:\/\/([^@/]+)@/)?.[1];
+    const prevBytes = snap.parentInfo?.bytes ?? null;
+    const name = file?.name ?? "dump";
+    const sorted = history.filter((x) => x.stats).sort((a, b) => b.time.localeCompare(a.time));
+    const idx = sorted.findIndex((x) => x.id === snap.id);
+    const last5 = sorted.slice(Math.max(0, idx), Math.max(0, idx) + 5);
+    const loads = loadBack(c, name, res);
+    el.innerHTML = h`
+      <div class="crumbs"><a href="#/snapshots">${t("Snapshots")}</a>${icon("chevron-right")}<a href="#/sources/${encodeURIComponent(snap.source)}">${snap.source}</a>${icon("chevron-right")}<span class="cur mono">${snap.id.slice(0, 8)}</span></div>
+      <div class="page-head">
+        <div><h1>${ht("Snapshot {id}", { id: h`<span class="mono" style="font-weight:600">${snap.id.slice(0, 8)}</span>` })} <span class="tag">${icon("database")}${c?.preset === "custom" ? t("Command") : t("Database")}</span></h1>
+          <div class="meta-line"><span class="mono">${stamp(Date.parse(snap.time))}</span>·<span>${t("from {host}", { host })}</span>·<span>${t("kept in {repo}", { repo })}</span></div></div>
+        <div class="actions">
+          <button class="btn secondary" id="restore-file" ${can(session, "restore") ? "" : "disabled"}>${icon("history")}${t("Restore…")}</button>
+          <button class="btn primary" id="download" ${can(session, "restore") ? "" : "disabled"}>${icon("download")}${t("Download")}</button>
+        </div>
+      </div>
+      <div class="side-grid dump-grid">
+        <div class="stack" style="gap:20px;min-width:0">
+          <div class="card pad stack">
+            <div style="display:flex;gap:14px;align-items:center"><span class="choice-ic">${icon("file-code")}</span><div style="min-width:0"><b class="mono" style="font-size:var(--text-lg)">${name}</b><div class="muted small">${res?.lines ? t("The only file in this snapshot · {n} lines", { n: num(res.lines) }) : t("The only file in this snapshot")}</div></div></div>
+            <div class="dump-stats">
+              <div><span class="muted small">${t("Size")}</span><b class="mono">${bytes(st.bytes ?? file?.size ?? 0)}</b><span class="muted small">${res?.kind ? t("of plain SQL") : res?.binary ? t("binary") : ""}</span></div>
+              <div><span class="muted small">${t("Since previous")}</span><b class="mono">${prevBytes === null ? "—" : bytes((st.bytes ?? 0) - prevBytes, { plus: true })}</b><span class="muted small">${prevBytes === null ? t("first dump") : t("{size} before", { size: bytes(prevBytes) })}</span></div>
+              <div><span class="muted small">${t("Added to {repo}", { repo })}</span><b class="mono">${bytes(st.newBytes ?? 0)}</b><span class="muted small">${t("new data")}</span></div>
+              <div><span class="muted small">${t("Exit code")}</span><b class="mono">${res?.exitCode ?? "—"}</b><span class="muted small">${res ? (res.stderr ? t("something on stderr") : t("nothing on stderr")) : ""}</span></div>
+            </div>
+            ${res?.complete ? h`<div class="small" style="border-top:1px solid var(--border);padding-top:12px">${icon("circle-check", "ok-ic")} ${t("Complete, ends with:")} <span class="mono">${closing(c)}</span></div>` : ""}
+            ${res?.stderr ? h`<div><b class="small">${t("Errors (stderr)")}</b><pre class="code pre">${res.stderr}</pre></div>` : ""}
+          </div>
+          ${res?.head ? h`<div class="card"><div class="card-head" style="font-weight:400"><div><b style="font-weight:600;display:block">${t("Preview")}</b><span class="muted small">${res.binary ? t("Binary output · first 64 bytes") : t("First lines of {n}", { n: num(res.lines) })}</span></div><button class="btn ghost sm" data-copy="${res.head}">${icon("copy")}${t("Copy")}</button></div>
+            <pre class="dump-preview">${res.binary ? res.head : res.head.split("\n").map((l, i) => h`<span class="ln">${i + 1}</span>${l}\n`)}</pre></div>` : ""}
+        </div>
+        <div class="stack" style="gap:20px;min-width:0">
+          ${loads ? h`<div class="card pad stack"><div><h3 style="margin:0">${t("Load it back")}</h3><div class="muted small">${host !== snap.host || (snap.made.path ?? "").startsWith("ssh://") ? t("Download {file}, copy it to {host}, then run this there.", { file: name, host }) : t("Download {file}, then run this where the database is.", { file: name })}</div></div>
+            <div class="notice warn">${icon("triangle-alert")}<div>${t("Load it into an empty database. The dump does not delete anything first, so in a database with data it fails halfway or mixes old and new rows.")}</div></div>
+            ${loads.map(([label, cmds]) => h`<div class="stack" style="gap:8px"><b class="small">${label}</b>${cmds.map((cmd) => h`<div class="code wrap" style="padding-right:56px">${cmd}<button class="btn ghost sm icon copy" data-copy="${cmd}" aria-label="${t("Copy")}">${icon("copy")}</button></div>`)}</div>`)}</div>` : ""}
+          ${last5.length > 1 ? h`<div class="card pad"><h3 style="margin:0">${t("Size of the last {n} dumps", { n: last5.length })}</h3><div class="muted small">${t("A sudden drop often means the dump lost something.")}</div>
+            <div class="dump-sizes">${last5.map((x, i) => {
+              const prev = last5[i + 1]?.stats?.bytes;
+              const d = prev === undefined ? null : x.stats.bytes - prev;
+              return h`<a class="dump-size ${x.id === snap.id ? "cur" : ""}" href="#/snapshots/${encodeURIComponent(repo)}/${x.id}"><span class="mono">${stamp(Date.parse(x.time))}</span><span class="mono right">${bytes(x.stats.bytes)}</span><span class="mono muted right ${d !== null && prev && d < -prev * 0.2 ? "bad-text" : ""}">${d === null ? "" : bytes(d, { plus: true })}</span></a>`;
+            })}</div></div>` : ""}
+          <div class="card pad stack"><h3 style="margin:0">${t("How it was made")}</h3>
+            ${c ? h`<div><span class="muted small">${t("Command")}</span><div class="code wrap" style="padding-right:56px;margin-top:6px">${c.text}<button class="btn ghost sm icon copy" data-copy="${c.text}" aria-label="${t("Copy")}">${icon("copy")}</button></div></div>` : ""}
+            <dl class="kv" style="grid-template-columns:110px 1fr">
+              <dt>${t("Host")}</dt><dd style="text-align:left">${hostUser ? t("{host}, as {user}", { host, user: hostUser }) : host}</dd>
+              ${res ? h`<dt>${t("Took")}</dt><dd style="text-align:left">${duration(Math.max(1, Math.round(res.durationMs / 1000)))}</dd>` : ""}
+              ${snap.made.run ? h`<dt>${t("Started by")}</dt><dd style="text-align:left">${trigger(snap.made.run.trigger)}, <a href="#/runs/${snap.made.run.id}">${t("run #{id}", { id: snap.made.run.id })}</a></dd>` : ""}
+            </dl></div>
+        </div>
+      </div>`.s;
+    el.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = () => copyText(b.dataset.copy)));
+    el.querySelector("#restore-file").onclick = () => {
+      if (file) selected.set(file.name, file);
+      restoreDialog(file ? [file.name] : []);
+    };
+    el.querySelector("#download").onclick = async () => {
+      try {
+        const r = await api(`/api/repos/${encodeURIComponent(repo)}/snapshots/${encodeURIComponent(snap.id)}/download`, { method: "POST", body: { path: name, raw: true } });
+        const a = document.createElement("a");
+        a.href = r.url;
+        a.download = r.filename;
+        document.body.append(a);
+        a.click();
+        a.remove();
+      } catch (e) {
+        toastError(e);
+      }
+    };
+  }
+
   await openFolder(path);
   if (qs.get("restore") === "all") restoreDialog([]);
+}
+
+const closing = (c) => (c?.preset === "postgres" ? (c.db === "all" ? "-- PostgreSQL database cluster dump complete" : "-- PostgreSQL database dump complete") : c?.preset === "mysql" ? "-- Dump completed" : c?.preset === "sqlite" ? "COMMIT;" : "");
+
+/** "Load it back" commands by preset: always ON_ERROR_STOP for psql, else it goes on after an error. */
+function loadBack(c, file, res) {
+  if (!c || c.preset === "custom") return null;
+  const q = (s) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+  const f = q(file);
+  const dock = (i) => (c.container && c.container !== "@host" ? `docker exec ${i ? "-i " : ""}${c.container} ` : "");
+  if (c.preset === "sqlite") return [[t("Into a new database file"), [`sqlite3 new.db < ${f}`]]];
+  if (c.preset === "postgres") {
+    if (c.db === "all") return [[t("Into a new, empty cluster"), [`${dock(true)}psql -v ON_ERROR_STOP=1 -U ${c.user} -d postgres < ${f}`]]];
+    return [
+      [t("Into an empty database {db}", { db: c.db }), [`${dock(true)}psql -v ON_ERROR_STOP=1 -U ${c.user} -d ${c.db} < ${f}`]],
+      [t("Or look at it next to the live one"), [`${dock(false)}createdb -U ${c.user} ${c.db}_check`, `${dock(true)}psql -v ON_ERROR_STOP=1 -U ${c.user} -d ${c.db}_check < ${f}`]],
+    ];
+  }
+  const cli = /MariaDB dump/.test(res?.head ?? "") || !/MySQL dump/.test(res?.head ?? "") ? "mariadb" : "mysql";
+  if (c.db === "all") return [[t("Into a new, empty server"), [`${dock(true)}${cli} -u ${c.user} < ${f}`]]];
+  return [
+    [t("Into an empty database {db}", { db: c.db }), [`${dock(true)}${cli} -u ${c.user} ${c.db} < ${f}`]],
+    [t("Or look at it next to the live one"), [`${dock(false)}${cli} -u ${c.user} -e 'CREATE DATABASE ${c.db}_check'`, `${dock(true)}${cli} -u ${c.user} ${c.db}_check < ${f}`]],
+  ];
 }
 
 export { clock };

@@ -37,10 +37,12 @@ export async function page(el, _params, { session, navigate }) {
     }
   }
 
-  const isSsh = (s) => s.path.startsWith("ssh://");
-  const isClient = (s) => s.path.startsWith("client://");
+  const isDb = (s) => !!s.command;
+  const isSsh = (s) => s.path.startsWith("ssh://") && !isDb(s);
+  const isClient = (s) => s.path.startsWith("client://") && !isDb(s);
   const isInbox = (s) => s.path.startsWith("inbox://");
-  const isLocal = (s) => !isSsh(s) && !isClient(s) && !isInbox(s);
+  const isLocal = (s) => !isSsh(s) && !isClient(s) && !isInbox(s) && !isDb(s);
+  const DB_LABEL = { postgres: "PostgreSQL", mysql: "MySQL / MariaDB", sqlite: "SQLite", custom: t("Command") };
   const failing = (s) => s.status === "error" || s.status === "warning";
   const running = (s) => s.status === "running" || s.status === "queued";
 
@@ -49,14 +51,14 @@ export async function page(el, _params, { session, navigate }) {
     const all = data.sources;
     const inboxes = all.filter(isInbox).length;
     el.querySelector("#sub").textContent = [tn("{n} source", "{n} sources", all.length), tn("{n} repository", "{n} repositories", data.repos.length), ...(inboxes ? [tn("{n} inbox for agents", "{n} inboxes for agents", inboxes)] : []), ...(zoneNote() ? [t("times in {zone}", { zone: zoneNote() })] : [])].join(" · ");
-    const counts = { all: all.length, failing: all.filter(failing).length, running: all.filter(running).length, local: all.filter(isLocal).length, ssh: all.filter(isSsh).length, client: all.filter(isClient).length, inbox: inboxes };
-    el.querySelector("#chips").innerHTML = [["all", t("All")], ["failing", t("Failing")], ["running", t("Running")], ["local", t("Local")], ["ssh", "SSH"], ["client", t("Clients")], ...(inboxes ? [["inbox", t("Inbox"), "inbox"]] : [])]
+    const counts = { all: all.length, failing: all.filter(failing).length, running: all.filter(running).length, local: all.filter(isLocal).length, ssh: all.filter(isSsh).length, client: all.filter(isClient).length, inbox: inboxes, db: all.filter(isDb).length };
+    el.querySelector("#chips").innerHTML = [["all", t("All")], ["failing", t("Failing")], ["running", t("Running")], ["local", t("Local")], ["ssh", "SSH"], ["client", t("Clients")], ...(counts.db ? [["db", t("Database"), "database"]] : []), ...(inboxes ? [["inbox", t("Inbox"), "inbox"]] : [])]
       .map(([k, l, ic]) => h`<button class="chip ${filter === k ? "on" : ""}" data-k="${k}">${ic ? icon(ic) : ""}${l} <span class="count">${counts[k]}</span></button>`.s)
       .join("");
     el.querySelectorAll("#chips [data-k]").forEach((b) => (b.onclick = () => ((filter = b.dataset.k), draw())));
 
     const shown = all
-      .filter((s) => filter === "all" || (filter === "failing" && failing(s)) || (filter === "running" && running(s)) || (filter === "local" && isLocal(s)) || (filter === "ssh" && isSsh(s)) || (filter === "client" && isClient(s)) || (filter === "inbox" && isInbox(s)))
+      .filter((s) => filter === "all" || (filter === "failing" && failing(s)) || (filter === "running" && running(s)) || (filter === "local" && isLocal(s)) || (filter === "ssh" && isSsh(s)) || (filter === "client" && isClient(s)) || (filter === "inbox" && isInbox(s)) || (filter === "db" && isDb(s)))
       .filter((s) => !q || s.name.toLowerCase().includes(q) || s.path.toLowerCase().includes(q))
       .sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || a.name.localeCompare(b.name));
 
@@ -107,7 +109,7 @@ export async function page(el, _params, { session, navigate }) {
     return h`<tr class="click ${s.status === "error" ? "err" : ""}" data-name="${s.name}">
       <td style="vertical-align:top;padding-top:14px">${badge(s.status)}</td>
       <td style="padding-top:10px;padding-bottom:10px">
-        <div class="name">${s.name}</div><div class="sub">${sourcePath(s.path)}</div>
+        <div class="name">${s.name}${isDb(s) ? h` <span class="tag">${icon(s.command === "custom" ? "terminal" : "database")}${DB_LABEL[s.command] ?? t("Database")}</span>` : ""}${s.hooks ? h` <span class="tag" title="${t("Runs commands before and after the backup")}">${icon("arrow-left-right")}${t("hooks")}</span>` : ""}</div><div class="sub">${isDb(s) ? s.path.replace(/^command:\/\/local$/, t("this server")).replace(/^ssh:\/\//, "").replace(/^client:\/\/([^/]+)\/?$/, "$1") : sourcePath(s.path)}</div>
         ${msgKind && s.lastRun?.summary ? h`<div class="row-msg ${msgKind}" title="${s.lastRun.summary}">${icon("triangle-alert")}<span class="mono small ellipsis">${s.lastRun.summary}</span></div>` : ""}
         ${s.status === "running" && pr ? h`<div class="inline-bar"><div class="bar ${pr.pct === null ? "indeterminate" : ""}"><span style="width:${pr.pct ?? 0}%"></span></div><b>${pr.pct === null ? "…" : `${pr.pct}%`}</b><span class="muted">${pr.line}${pr.files ? ` · ${pr.files}` : ""}</span></div>` : ""}
       </td>

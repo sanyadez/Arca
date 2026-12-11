@@ -74,6 +74,8 @@ interface Download {
   runId: number;
   expires: number;
   timer: ReturnType<typeof setTimeout>;
+  /** One file as it is (the blobs of its content), not a .tar.zst. */
+  raw?: string[];
 }
 
 const key = () => randomBytes(24).toString("base64url");
@@ -383,7 +385,9 @@ export class Inbox {
     if (node.type === "symlink") return { snapshot: snap.id.slice(0, 16), path, type: "symlink", target: node.target };
     const size = await nodeSize(repo, node);
     const base = (path ? path.split("/").at(-1)! : `${snap.snapshot.source}-${snap.id.slice(0, 8)}`).replace(/[^\w.-]+/g, "_");
-    const link = this.createDownload(a.repo, snap.id, snap.snapshot.source, snap.snapshot.tree, path, base, trigger, origin);
+    const raw = a.raw && node.type === "file" ? (node.content ?? []) : undefined;
+    const link = this.createDownload(a.repo, snap.id, snap.snapshot.source, snap.snapshot.tree, path, base, trigger, origin, raw);
+    if (raw) return { snapshot: snap.id.slice(0, 16), path, type: node.type, files: 1, bytes: size.bytes, ...link, how: `One download within 15 minutes: curl -fo ${link.filename} '<url>'` };
     return {
       snapshot: snap.id.slice(0, 16),
       path,
@@ -396,7 +400,7 @@ export class Inbox {
   }
 
   /** A one-time link to a .tar.zst of a path in a snapshot. */
-  createDownload(repoName: string, snapId: string, source: string, tree: string, path: string, base: string, trigger: string, origin: string) {
+  createDownload(repoName: string, snapId: string, source: string, tree: string, path: string, base: string, trigger: string, origin: string, raw?: string[]) {
     const k = key();
     const runId = this.svc.db.start("download", repoName, source, trigger);
     this.svc.db.markRunning(runId);
@@ -406,7 +410,8 @@ export class Inbox {
       tree,
       path,
       rootName: base,
-      filename: `${base}.tar.zst`,
+      filename: raw ? base : `${base}.tar.zst`,
+      raw,
       runId,
       expires: Date.now() + LINK_TTL_MS,
       timer: setTimeout(() => {
@@ -426,10 +431,31 @@ export class Inbox {
     clearTimeout(d.timer);
     const repo = await this.svc.repo(d.repo);
     const what = d.path || "the snapshot";
-    const body = zstdStream(snapshotTar(repo, d.tree, d.path, d.rootName), (err) => {
+    const done = (err?: unknown) => {
       if (err) this.svc.db.finish(d.runId, "error", `Download of ${what} failed: ${(err as any)?.message ?? err}`, { snapshot: d.snapId, details: { path: d.path, delivery: "link" } });
       else this.svc.db.finish(d.runId, "ok", `Downloaded ${what} as ${d.filename}`, { snapshot: d.snapId, details: { path: d.path, delivery: "link" } });
-    });
+    };
+    if (d.raw) {
+      const ids = d.raw;
+      let i = 0;
+      const body = new ReadableStream<Uint8Array>({
+        async pull(c) {
+          try {
+            if (i >= ids.length) {
+              c.close();
+              done();
+              return;
+            }
+            c.enqueue(await repo.loadBlob(ids[i++]!));
+          } catch (e) {
+            done(e);
+            c.error(e);
+          }
+        },
+      });
+      return new Response(body, { headers: { "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename="${d.filename}"`, "Cache-Control": "no-store" } });
+    }
+    const body = zstdStream(snapshotTar(repo, d.tree, d.path, d.rootName), done);
     return new Response(body, {
       headers: { "Content-Type": "application/zstd", "Content-Disposition": `attachment; filename="${d.filename}"`, "Cache-Control": "no-store" },
     });

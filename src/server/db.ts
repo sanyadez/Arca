@@ -103,6 +103,12 @@ export class RunsDb {
     return r ? { ...r, details: r.details ? JSON.parse(r.details) : null } : null;
   }
 
+  /** The backup run that made a snapshot. */
+  bySnapshot(snapshot: string): Run | null {
+    const r = this.db.query("SELECT * FROM runs WHERE snapshot = ? AND kind = 'backup' ORDER BY id DESC LIMIT 1").get(snapshot) as any;
+    return r ? { ...r, details: r.details ? JSON.parse(r.details) : null } : null;
+  }
+
   private where(o: RunFilter): [string, any[]] {
     const where: string[] = [];
     const args: any[] = [];

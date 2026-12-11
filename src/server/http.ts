@@ -184,7 +184,7 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
     "restore",
     async (s, p, r, w) => {
       const b = await jsonBody(r);
-      return s.inbox.get(w, { repo: p.name, snapshot: p.id, path: b.path ?? "", link: true }, publicOrigin(r), by(w));
+      return s.inbox.get(w, { repo: p.name, snapshot: p.id, path: b.path ?? "", link: true, raw: !!b.raw }, publicOrigin(r), by(w));
     },
   ],
   [

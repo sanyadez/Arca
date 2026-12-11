@@ -18,7 +18,7 @@ import { formatBytes, formatDuration } from "../util";
 import { hostname } from "node:os";
 import { VERSION_STRING } from "../version";
 import { commandPlace, hookPlace, isClientSource, isInboxSource, openSource, parseClientUrl, runnerFor } from "../sources";
-import { CommandSource, commandText, defaultFileName, runHook, type CommandResult, type HookResult, type Stage } from "../sources/command";
+import { CommandSource, SshRunner, commandText, defaultFileName, runHook, type CommandResult, type HookResult, type Stage } from "../sources/command";
 import { type Config, type SourceConf, repoBackend, repoPassword } from "./config";
 import { Cron } from "./cron";
 import { RunsDb, type Run, type RunKind } from "./db";
@@ -187,6 +187,8 @@ export class Service {
       // Hooks of a client source run on the client, around its own backup; the rest run here or over SSH.
       const hooks = onClient ? {} : (s.hooks ?? {});
       const hookRunner = hooks.before || hooks.after ? runnerFor(hookPlace(s.path), s.ssh) : null;
+      // A new SSH connection per run: sshd reads the key's line (what arca-src allows) only when connecting.
+      if (hookRunner instanceof SshRunner) await hookRunner.fresh();
       const env = { ARCA_SOURCE: sourceName, ARCA_RUN: String(runId) };
       let stop: string | null = null;
       if (hooks.before) {
@@ -284,7 +286,9 @@ export class Service {
   private async commandSource(name: string, s: SourceConf) {
     const place = commandPlace(s.path);
     const password = s.command!.passwordFile ? (await readFile(s.command!.passwordFile, "utf8")).split("\n")[0] : undefined;
-    return new CommandSource(runnerFor(place, s.ssh), s.command!, s.command!.fileName ?? defaultFileName(name, s.command!), password, place.kind === "ssh" ? place.host : undefined);
+    const runner = runnerFor(place, s.ssh);
+    if (runner instanceof SshRunner && !s.hooks?.before) await runner.fresh();
+    return new CommandSource(runner, s.command!, s.command!.fileName ?? defaultFileName(name, s.command!), password, place.kind === "ssh" ? place.host : undefined);
   }
 
   /** Run the After command of a finished backup again (the service may still be down); the attempt joins the run. */
@@ -295,7 +299,9 @@ export class Service {
     if (!s.hooks?.after) throw new HttpError(409, `${run.source} has no After command`);
     if (isClientSource(s.path)) throw new HttpError(409, "The After command of a client source runs on the client: run it there");
     const d = (run.details ?? {}) as any;
-    const h = await runHook(runnerFor(hookPlace(s.path), s.ssh), "after", s.hooks.after, {
+    const runner = runnerFor(hookPlace(s.path), s.ssh);
+    if (runner instanceof SshRunner) await runner.fresh();
+    const h = await runHook(runner, "after", s.hooks.after, {
       ARCA_SOURCE: run.source,
       ARCA_RUN: String(runId),
       ARCA_STATUS: run.status === "warning" || run.status === "ok" ? (d.afterFailed ? "ok" : run.status) : "error",
@@ -473,8 +479,20 @@ export class Service {
       repo: repoName,
       id,
       ...snapshot,
-      parentInfo: parent ? { id: parent.id, time: parent.snapshot.time } : null,
+      parentInfo: parent ? { id: parent.id, time: parent.snapshot.time, bytes: parent.snapshot.stats?.bytes ?? null } : null,
       restoreRoot: this.cfg.restoreRoot,
+      ...(snapshot.root.startsWith("command://") ? { made: this.madeBy(id) } : {}),
+    };
+  }
+
+  /** How a dump snapshot was made: its run, the command's result, and the source's settings now. */
+  private madeBy(id: string) {
+    const run = this.db.bySnapshot(id);
+    const s = run?.source ? this.cfg.sources[run.source] : undefined;
+    return {
+      run: run ? { id: run.id, trigger: run.trigger, started: run.started, finished: run.finished, command: (run.details as any)?.command ?? null } : null,
+      command: s?.command ? commandInfo(s.command) : null,
+      path: s?.path ?? null,
     };
   }
 
@@ -796,6 +814,8 @@ export class Service {
         size: goodStats?.bytes ?? null,
         newBytes: goodStats?.newBytes ?? null,
         runs: this.db.recentStatuses(isInboxSource(s.path) ? "upload" : "backup", name, 14),
+        ...(s.command ? { command: s.command.preset } : {}),
+        ...(s.hooks ? { hooks: true } : {}),
         lastRun: st.last && { id: st.last.id, status: st.last.status, finished: st.last.finished, summary: st.last.summary },
         ...(isInboxSource(s.path)
           ? { inbox: { alert: st.alert, lastAgent: st.good?.details?.agent ?? null, description: s.description ?? null, agents: this.inboxTokens(name).length } }
