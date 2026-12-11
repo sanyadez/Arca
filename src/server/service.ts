@@ -592,14 +592,21 @@ export class Service {
       .map((c) => ({ name: c.name, type: c.type, run: failingRun(this.notifier.deliveries(c.name)) }))
       .filter((c) => c.run)
       .map((c) => ({ name: c.name, type: c.type, error: c.run!.last.error ?? "", since: c.run!.since }));
-    const recent = this.notifier.recent(Date.now() - 30 * 86400_000);
-    const sent: Record<string, { channel: string; type: string; at: string }[]> = {};
-    for (const name of sources)
-      sent[name] = recent
-        .filter((d) => d.ok && d.subject?.kind === "source" && d.subject.name === name && d.event !== "recovered")
-        .slice(0, 4)
-        .map((d) => ({ channel: d.channel, type: chans.find((c) => c.name === d.channel)?.type ?? "", at: d.at }));
-    return { channels: chans.length, working: chans.filter((c) => c.enabled !== false).length - failing.length, failing, sent };
+    // The latest alert about one of these sources that got through, and every channel it reached.
+    const names = new Set(sources);
+    const alerts = this.notifier
+      .recent(Date.now() - 30 * 86400_000)
+      .filter((d) => d.ok && d.subject?.kind === "source" && names.has(d.subject.name) && d.event !== "recovered" && d.event !== "test");
+    const top = alerts[0];
+    const alert = top
+      ? {
+          event: top.event,
+          subject: top.subject!.name,
+          at: top.at,
+          channels: [...new Set(alerts.filter((d) => d.event === top.event && d.subject!.name === top.subject!.name && Math.abs(Date.parse(d.at) - Date.parse(top.at)) < 600_000).map((d) => d.channel))],
+        }
+      : null;
+    return { channels: chans.length, working: chans.filter((c) => c.enabled !== false).length - failing.length, failing, alert };
   }
 
   /** What is wrong right now: failing sources and maintenance, offline clients, nearly full storage. */

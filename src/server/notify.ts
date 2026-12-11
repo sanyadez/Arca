@@ -4,7 +4,7 @@
  *
  * A channel (config `notifications`) is a webhook (POST, Arca JSON or plain text, optionally signed) or a Telegram
  * chat, with the events it wants. Alerts are not repeated while a problem lasts: a failing source alerts once,
- * then at most once a day ("still failing"), and again only after it has recovered and failed anew. The "works
+ * then at most once per 6 hours ("still failing"), and again only after it has recovered and failed anew. The "works
  * again" message goes once to the channels that take the failure's event. Delivery never blocks a run: messages
  * are retried with backoff in the background, and every channel keeps its recent deliveries.
  */
@@ -24,7 +24,7 @@ export const DEFAULT_WEEKLY = "0 9 * * 1";
 export const DEFAULT_FULL_PERCENT = 85;
 export const DEFAULT_OFFLINE_HOURS = 24;
 /** A problem that lasts is repeated this often. */
-export const REPEAT_MS = 86_400_000;
+export const REPEAT_MS = 6 * 3_600_000;
 
 export interface NotificationConf {
   /** Free text, unique; shown in the UI and in messages. */
@@ -370,6 +370,15 @@ export class Notifier {
       .sort((a, b) => b.at.localeCompare(a.at));
   }
 
+  /** One page of the log of all channels, newest first, older than `before`. */
+  older(before: string, limit: number): Delivery[] {
+    return (this.host.cfg.notifications ?? [])
+      .flatMap((c) => this.deliveries(c.name))
+      .filter((d) => d.at < before)
+      .sort((a, b) => b.at.localeCompare(a.at))
+      .slice(0, limit);
+  }
+
   /** One attempt, for the Test button; a channel that is not saved yet leaves no history. */
   test(ch: ChannelDraft, saved: boolean): Promise<Delivery> {
     const events = ch.events.length ? ch.events.join(", ") : "none";
@@ -463,6 +472,8 @@ export function failingRun(deliveries: Delivery[]) {
     /** The alerts that did not get through (event and subject), each once. */
     undelivered: [...new Map(bad.filter((d) => d.event !== "test").map((d) => [`${d.event}|${d.subject?.name ?? ""}`, { event: d.event, subject: d.subject }])).values()],
     last: bad[0]!,
+    /** When something last got through, if ever. */
+    lastOk: i < 0 ? null : deliveries[i]!.at,
   };
 }
 

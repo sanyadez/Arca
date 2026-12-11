@@ -1,6 +1,6 @@
 // Settings → Notifications: channels (webhook, Telegram), which events each gets, recent deliveries; add, edit, test,
 // pause and delete a channel.
-import { api, can, clock, copyText, exact, h, icon, locale, menu, modal, raw, rel, t, tn, toast, toastError } from "../lib.js";
+import { shortAt, api, can, clock, copyText, exact, h, icon, locale, menu, modal, raw, rel, t, tn, toast, toastError } from "../lib.js";
 
 const WEEKLY = ["0 9 * * 1", "0 18 * * 5", "0 9 * * 6", "0 20 * * 0"];
 const FULL = [70, 80, 85, 90, 95];
@@ -52,7 +52,7 @@ function eventsSummary(c) {
 
 function lastDelivery(c) {
   if (!c.enabled)
-    return { badge: h`<span class="badge never">${icon("circle-help")}${t("Paused")}</span>`, line: h`<span class="mono small muted">${c.pausedSince ? t("since {date}", { date: new Date(c.pausedSince).toLocaleDateString(locale, { day: "numeric", month: "short" }) }) + " · " : ""}${t("nothing is sent")}</span>` };
+    return { badge: h`<span class="badge never">${icon("circle-help")}${t("Paused")}</span>`, line: h`<span class="mono small muted">${[c.pausedSince && t("paused {date}", { date: day(c.pausedSince) }), c.lastSentAt ? t("last sent {date}", { date: day(c.lastSentAt) }) : t("never sent")].filter(Boolean).join(" · ")}</span>` };
   if (c.failing) {
     const d = c.failing.last;
     return { badge: h`<span class="badge error"><span class="dot"></span>${t("Failed")}</span>`, line: h`<span class="mono small" style="color:var(--danger)">${d.error ?? ""} · ${rel(d.at)}</span>` };
@@ -61,16 +61,25 @@ function lastDelivery(c) {
   return { badge: h`<span class="badge never">${icon("circle-help")}${t("Never sent")}</span>`, line: h`<span class="mono small muted">${c.created ? t("added {when}", { when: rel(c.created) }) : ""}</span>` };
 }
 
+const day = (iso) => new Date(iso).toLocaleDateString(locale, { day: "numeric", month: "short" });
+
 /** The red explanation under a channel whose deliveries fail. */
 function failingNote(c) {
   const f = c.failing;
   const d = f.last;
   const who = c.type === "telegram" ? "Telegram" : hostOf(c.url);
-  const head = tn("{who} rejected the last alert.", "{who} rejected the last {n} alerts.", f.count, { who });
-  const lost = f.undelivered.length ? " " + tn("{n} alert was not delivered ({list}).", "{n} alerts were not delivered ({list}).", f.undelivered.length, { list: f.undelivered.map(deliveryTitle).join(", ") }) : "";
+  const lost = f.undelivered;
+  const head = !lost.length
+    ? t("{who} rejected the test message at {time}.", { who, time: clock(d.at) })
+    : lost.length === 1
+      ? t("{who} rejected {alert} at {time}.", { who, alert: deliveryTitle(lost[0]), time: clock(f.since) })
+      : t("{who} rejected {n} alerts since {time}: {list}.", { who, n: lost.length, time: shortAt(f.since), list: lost.map(deliveryTitle).join(", ") });
+  const tail = lost.length
+    ? " " + (f.lastOk ? tn("The alert was not delivered; the last good delivery was {when}.", "The alerts were not delivered; the last good delivery was {when}.", lost.length, { when: shortAt(f.lastOk) }) : tn("The alert was not delivered; nothing has got through yet.", "The alerts were not delivered; nothing has got through yet.", lost.length))
+    : "";
   const what = [d.request && `${d.request} →`, d.status ?? d.error, d.response && `“${d.response.slice(0, 80)}”`].filter(Boolean).join(" ");
-  const req = [what, d.attempts > 1 && t("retried {n}× until {time}", { n: d.attempts - 1, time: clock(d.at) })].filter(Boolean).join(" · ");
-  return { text: head + lost, req };
+  const req = [what, d.attempts > 1 && t("retried {n}×, last at {time}", { n: d.attempts - 1, time: clock(d.at) })].filter(Boolean).join(" · ");
+  return { text: head + tail, short: head, req };
 }
 const hostOf = (url) => {
   try {
@@ -112,9 +121,13 @@ export async function page(el, _params, { session }) {
         <div class="actions hide-phone"><button class="btn primary" data-add>${icon("plus")}${t("Add channel")}</button></div>
       </div>
       ${chans.length ? channelsCard(chans) : emptyCard()}
-      ${chans.length ? h`<div class="notify-lower hide-phone">${matrixCard(chans)}${recentCard(data.recent)}</div>` : ""}
+      ${chans.length ? h`<div class="notify-lower hide-phone">${matrixCard(chans)}${recentCard()}</div>` : ""}
       <div class="show-phone">
         <button class="btn primary big" style="width:100%;margin-top:16px" data-add>${icon("plus")}${t("Add channel")}</button>
+        ${chans.length ? h`<div class="card m-links">
+          <button class="m-link" data-sheet="events">${icon("list-checks")}<div class="grow"><div>${t("Events")}</div><div class="small muted">${t("Which channel gets what")}</div></div>${icon("chevron-right")}</button>
+          <button class="m-link" data-sheet="deliveries">${icon("history")}<div class="grow"><div>${t("Recent deliveries")}</div><div class="small muted">${recentSummary()}</div></div>${icon("chevron-right")}</button>
+        </div>` : ""}
         <p class="muted small" style="margin:12px 0 0">${repeatText()} ${t("Recovery is sent once.")}</p>
       </div>`.s;
     el.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => edit(null)));
@@ -122,9 +135,54 @@ export async function page(el, _params, { session }) {
     el.querySelectorAll("[data-test]").forEach((b) => (b.onclick = () => sendTest(b, chans.find((c) => c.name === b.dataset.test))));
     el.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => edit(chans.find((c) => c.name === b.dataset.edit))));
     el.querySelectorAll("[data-card]").forEach((card) => card.addEventListener("click", (e) => {
-      if (!e.target.closest(".switch, .btn")) edit(chans.find((c) => c.name === card.dataset.card));
+      if (!e.target.closest(".tgl, .btn")) edit(chans.find((c) => c.name === card.dataset.card));
     }));
     el.querySelectorAll("[data-toggle]").forEach((b) => (b.onchange = () => setEnabled(chans.find((c) => c.name === b.dataset.toggle), b.checked)));
+    el.querySelectorAll("[data-older]").forEach((b) => (b.onclick = () => older(b)));
+    el.querySelectorAll("[data-sheet]").forEach((b) => (b.onclick = () => sheet(b.dataset.sheet, chans)));
+  }
+
+  // The deliveries list: the last 7 days come with the page, older ones a page at a time.
+  let shown = 8;
+  let extra = [];
+  let more = true;
+  const deliveriesList = () => [...data.recent, ...extra];
+  const recentSummary = () => {
+    const bad = data.recent.filter((d) => !d.ok).length;
+    return bad ? tn("{n} failed in the last 7 days", "{n} failed in the last 7 days", bad) : data.recent.length ? t("All delivered in the last 7 days") : t("Nothing sent in the last 7 days");
+  };
+  async function older(btn) {
+    const all = deliveriesList();
+    if (shown < all.length) shown += 20;
+    else {
+      btn.disabled = true;
+      try {
+        const r = await api(`/api/notifications/deliveries?before=${encodeURIComponent(all.at(-1)?.at ?? new Date().toISOString())}&limit=20`);
+        extra.push(...r.deliveries);
+        more = r.deliveries.length === 20;
+        shown += r.deliveries.length;
+      } catch (e) {
+        toastError(e);
+      }
+    }
+    draw();
+  }
+
+  /** Phone: the events matrix and the deliveries as their own screens. */
+  function sheet(kind, chans) {
+    if (kind === "events")
+      return modal({
+        title: t("Events"),
+        body: h`<div class="m-events">${EVENTS.map((e) => {
+          const who = chans.filter((c) => c.events.includes(e.id));
+          return h`<div class="m-ev"><div style="font-weight:500">${e.label}</div><div class="small muted">${e.desc(who[0])}</div>
+            <div class="small" style="margin-top:4px">${who.length ? who.map((c, i) => h`${i ? ", " : ""}<span class="${c.enabled ? "" : "muted"}">${c.name}${c.enabled ? "" : ` (${t("paused")})`}</span>`) : h`<span class="muted">${t("No channel")}</span>`}</div></div>`;
+        })}</div>`,
+        actions: [],
+        cancel: t("Close"),
+        onMount: (m) => m.classList.add("tall"),
+      });
+    modal({ title: t("Recent deliveries"), body: h`<div class="m-dl">${deliveryRows(data.recent)}</div>`, actions: [], cancel: t("Close"), onMount: (m) => m.classList.add("tall") });
   }
 
   const repeatText = () => (data.repeatHours === 24 ? t("Repeats of the same problem are sent once a day.") : t("Repeats of the same problem are sent once per {n} h.", { n: data.repeatHours }));
@@ -146,7 +204,7 @@ export async function page(el, _params, { session }) {
     const ld = lastDelivery(c);
     const bad = c.enabled && c.failing;
     const note = bad ? failingNote(c) : null;
-    const sw = h`<label class="switch" title="${c.enabled ? t("Pause") : t("Resume")}"><input type="checkbox" data-toggle="${c.name}" ${c.enabled ? raw("checked") : ""} aria-label="${t("On")}" /><span></span></label>`;
+    const sw = h`<label class="tgl" title="${c.enabled ? t("Pause") : t("Resume")}"><input type="checkbox" data-toggle="${c.name}" ${c.enabled ? raw("checked") : ""} aria-label="${t("On")}" /><span></span></label>`;
     return h`<div class="ch-row ${bad ? "bad" : ""} ${c.enabled ? "" : "off"}">
       <div class="ch-cells hide-phone">
         <div class="ch-name"><span class="type-tile">${icon(typeIcon(c.type))}</span><div style="min-width:0"><div class="l1"><span class="nm">${c.name}</span><span class="tag">${typeLabel(c.type)}</span></div><div class="mono small muted ellipsis">${target(c)}</div></div></div>
@@ -157,7 +215,7 @@ export async function page(el, _params, { session }) {
       </div>
       ${note ? h`<div class="ch-note hide-phone"><div class="grow"><div style="font-weight:500">${note.text}</div><div class="mono small muted">${note.req}</div></div><button class="btn secondary sm" data-test="${c.name}">${icon("send")}${t("Send test")}</button></div>` : ""}
       <div class="ch-phone show-phone" data-card="${c.name}">
-        <div class="row1"><span class="type-tile">${icon(typeIcon(c.type))}</span><div class="grow" style="min-width:0"><div class="nm">${c.name}</div><div class="small muted">${typeLabel(c.type)} · ${t("{n} of {total} events", { n: c.events.length, total: EVENTS.length })}</div></div>${sw}</div>
+        <div class="row1"><span class="type-tile">${icon(typeIcon(c.type))}</span><div class="grow" style="min-width:0"><div class="nm">${c.name}</div><div class="small muted">${typeLabel(c.type)} · ${t("{n} of {total} events", { n: c.events.length, total: EVENTS.length })}</div></div>${sw}<button class="btn ghost icon t44" data-menu="${c.name}" aria-label="${t("Actions")}">${icon("ellipsis")}</button></div>
         <div class="ch-last row2">${ld.badge}${ld.line}</div>
         ${note ? h`<div style="margin-top:8px">${note.text}</div>` : ""}
         <div class="row3"><button class="btn secondary" data-test="${c.name}">${icon("send")}${t("Send test")}</button><button class="btn secondary" data-edit="${c.name}">${icon("pencil")}${t("Edit")}</button></div>
@@ -168,18 +226,23 @@ export async function page(el, _params, { session }) {
   function matrixCard(chans) {
     return h`<div class="card">
       <div class="card-head"><div>${t("Events")}<div class="muted small" style="font-weight:400">${t("Which channel gets what. Edit a channel to change its ticks.")}</div></div></div>
-      <div class="table-wrap"><table class="t ev-matrix"><thead><tr><th>${t("Event")}</th>${chans.map((c) => h`<th class="${c.enabled ? "" : "muted"}" title="${c.name}">${c.name}</th>`)}</tr></thead>
+      <div class="table-wrap"><table class="t ev-matrix"><thead><tr><th>${t("Event")}</th>${chans.map((c) => h`<th class="${c.enabled ? "" : "muted"}" title="${c.name}">${c.name.length > 12 ? c.name.slice(0, 11) + "…" : c.name}</th>`)}</tr></thead>
       <tbody>${EVENTS.map((e) => h`<tr><td><div class="name">${e.label}</div><div class="sub">${e.desc(chans.find((c) => c.events.includes(e.id)))}</div></td>${chans.map((c) => h`<td class="cb-cell"><span class="cbox ${c.events.includes(e.id) ? "on" : ""} ${c.enabled ? "" : "dim"}" role="img" aria-label="${c.events.includes(e.id) ? t("yes") : t("no")}">${c.events.includes(e.id) ? icon("check") : ""}</span></td>`)}</tr>`)}</tbody></table></div>
     </div>`;
   }
 
-  function recentCard(recent) {
+  function deliveryRows(list) {
+    if (!list.length) return h`<div class="empty-ok" style="padding:20px 24px">${t("Nothing was sent in the last 7 days.")}</div>`;
+    return list.map((d) => h`<div class="dl-row" title="${exact(d.at)}${d.error ? ` · ${d.error}` : ""}"><span class="mono small muted dl-at">${shortAt(d.at)}</span><div class="grow" style="min-width:0"><div class="ellipsis">${deliveryTitle(d)}</div><div class="small muted ellipsis">${d.channel}${d.attempts > 1 ? ` · ${t("retry {n}", { n: d.attempts - 1 })}` : ""}</div></div>
+      ${d.ok ? h`<span class="dl-st ok">${icon("circle-check")}OK</span>` : h`<span class="dl-st err">${icon("circle-x")}${failCode(d)}</span>`}</div>`);
+  }
+
+  function recentCard() {
+    const all = deliveriesList();
     return h`<div class="card">
-      <div class="card-head"><div>${t("Recent deliveries")}<div class="muted small" style="font-weight:400">${t("Last 24 h · kept for 30 days")}</div></div></div>
-      ${recent.length
-        ? recent.slice(0, 12).map((d) => h`<div class="dl-row" title="${exact(d.at)}${d.error ? ` · ${d.error}` : ""}"><span class="mono small muted">${clock(d.at)}</span><div class="grow" style="min-width:0"><div class="ellipsis">${deliveryTitle(d)}</div><div class="small muted ellipsis">${d.channel}</div></div>
-            ${d.ok ? h`<span class="dl-st ok">${icon("check")}OK</span>` : h`<span class="dl-st err">${icon("x")}${failCode(d)}</span>`}</div>`)
-        : h`<div class="empty-ok" style="padding:20px 24px">${t("Nothing was sent in the last 24 hours.")}</div>`}
+      <div class="card-head"><div>${t("Recent deliveries")}<div class="muted small" style="font-weight:400">${t("Last 7 days · kept for 30 days")}</div></div></div>
+      ${deliveryRows(all.slice(0, shown))}
+      ${all.length && (shown < all.length || more) ? h`<div class="dl-more"><button class="btn ghost sm" data-older>${icon("history")}${t("Show older")}</button></div>` : ""}
     </div>`;
   }
 
@@ -220,18 +283,21 @@ export async function page(el, _params, { session }) {
 
   async function remove(c) {
     const others = data.channels.filter((x) => x.name !== c.name && x.enabled);
-    const lostAll = c.events.filter((e) => !others.some((o) => o.events.includes(e)));
+    const parts = others.map((o) => ({ o, ev: c.events.filter((e) => o.events.includes(e)) })).filter((x) => x.ev.length);
+    const lost = c.events.filter((e) => !others.some((o) => o.events.includes(e)));
+    const list = (ids) => ids.map(evLabel).join(", ");
+    const paused = (e) => data.channels.filter((x) => x.name !== c.name && !x.enabled && x.events.includes(e)).map((x) => x.name);
+    const lines = [
+      ...parts.map(({ o, ev }) => t("{name} still gets {events}.", { name: o.name, events: list(ev) })),
+      ...lost.map((e) => (paused(e).length ? t("{event} will go nowhere: {names} is paused.", { event: evLabel(e), names: paused(e).join(", ") }) : t("{event} will go nowhere.", { event: evLabel(e) }))),
+    ];
     const v = await modal({
       title: h`${t("Delete channel {name}?", { name: c.name })}<div class="m-sub">${typeLabel(c.type)} · ${target(c)}</div>`,
       body: h`<p style="margin:0">${tn("Arca stops sending to this address at once. Its {n} event and delivery history are removed; the secret is erased from the config.", "Arca stops sending to this address at once. Its {n} events and delivery history are removed; the secret is erased from the config.", c.events.length)}</p>
-        ${lostAll.length
-          ? h`<div class="notice warn">${icon("triangle-alert")}<div>${t("Nobody else gets: {events}.", { events: lostAll.map(evLabel).join(", ") })}</div></div>`
-          : others.length
-            ? h`<div class="notice info">${icon("info")}<div>${t("Every event it gets also goes to another channel: {names}.", { names: others.map((o) => o.name).join(", ") })}</div></div>`
-            : ""}
+        ${lines.length ? h`<div class="notice info">${icon("info")}<div>${lines.join(" ")}</div></div>` : ""}
         <p class="muted" style="margin:0">${t("To stop alerts for a while, pause the channel instead: its settings stay.")}</p>`,
       actions: [
-        ...(c.enabled ? [{ label: t("Pause instead"), icon: "pause", left: true, value: "pause" }] : []),
+        ...(c.enabled ? [{ label: t("Pause instead"), icon: "pause", kind: "secondary", left: true, value: "pause" }] : []),
         { label: t("Delete channel"), icon: "trash-2", kind: "danger", value: "delete" },
       ],
     });
@@ -258,10 +324,12 @@ export async function page(el, _params, { session }) {
         ${c ? "" : h`<div class="field"><label>${t("Type")}</label><div class="seg wide" id="n-type">${["webhook", "telegram"].map((ty) => h`<button type="button" data-ty="${ty}" class="${type === ty ? "on" : ""}">${icon(typeIcon(ty))}${typeLabel(ty)}</button>`)}</div></div>`}
         <div class="field"><label for="n-name">${t("Name")}</label><input class="input big" id="n-name" value="${c?.name ?? ""}" placeholder="${type === "telegram" ? t("Server room group") : "n8n — homelab alerts"}" autocomplete="off" maxlength="64" /></div>
         <div id="n-type-fields"></div>
-        <div class="field"><label>${t("Events")}</label><div class="ev-list">${EVENTS.map((e) => h`<div class="ev-item"><label class="check"><input type="checkbox" data-ev="${e.id}" ${ev.includes(e.id) ? raw("checked") : ""} /> ${e.label}</label>
-          ${e.id === "repo-full" ? h`<select class="input sm-select mono" id="n-full" aria-label="${t("Threshold")}">${FULL.map((p) => h`<option value="${p}" ${p === full ? raw("selected") : ""}>${p} %</option>`)}</select>` : ""}
-          ${e.id === "weekly-summary" ? h`<select class="input sm-select mono" id="n-weekly" aria-label="${t("When")}">${[...new Set([...WEEKLY, weekly])].map((w) => h`<option value="${w}" ${w === weekly ? raw("selected") : ""}>${weeklyLabel(w)}</option>`)}</select>` : ""}</div>`)}</div></div>
-        <div id="n-result"></div>`;
+        <div class="field"><label>${t("Events")}</label><div class="ev-list">${EVENTS.map((e) => h`<div class="ev-item"><label class="check"><input type="checkbox" data-ev="${e.id}" ${ev.includes(e.id) ? raw("checked") : ""} /> <span>${e.label}</span></label>
+          ${e.id === "repo-full" ? h`<div class="ev-opt"><span class="show-phone">${t("Alert when above")}</span><select class="input sm-select mono" id="n-full" aria-label="${t("Alert when above")}">${FULL.map((p) => h`<option value="${p}" ${p === full ? raw("selected") : ""}>${p} %</option>`)}</select></div>` : ""}
+          ${e.id === "weekly-summary" ? h`<div class="ev-opt"><span class="show-phone">${t("Send on")}</span><select class="input sm-select mono" id="n-weekly" aria-label="${t("Send on")}">${[...new Set([...WEEKLY, weekly])].map((w) => h`<option value="${w}" ${w === weekly ? raw("selected") : ""}>${weeklyLabel(w)}</option>`)}</select></div>` : ""}</div>`)}</div></div>
+        <button type="button" class="btn secondary big show-phone" data-mtest>${icon("send")}${t("Send test")}</button>
+        <div id="n-result"></div>
+        ${c ? h`<div class="show-phone m-zone"><button type="button" class="btn secondary big" data-mpause>${icon(c.enabled ? "pause" : "play")}${c.enabled ? t("Pause channel") : t("Resume channel")}</button><hr /><button type="button" class="btn ghost big danger-text" data-mdelete>${icon("trash-2")}${t("Delete channel…")}</button></div>` : ""}`;
     };
     const typeFields = () => {
       if (type === "webhook")
@@ -307,11 +375,12 @@ export async function page(el, _params, { session }) {
     const result = (m, d) => {
       const box = m.querySelector("#n-result");
       if (!d) return (box.innerHTML = "");
+      if (d.pending) return (box.innerHTML = h`<div class="notice info">${icon("loader-circle", "spin")}<div><b>${t("Sending test…")}</b></div></div>`.s);
       const secs = (d.ms / 1000).toFixed(1);
       box.innerHTML = d.ok
-        ? h`<div class="notice ok">${icon("check")}<div><b>${t("Test message delivered · {s} s", { s: secs })}</b><div>${d.info ? t("{info}. Check that it arrived.", { info: d.info }) : t("Check that it arrived.")}</div></div></div>`.s
+        ? h`<div class="notice ok">${icon("check")}<div><b>${t("Test message delivered · {s}s", { s: secs })}</b><div>${d.info ? t("{info}. Check that it arrived.", { info: d.info }) : t("Check that it arrived.")}</div></div></div>`.s
         : h`<div class="notice danger">${icon("x")}<div style="min-width:0"><b>${t("Test failed: {error}", { error: d.error ?? "" })}</b>
-            ${d.request ? h`<div class="mono small muted" style="word-break:break-all">${d.request} · ${d.ms} ms</div>` : ""}
+            ${d.request ? h`<div class="mono small muted" style="word-break:break-all">${d.request} · ${d.ms}ms</div>` : ""}
             ${d.response ? h`<div class="mono small muted" style="word-break:break-all">${t("Response: {text}", { text: d.response })}</div>` : ""}
             <div>${testAdvice(d, type)}</div></div></div>`.s;
     };
@@ -354,6 +423,7 @@ export async function page(el, _params, { session }) {
     };
     const testBtn = { label: t("Send test"), icon: "send", left: true, onClick: async (m, _done, b) => {
       b.disabled = true;
+      result(m, { pending: true });
       try {
         const d = await api("/api/notifications/test", { method: "POST", body: { ...form(m), existing: c?.name } });
         result(m, d);
@@ -381,6 +451,16 @@ export async function page(el, _params, { session }) {
       onMount: (m) => {
         m.classList.add("tall");
         wire(m);
+        // Phone: Send test, Pause and Delete live in the form; the footer keeps Cancel and Save.
+        m.querySelector("[data-mtest]").onclick = () => m.querySelector(".m-foot .m-left").click();
+        const leave = (then) => () => {
+          m.querySelector('.m-foot [data-v="__cancel"]').click();
+          then();
+        };
+        const mp = m.querySelector("[data-mpause]");
+        if (mp) mp.onclick = leave(() => setEnabled(c, !c.enabled));
+        const md = m.querySelector("[data-mdelete]");
+        if (md) md.onclick = leave(() => remove(c));
         m.querySelectorAll("#n-type [data-ty]").forEach((b) => (b.onclick = () => {
           type = b.dataset.ty;
           m.querySelectorAll("#n-type [data-ty]").forEach((x) => x.classList.toggle("on", x === b));

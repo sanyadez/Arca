@@ -15,7 +15,7 @@ Every channel has its own list of events:
 
 | Event | When |
 | --- | --- |
-| `run-failed` | A backup, prune or restore ended with an error. Sent once; while it keeps failing, a reminder at most once a day. |
+| `run-failed` | A backup, prune or restore ended with an error. Sent once; while it keeps failing, a reminder at most every 6 hours. |
 | `check-failed` | A repository check found damaged or missing data. Same rules as `run-failed`. |
 | `client-offline` | A client has not called in for `clientOfflineHours` (default 24). |
 | `repo-full` | The storage's disk is at least `repoFullPercent` full (default 85). Only storage that reports its size (SFTP, local). Sent again only after it drops 5 points below the limit and fills up again. |
@@ -28,8 +28,8 @@ with warnings do not alert (warnings go to the weekly summary).
 A new channel gets every event except `weekly-summary`. A paused channel (`"enabled": false`) sends nothing.
 
 Delivery never holds up a run. A message that cannot be delivered is retried three times (after 5 s, 30 s and 2 min),
-each attempt with a 10 s timeout. Deliveries are kept for 30 days (at most 200 per channel) and shown on the
-Notifications page; a failing channel is also shown on the Overview.
+each attempt with a 10 s timeout. Deliveries are kept for 30 days (at most 200 per channel); the Notifications page
+shows the last 7 days (and older ones on request); a failing channel is also shown on the Overview.
 
 ## Config
 
@@ -121,7 +121,8 @@ All of these need the admin scope.
 
 | | |
 | --- | --- |
-| `GET /api/notifications` | channels (without secrets) with their last delivery, the deliveries of the last 24 h, the list of events |
+| `GET /api/notifications` | channels (without secrets) with their last delivery, the deliveries of the last 7 days, the list of events |
+| `GET /api/notifications/deliveries?before=<time>&limit=20` | older deliveries of all channels, newest first |
 | `POST /api/notifications` | create: `{ name, type, events?, enabled?, url?, format?, secret?, headers?, botToken?, chatId?, clientOfflineHours?, repoFullPercent?, weeklyAt? }` |
 | `PUT /api/notifications/:name` | change (a new `name` renames it and keeps its history); fields left out stay as they were, `"secret": null` removes the signature, `"headers": null` the extra headers, `"enabled": false` pauses |
 | `DELETE /api/notifications/:name` | remove the channel and its secret files |

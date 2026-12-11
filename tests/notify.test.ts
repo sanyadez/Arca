@@ -89,9 +89,9 @@ describe("notifications", () => {
       expect(rx.got[0]!.headers.get("x-arca-event")).toBe("run-failed");
       expect(rx.got[0]!.headers.get("x-arca-signature")).toBe("sha256=" + createHmac("sha256", "hook-secret").update(rx.got[0]!.body).digest("hex"));
 
-      // A day later it is still failing: one reminder from the sweep.
+      // Hours later it is still failing: one reminder from the sweep.
       const st = svc.db.getValue<Record<string, { since: string; lastSent: number }>>("notify:state")!;
-      st["backup:docs"]!.lastSent -= 25 * 3_600_000;
+      st["backup:docs"]!.lastSent -= 7 * 3_600_000;
       svc.db.setValue("notify:state", st);
       svc.notifier.sweep();
       svc.notifier.sweep();
@@ -272,6 +272,12 @@ describe("notifications API", () => {
       expect(rx.got.at(-1)!.path).toBe("/hook/0123456789abcdef");
       expect(list.body.recent).toEqual([]);
       expect((await call("GET", "/api/notifications")).body.channels[0].last).toMatchObject({ ok: true, event: "test" });
+      expect((await call("GET", "/api/notifications")).body.repeatHours).toBe(6);
+      // Older deliveries a page at a time: everything before a moment, newest first.
+      const page = await call("GET", `/api/notifications/deliveries?before=${encodeURIComponent(new Date(Date.now() + 1000).toISOString())}&limit=1`);
+      expect(page.body.deliveries).toHaveLength(1);
+      expect(page.body.deliveries[0]).toMatchObject({ channel: "n8n — alerts", event: "test" });
+      expect((await call("GET", "/api/notifications/deliveries?before=2000-01-01T00:00:00Z")).body.deliveries).toEqual([]);
 
       // Edit without url/secret keeps both; a new secret replaces the file.
       const e = await call("PUT", `/api/notifications/${N}`, { events: ["run-failed"], enabled: false });

@@ -1,5 +1,5 @@
 // Overview: is everything protected, and what to do if not. First run shows a checklist instead.
-import { api, badge, bytes, can, clock, h, ht, icon, locale, num, rel, sourcePath, stripe, t, tn, toast, toastError, when } from "../lib.js";
+import { shortAt, api, badge, bytes, can, clock, h, ht, icon, locale, num, rel, sourcePath, stripe, t, tn, toast, toastError, when } from "../lib.js";
 
 const KIND = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget") };
 const kindTag = (k) => (KIND[k] ?? k).toLowerCase();
@@ -34,9 +34,7 @@ export async function page(el, _params, { session, navigate }) {
           <button class="btn primary" id="backup-all" ${canBackup && o.sources.length ? "" : "disabled"}>${icon("play")}${t("Back up all now")}</button>
         </div>
       </div>
-      ${problemBanner(o)}
-      ${phoneBanner(o.attention)}
-      ${phoneNotifyBanner(o.notifications)}
+      ${banners(o)}
       <div class="grid metrics">
         ${metric(t("Sources"), num(m.sources.total), [t("{n} OK", { n: m.sources.ok }), m.sources.running && t("{n} running", { n: m.sources.running }), m.sources.issues && tn("{n} issue", "{n} issues", m.sources.issues)])}
         ${metric(t("Protected data"), bytes(m.protected), [t("{size} stored", { size: bytes(m.stored) }), m.dedup && t("dedup {x}×", { x: m.dedup })])}
@@ -140,52 +138,37 @@ export async function page(el, _params, { session, navigate }) {
 
 const ORDER = { error: 0, warning: 1, running: 2, queued: 3, interrupted: 4, never: 5, ok: 6 };
 
-function phoneBanner(attention) {
-  const src = attention.filter((a) => a.kind === "source");
-  if (!src.length) return "";
-  const e = src.filter((a) => a.status === "error").length;
-  const w = src.length - e;
-  return h`<a class="problem-banner show-phone" href="#/sources/${encodeURIComponent(src[0].name)}" style="${e ? "" : "background:var(--warn-soft)"}">${icon("triangle-alert")}
-    <div class="grow"><b>${[e && tn("{n} error", "{n} errors", e), w && tn("{n} warning", "{n} warnings", w)].filter(Boolean).join(" · ")}</b><div class="small ellipsis">${src.map((a) => a.name).join(" · ")}</div></div>${icon("chevron-right")}</a>`;
-}
+const EVENT = { "run-failed": t("Run failed"), "check-failed": t("Check failed"), "client-offline": t("Client offline"), "repo-full": t("Repository almost full"), "weekly-summary": t("Weekly summary") };
 
-/** Desktop: what is failing, and whether anybody has been told. */
-function problemBanner(o) {
+/**
+ * Above the metrics, desktop and phone alike: sources whose last backup failed or warned (and who was told), and
+ * notification channels that do not deliver. On a phone the whole banner is the link.
+ */
+function banners(o) {
   const src = o.attention.filter((a) => a.kind === "source");
   const n = o.notifications;
   const bad = n?.failing ?? [];
-  if (!src.length && !bad.length) return "";
-  const sentLine = () => {
-    const by = new Map();
-    for (const name of src.map((a) => a.name)) for (const d of n?.sent?.[name] ?? []) by.set(d.channel, [...(by.get(d.channel) ?? []), d]);
-    if (!n?.channels) return t("No notification channels: nobody is told about this.");
-    if (!by.size) return t("No alert about these has been sent yet.");
-    return t("Sent to {list}", {
-      list: [...by]
-        .map(([ch, ds]) => `${ch} (${ds[0].type === "telegram" ? "Telegram" : "Webhook"}) ${[...new Set(ds.map((d) => rel(d.at)))].slice(0, 3).join(t(" and "))}`)
-        .join(" · "),
-    });
-  };
-  const top = src.length
-    ? h`<div class="pb-row danger">${icon("circle-alert")}<div class="grow" style="min-width:0"><div class="ellipsis"><b>${tn("{n} source failing", "{n} sources failing", src.length)}</b>&nbsp; ${src.map((a) => `${a.name} — ${a.summary}`).join(" · ")}</div><div class="small muted ellipsis">${sentLine()}</div></div>
-        <a class="btn secondary" href="#/sources?filter=failing">${icon("folder-search")}${t("Show failing sources")}</a></div>`
-    : "";
-  const bottom = bad.length
-    ? h`<div class="pb-row">${icon("bell-off", "danger-ic")}<div class="grow ellipsis"><b>${tn("{n} notification channel is failing:", "{n} notification channels are failing:", bad.length)}</b> <span class="muted">${bad.map((c) => `${c.name} · ${t("{error} since {time}", { error: c.error, time: clock(c.since) })}`).join(" · ")}</span></div>
-        <a class="btn ghost" href="#/settings/notifications">${icon("arrow-right")}${t("Open notifications")}</a></div>`
-    : src.length && !n?.channels
-      ? h`<div class="pb-row">${icon("bell-off", "muted-ic")}<div class="grow ellipsis muted">${t("Arca can send these to a webhook or Telegram.")}</div><a class="btn ghost" href="#/settings/notifications">${icon("arrow-right")}${t("Set up notifications")}</a></div>`
-      : "";
-  return h`<div class="card problem-card hide-phone">${top}${bottom}</div>`;
-}
-
-/** Phone: alerts that do not get through. */
-function phoneNotifyBanner(n) {
-  const bad = n?.failing ?? [];
-  if (!bad.length) return "";
-  const ok = (n.working ?? 0) > 0;
-  return h`<a class="problem-banner show-phone" href="#/settings/notifications" style="background:var(--warn-soft)">${icon("bell-off")}
-    <div class="grow"><b>${t("Alerts to {name} are failing", { name: bad.map((c) => c.name).join(", ") })}</b><div class="small ellipsis">${bad[0].error}${ok ? ` · ${t("other channels work")}` : ""}</div></div>${icon("chevron-right")}</a>`;
+  const out = [];
+  if (src.length) {
+    const e = src.filter((a) => a.status === "error").length;
+    const w = src.length - e;
+    const a = n?.alert;
+    const told = !n?.channels
+      ? t("No notification channels: nobody is told about this.")
+      : a
+        ? h`${t("Alert sent to {list} at {time}", { list: a.channels.join(", "), time: shortAt(a.at) })}<span class="hide-phone"> (${EVENT[a.event] ?? a.event}: ${a.subject})</span>`
+        : t("No alert about these has been sent yet.");
+    out.push(h`<a class="nb ${e ? "danger" : "warn"}" href="#/sources?filter=failing">${icon("circle-alert")}
+      <div class="grow"><div class="nb-t">${tn("{n} source failing", "{n} sources failing", src.length)} · ${[e && tn("{n} error", "{n} errors", e), w && tn("{n} warning", "{n} warnings", w)].filter(Boolean).join(", ")}</div>
+        <div class="nb-s">${told}${w && n?.channels ? h`<span class="hide-phone"> · ${t("warnings go to the weekly summary")}</span>` : ""}</div></div>
+      <span class="btn secondary hide-phone">${icon("filter")}${t("Show failing sources")}</span>${icon("chevron-right", "show-phone")}</a>`);
+  }
+  if (bad.length)
+    out.push(h`<a class="nb warn" href="#/settings/notifications">${icon("bell-off")}
+      <div class="grow"><div class="nb-t">${tn("{n} notification channel failing", "{n} notification channels failing", bad.length)}</div>
+        <div class="nb-s">${bad.map((c, i) => h`${i ? " · " : ""}${c.name} · ${c.error}<span class="hide-phone"> ${t("since {time}", { time: shortAt(c.since) })}</span>`)}</div></div>
+      <span class="btn secondary hide-phone">${icon("bell")}${t("Open notifications")}</span>${icon("chevron-right", "show-phone")}</a>`);
+  return out.length ? h`<div class="nb-stack">${out}</div>` : "";
 }
 
 function phoneSources(sources) {

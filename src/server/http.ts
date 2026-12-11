@@ -57,6 +57,7 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
   ["POST", "/api/clients", "admin", async (s, _p, r) => admin.createClient(s, await jsonBody(r))],
   ["DELETE", "/api/clients/:name", "admin", async (s, p) => admin.removeClient(s, p.name!)],
   ["GET", "/api/notifications", "admin", async (s) => admin.listNotifications(s)],
+  ["GET", "/api/notifications/deliveries", "admin", async (s, _p, _r, _w, u) => admin.notificationDeliveries(s, u)],
   ["POST", "/api/notifications", "admin", async (s, _p, r) => admin.saveNotification(s, null, await jsonBody(r))],
   ["PUT", "/api/notifications/:name", "admin", async (s, p, r) => admin.saveNotification(s, p.name!, await jsonBody(r))],
   ["DELETE", "/api/notifications/:name", "admin", async (s, p) => admin.deleteNotification(s, p.name!)],

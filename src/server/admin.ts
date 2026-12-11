@@ -461,6 +461,7 @@ async function notificationView(svc: Service, n: NotificationConf) {
     repoFullPercent: n.repoFullPercent ?? DEFAULT_FULL_PERCENT,
     weeklyAt: n.weeklyAt ?? DEFAULT_WEEKLY,
     last: deliveries[0] ?? null,
+    lastSentAt: deliveries.find((d) => d.ok && d.event !== "test")?.at ?? null,
     failing: failingRun(deliveries),
   };
 }
@@ -470,8 +471,15 @@ export async function listNotifications(svc: Service) {
     events: EVENTS,
     repeatHours: REPEAT_MS / 3_600_000,
     channels: await Promise.all(svc.cfg.notifications.map((n) => notificationView(svc, n))),
-    recent: svc.notifier.recent(Date.now() - 86_400_000).slice(0, 50),
+    recent: svc.notifier.recent(Date.now() - 7 * 86_400_000).slice(0, 50),
   };
+}
+
+/** Older deliveries, a page at a time (Show older). */
+export function notificationDeliveries(svc: Service, u: URL) {
+  const before = u.searchParams.get("before") || new Date().toISOString();
+  const limit = Math.min(Math.max(Number(u.searchParams.get("limit")) || 20, 1), 100);
+  return { deliveries: svc.notifier.older(before, limit) };
 }
 
 function findChannel(svc: Service, name: string) {

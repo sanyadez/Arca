@@ -151,6 +151,15 @@ export function runDuration(run, now = Date.now()) {
 
 export const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false }) : "");
 
+/** A recent moment, short: "13:10" today, "Tue 02:00" within a week, "Nov 30" before that. */
+export function shortAt(iso, now = new Date()) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (d.toDateString() === now.toDateString()) return clock(iso);
+  if (now - d < 6 * 86400_000) return `${d.toLocaleDateString(locale, { weekday: "short" })} ${clock(iso)}`;
+  return d.toLocaleDateString(locale, { day: "numeric", month: "short" });
+}
+
 /** "api:admin-laptop" → "api: admin-laptop". */
 export const trigger = (t) => (t ? t.replace(/^(api|mcp):/, "$1: ") : "");
 
@@ -275,9 +284,10 @@ export const toastError = (e) => toast(e?.message ?? String(e), "error");
  * Show a modal. `body` is h`` content; `actions` — [{label, kind, value}] from left to right.
  * Resolves with the value of the pressed action, or null on Cancel/Escape.
  * An action with `onClick(modalEl, done, button)` does not close the modal by itself: it calls done(value) when it is
- * finished (a save that may fail). `left: true` puts it at the left of the footer (Send test).
+ * finished (a save that may fail). `left: true` puts it at the left of the footer (Send test). `cancel` names the
+ * button that closes it (Close for a modal that only shows something).
  */
-export function modal({ title, body, actions = [{ label: t("OK"), kind: "primary", value: true }], onMount }) {
+export function modal({ title, body, actions = [{ label: t("OK"), kind: "primary", value: true }], onMount, cancel = t("Cancel") }) {
   return new Promise((resolve) => {
     const scrim = document.createElement("div");
     scrim.className = "scrim";
@@ -286,8 +296,8 @@ export function modal({ title, body, actions = [{ label: t("OK"), kind: "primary
       <div class="m-head">${title}</div>
       <div class="m-body">${body}</div>
       <div class="m-foot">
-        ${actions.map((a, i) => (a.left ? h`<button class="btn ${a.kind ?? "secondary"}" data-i="${i}" style="margin-right:auto">${a.icon ? icon(a.icon) : ""}${a.label}</button>` : ""))}
-        <button class="btn secondary" data-v="__cancel">${t("Cancel")}</button>
+        ${actions.map((a, i) => (a.left ? h`<button class="btn ${a.kind ?? "secondary"} m-left" data-i="${i}">${a.icon ? icon(a.icon) : ""}${a.label}</button>` : ""))}
+        <button class="btn secondary" data-v="__cancel">${cancel}</button>
         ${actions.map((a, i) => (a.left ? "" : h`<button class="btn ${a.kind ?? "primary"}" data-i="${i}">${a.icon ? icon(a.icon) : ""}${a.label}</button>`))}
       </div></div>`.s;
     const done = (v) => {
