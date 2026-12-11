@@ -369,7 +369,7 @@ textarea.input:focus { padding: 7px 11px; }
   .btn, .btn.sm { height: 44px; } .btn.icon, .btn.icon.sm { width: 44px; }
   .seg button { height: 40px; width: 44px; }
   .chip-group .chip, .filters .chip { height: 44px; }
-  .search input, .sel, .input, select.input { height: 44px; }
+  .search input, .input, select.input { height: 44px; }
   textarea.input { height: auto; }
   .hide-phone { display: none !important; }
   .stages, .counters { grid-template-columns: 1fr 1fr; }
@@ -841,6 +841,7 @@ table.t tr.click:focus-visible td { background: var(--surface-2); }
   /* a phone has no room for two columns: the label goes above its value */
   .set-row { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 14px 16px; }
   .seg.wide button { height: 44px; }
+  .sel { height: 44px; }
 }
 .kit-code { padding-right: 110px; }
 .kit-repo { display: flex; flex-direction: column; gap: 6px; padding: 12px 0; border-top: 1px solid var(--border); }
