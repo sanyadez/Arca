@@ -382,7 +382,15 @@ export class Service {
     const limit = Math.min(o.limit ?? 500, 5000);
     // Folders first, then files; both by name.
     const sorted = [...tree.nodes].sort((a, b) => (a.type === "dir") === (b.type === "dir") ? NAME_ORDER.compare(a.name, b.name) : a.type === "dir" ? -1 : 1);
-    const items = sorted.slice(offset, offset + limit).map(({ content, inode, subtree, ...n }) => ({ ...n, ...(marks?.get(n.name) ?? {}) }));
+    // Files whose data is gone (not in the index, or in a pack the last check found missing) or damaged.
+    const last = loadCheck(this.db, repoName)?.result;
+    const lostPacks = new Set(last?.problems.filter((p) => p.kind === "pack-missing").map((p) => p.pack!) ?? []);
+    const badBlobs = new Set(last?.badBlobs ?? []);
+    await repo.loadIndex();
+    const lost = (ids: string[]) => ids.some((b) => { const e = repo.lookup(b); return !e || lostPacks.has(e.pack) || badBlobs.has(b); });
+    const items = sorted
+      .slice(offset, offset + limit)
+      .map(({ content, inode, subtree, ...n }) => ({ ...n, ...(marks?.get(n.name) ?? {}), ...(n.type === "file" && content && lost(content) ? { damaged: true } : {}) }));
     return { snapshot: id, path, total: tree.nodes.length, offset, items, comparedWith };
   }
 

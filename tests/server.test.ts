@@ -274,6 +274,8 @@ describe("service: a damaged snapshot file", () => {
       let v = (await call("GET", "/api/overview")).repos[0].integrity;
       expect(v.steps.map((x: any) => [x.id, x.sources ?? null, !!x.done])).toEqual([["repair", null, false], ["backup", ["test"], false], ["check", null, false]]);
       expect((await call("GET", "/api/integrity")).main.damaged[snap].files).toBeGreaterThan(0);
+      const big = async () => (await call("GET", `/api/repos/main/snapshots/${snap}/browse`)).items.find((x: any) => x.name === "big.bin");
+      expect((await big()).damaged).toBe(true);
 
       const dry = await call("POST", "/api/repos/main/repair-index?wait=1", { dryRun: true });
       expect(dry.summary).toStartWith("Would drop");
@@ -291,6 +293,7 @@ describe("service: a damaged snapshot file", () => {
       expect(v.steps[1].done).toBeTruthy();
       expect(v.problems[0].resolved).toMatchObject({ how: "backed-up" });
       expect((await call("GET", "/api/integrity")).main.damaged).toEqual({});
+      expect((await big()).damaged).toBeUndefined(); // the backup uploaded the same blobs again
       expect((await call("POST", "/api/repos/main/check?wait=1", { readData: 1 })).status).toBe("ok");
       expect((await call("POST", "/api/repos/main/prune?wait=1")).status).toBe("ok");
     } finally {
