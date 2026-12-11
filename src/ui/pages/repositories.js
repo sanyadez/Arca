@@ -94,7 +94,7 @@ export async function page(el, _params, { session, navigate }) {
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${icon("scissors")}<b style="min-width:52px;font-weight:500">${t("Prune")}</b><span class="mono small">${cronText(r.schedules?.prune)}</span>
           ${paused ? h`<span class="warn-text" style="display:inline-flex;gap:4px;align-items:center">${icon("pause")}${t("paused until a clean check")}</span>` : ""}</div>
       </div>
-      <div style="display:flex;gap:8px;align-items:center">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <button class="btn secondary" data-check="${r.name}" ${can(session, "backup") ? "" : "disabled"}>${icon("shield-check")}${t("Check now")}${icon("chevron-down")}</button>
         <button class="btn secondary ${paused ? "paused" : ""}" data-prune="${r.name}" ${isAdmin && !paused ? "" : "disabled"} title="${paused ? t("Prune is paused until a clean check") : ""}">${icon("scissors")}${t("Prune now")}</button>${isAdmin ? "" : adminTag()}
         <span style="flex:1"></span><button class="btn secondary icon" data-more="${r.name}" aria-label="${t("More")}">${icon("ellipsis")}</button>
