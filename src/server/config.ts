@@ -7,6 +7,8 @@
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import type { RetentionPolicy } from "../core/retention";
+import { isS3Url, openBackend, type Backend } from "../backends";
+import { parseS3Url } from "../backends/s3";
 import { Cron } from "./cron";
 import { isClientSource, isRemoteSource, openSource, parseClientUrl, type SshExtra } from "../sources";
 import { CHANNEL_TYPES, DEFAULT_EVENTS, EVENTS, type NotificationConf } from "./notify";
@@ -19,6 +21,10 @@ export interface RepoConf {
   /** Check schedule; defaults to daily at 05:00, reading the data of 5% of packs. */
   check?: string;
   checkReadData?: number;
+  /** For s3:// addresses: region, path-style addressing and the file with the keys ({"accessKeyId", "secretAccessKey"}). */
+  s3?: { region?: string; pathStyle?: boolean; keysFile?: string };
+  /** Space you allow this repository, in bytes, where the storage cannot tell (S3): feeds "almost full". */
+  softLimit?: number;
 }
 
 export interface SourceConf {
@@ -93,7 +99,16 @@ export function validateConfig(raw: any, baseDir: string): Config {
     if (!NAME.test(name)) err(`invalid repository name "${name}"`);
     if (typeof r?.url !== "string") err(`repository ${name}: url is required`);
     for (const k of ["prune", "check"] as const) if (r[k]) new Cron(r[k]);
-    cfg.repos[name] = { ...r, passwordFile: r.passwordFile ? abs(r.passwordFile) : undefined };
+    if (isS3Url(r.url)) {
+      parseS3Url(r.url);
+      if (r.s3 !== undefined && (typeof r.s3 !== "object" || r.s3 === null)) err(`repository ${name}: s3 must be an object`);
+    } else if (r.s3) err(`repository ${name}: s3 settings are only for s3:// addresses`);
+    if (r.softLimit !== undefined && !(Number(r.softLimit) > 0)) err(`repository ${name}: softLimit must be a positive number of bytes`);
+    cfg.repos[name] = {
+      ...r,
+      passwordFile: r.passwordFile ? abs(r.passwordFile) : undefined,
+      ...(r.s3 ? { s3: { ...r.s3, ...(r.s3.keysFile ? { keysFile: abs(r.s3.keysFile) } : {}) } } : {}),
+    };
   }
   for (const [name, s] of Object.entries<any>(raw.sources ?? {})) {
     if (!NAME.test(name)) err(`invalid source name "${name}"`);
@@ -133,6 +148,13 @@ export function validateConfig(raw: any, baseDir: string): Config {
 export async function loadConfig(path: string): Promise<Config> {
   const p = resolve(path);
   return validateConfig(JSON.parse(await readFile(p, "utf8")), dirname(p));
+}
+
+/** Open the storage of a repository: S3 keys come from its keys file (or the AWS_* environment). */
+export async function repoBackend(r: RepoConf): Promise<Backend> {
+  if (!isS3Url(r.url)) return openBackend(r.url);
+  const keys = r.s3?.keysFile ? (JSON.parse(await readFile(r.s3.keysFile, "utf8")) as { accessKeyId?: string; secretAccessKey?: string }) : {};
+  return openBackend(r.url, { s3: { region: r.s3?.region, pathStyle: r.s3?.pathStyle, accessKeyId: keys.accessKeyId, secretAccessKey: keys.secretAccessKey } });
 }
 
 export async function repoPassword(name: string, r: RepoConf): Promise<string> {

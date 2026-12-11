@@ -731,3 +731,25 @@ table.t.problems tr.solved .chip { color: var(--text-muted); }
 }
 .repo-grid { grid-template-columns: repeat(auto-fill, minmax(440px, 1fr)); }
 @media (max-width: 767px) { .repo-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ── S3 repository form and card ── */
+.f-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.f-row.wide-first { grid-template-columns: 1fr 180px; }
+.modal[data-type="s3"] .name-row { grid-template-columns: 180px 1fr; }
+.modal:not([data-type="s3"]) .name-row { grid-template-columns: 1fr; }
+.s3-fields { display: flex; flex-direction: column; gap: 14px; }
+.s3-fields .field { margin: 0; }
+.input-wrap .suffix { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.input.error { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
+.switch-row { display: flex; gap: 12px; align-items: flex-start; }
+.switch-row .tgl { margin-top: 2px; }
+.space-note { display: flex; gap: 8px; align-items: flex-start; background: var(--surface-2); border-radius: var(--radius-md); padding: 10px 12px; font-size: var(--text-xs); color: var(--text-muted); }
+.space-note .i { width: 16px; height: 16px; flex: none; }
+.add-card { display: flex; align-items: center; gap: 14px; padding: 16px 24px; min-height: 72px; align-self: start; color: var(--text); border-style: dashed; }
+.add-card:hover { text-decoration: none; background: var(--surface-2); }
+.add-card .grow { flex: 1; min-width: 0; }
+@media (max-width: 767px) {
+  .f-row, .f-row.wide-first, .modal[data-type="s3"] .name-row { grid-template-columns: 1fr; }
+  .modal.tall .input { height: 44px; }
+}
+.add-card { font: inherit; cursor: pointer; text-align: left; width: 100%; background: var(--surface); }

@@ -4,7 +4,6 @@
  */
 import { mkdir } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { openBackend } from "../backends";
 import { Repository, type Snapshot } from "../core/repo";
 import { backup } from "../core/backup";
 import { restore } from "../core/restore";
@@ -19,7 +18,7 @@ import { formatBytes } from "../util";
 import { hostname } from "node:os";
 import { VERSION_STRING } from "../version";
 import { isClientSource, openSource, parseClientUrl } from "../sources";
-import { type Config, repoPassword } from "./config";
+import { type Config, repoBackend, repoPassword } from "./config";
 import { Cron } from "./cron";
 import { RunsDb, type Run, type RunKind } from "./db";
 import { LiveRun } from "./live";
@@ -79,7 +78,7 @@ export class Service {
     if (!rc) throw new HttpError(404, `Unknown repository: ${name}`);
     let p = this.repos.get(name);
     if (!p) {
-      p = (async () => Repository.open(openBackend(rc.url), await repoPassword(name, rc)))();
+      p = (async () => Repository.open(await repoBackend(rc), await repoPassword(name, rc)))();
       p.catch(() => this.repos.delete(name));
       this.repos.set(name, p);
     }
@@ -489,6 +488,8 @@ export class Service {
     return Object.entries(this.cfg.repos).map(([name, r]) => ({
       name,
       url: r.url,
+      ...(r.s3 ? { s3: { region: r.s3.region ?? null, pathStyle: !!r.s3.pathStyle } } : {}),
+      softLimit: r.softLimit ?? null,
       prune: r.prune ?? DEFAULT_PRUNE,
       check: r.check ?? DEFAULT_CHECK,
     }));
@@ -509,14 +510,18 @@ export class Service {
     this.statsPending.add(name);
     try {
       const repo = await this.repo(name);
-      const [packs, snaps, usage] = await Promise.all([
+      const [packs, snaps, usage0] = await Promise.all([
         repo.backend.list("data"),
         repo.listSnapshots(),
         repo.backend.usage?.().catch(() => null) ?? null,
       ]);
+      let usage = usage0;
       const latest = new Map<string, number>();
       for (const { snapshot: s } of snaps) latest.set(`${s.host}\0${s.source}`, s.stats?.bytes ?? 0);
       const stored = packs.reduce((a, f) => a + f.size, 0);
+      // Storage that cannot tell its size (S3): the soft limit set for the repository, if any.
+      const limit = this.cfg.repos[name]?.softLimit;
+      if (!usage && limit) usage = { used: stored, total: limit };
       const protectedBytes = [...latest.values()].reduce((a, b) => a + b, 0);
       const stats: RepoStats = {
         stored,
@@ -574,6 +579,8 @@ export class Service {
         stats: this.repoStats(name),
         lastCheck: check && { id: check.id, status: check.status, finished: check.finished, summary: check.summary },
         integrity: integrityView(this.db, name, Object.keys(this.cfg.sources)),
+        ...(r.s3 ? { s3: { region: r.s3.region ?? null, pathStyle: !!r.s3.pathStyle } } : {}),
+        softLimit: r.softLimit ?? null,
       };
     });
     const attention = [

@@ -12,11 +12,11 @@
  * overwrite existing backups, and it reaches the storage only while one of its jobs is running.
  */
 import { createHash } from "node:crypto";
-import { openBackend, type Backend } from "../backends";
+import type { Backend } from "../backends";
 import { NotFoundError } from "../backends/types";
 import type { FolderSummary } from "../core/source";
 import { parseClientUrl } from "../sources";
-import { repoPassword, type Config } from "./config";
+import { repoBackend, repoPassword, type Config } from "./config";
 import { HttpError, type JobControl } from "./service";
 
 /** A client that polled within this time counts as online. */
@@ -222,7 +222,7 @@ export class ClientHub {
       owner: job.owner,
       repo: job.repo,
       password: await repoPassword(job.repo, rc),
-      ranged: this.backend(job.repo).ranged,
+      ranged: (await this.backend(job.repo)).ranged,
     };
     ctl.log("client", `Waiting for client ${client} to pick up the job`);
     return new Promise<ClientBackupResult>((resolve, reject) => {
@@ -338,11 +338,11 @@ export class ClientHub {
 
   // ── storage proxy ──
 
-  private backend(repo: string): Backend {
-    const url = this.cfg().repos[repo]?.url;
-    if (!url) throw new HttpError(404, `Unknown repository: ${repo}`);
-    let b = this.backends.get(url);
-    if (!b) this.backends.set(url, (b = openBackend(url)));
+  private async backend(repo: string): Promise<Backend> {
+    const rc = this.cfg().repos[repo];
+    if (!rc) throw new HttpError(404, `Unknown repository: ${repo}`);
+    let b = this.backends.get(rc.url);
+    if (!b) this.backends.set(rc.url, (b = await repoBackend(rc)));
     return b;
   }
 
@@ -352,7 +352,7 @@ export class ClientHub {
     const job = [...this.running.values()].find((p) => p.client === client && p.job.repo === repo);
     if (!job) throw new HttpError(403, `No running job of this client uses repository ${repo}`);
     job.last = Date.now();
-    const b = this.backend(repo);
+    const b = await this.backend(repo);
 
     if (rest === "list" && req.method === "GET") {
       const dir = url.searchParams.get("dir") ?? "";

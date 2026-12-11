@@ -16,7 +16,7 @@ ciphertext. AI agents can use it through its own MCP server: start a backup, loo
 **What does it do?**
 You list the folders to keep — configs, app data, documents — and when to back them up. Arca cuts every file
 into chunks by content, stores each unique chunk once, encrypts it and writes it to the repository: a local
-disk or an SFTP server. The next snapshot only uploads what changed. Old snapshots are thinned out by a
+disk, an SFTP server or an S3 bucket. The next snapshot only uploads what changed. Old snapshots are thinned out by a
 retention policy (keep 7 daily, 4 weekly, 12 monthly…), unused data is pruned, and the repository is
 checked regularly by downloading and decrypting part of it.
 
@@ -69,7 +69,8 @@ Works now:
 - Snapshots of folders with excludes; a repeated snapshot reads only changed files (size, mtime, inode).
 - Deduplication by content-defined chunks (FastCDC), across files and snapshots; zstd compression.
 - AES-256-GCM, a separate key per repository behind a password (scrypt); several passwords per repository.
-- Storage: a local folder, SFTP (through the system OpenSSH).
+- Storage: a local folder, SFTP (through the system OpenSSH), S3-compatible buckets (AWS, Backblaze B2, Cloudflare R2,
+  Hetzner, Wasabi, MinIO…) through Bun's built-in S3 client.
 - Sources: local folders, folders on other machines over SSH (with an optional forced command), and clients:
   machines that back up their own folders to the server, encrypting locally, append-only.
 - Restore of a whole snapshot or a part of it into a new folder; existing files are never overwritten.
@@ -82,7 +83,7 @@ Works now:
 - MCP for agents.
 - `arca-restore`: restore without the server.
 
-Planned: S3 and other cloud storage, several storages per source, database dumps, email notifications, several users
+Planned: several storages per source, database dumps, email notifications, several users
 and restore onto a client.
 
 ## Install

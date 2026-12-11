@@ -33,7 +33,7 @@ export async function page(el, _params, { session, navigate }) {
           : t("Encrypted storage for {host}: {repos}", { host: data.server.host, repos: tn("{n} repository", "{n} repositories", repos.length) })}</div></div>
         <div class="actions"><button class="btn primary" id="add" ${isAdmin ? "" : "disabled"}>${icon("plus")}${t("Add repository")}</button>${isAdmin ? "" : adminTag()}</div>
       </div>
-      ${repos.length ? h`<div class="grid repo-grid">${repos.map((r) => repoCard(r))}</div>${repos.filter((r) => r.integrity && (r.integrity.errors || r.integrity.warnings)).map(checkResult)}` : h`<div class="card pad"><div class="notice info">${icon("info")}<div>${t("No repository yet. A repository is where encrypted backups live: a local disk or an SFTP server.")}</div></div></div>`}
+      ${repos.length ? h`<div class="grid repo-grid">${repos.map((r) => repoCard(r))}${isAdmin ? h`<button type="button" class="card add-card" id="add2">${icon("plus")}<div class="grow" style="text-align:left"><b style="font-weight:500">${t("Add repository")}</b><div class="muted small">${t("Local folder, SFTP server or S3 bucket · an off-site copy protects from fire and theft")}</div></div>${icon("chevron-right")}</button>` : ""}</div>${repos.filter((r) => r.integrity && (r.integrity.errors || r.integrity.warnings)).map(checkResult)}` : h`<div class="card pad"><div class="notice info">${icon("info")}<div>${t("No repository yet. A repository is where encrypted backups live: a local disk, an SFTP server or an S3 bucket.")}</div></div></div>`}
       <div class="card" style="margin-top:24px">
         <div class="card-head"><div>${t("Maintenance history")}<div class="muted small" style="font-weight:400">${t("Latest check and prune runs")}</div></div><a class="btn ghost" href="#/runs?kind=check">${icon("activity")}${t("View all runs")}</a></div>
         ${history.length ? h`<div class="table-wrap"><table class="t"><thead><tr><th>${t("Status")}</th><th>${t("Operation")}</th><th>${t("Repository")}</th><th class="hide-phone">${t("Summary")}</th><th>${t("When · trigger")}</th><th class="right">${t("Duration")}</th></tr></thead>
@@ -48,6 +48,7 @@ export async function page(el, _params, { session, navigate }) {
       </div>`.s;
 
     el.querySelector("#add").onclick = () => addRepo();
+    el.querySelector("#add2")?.addEventListener("click", () => addRepo());
     el.querySelectorAll("tr[data-run]").forEach((r) => (r.onclick = () => navigate(`runs/${r.dataset.run}`)));
     el.querySelectorAll("[data-check]").forEach((b) => (b.onclick = () => checkMenu(b, b.dataset.check)));
     el.querySelectorAll("[data-prune]").forEach((b) => (b.onclick = () => pruneDialog(b.dataset.prune)));
@@ -73,16 +74,20 @@ export async function page(el, _params, { session, navigate }) {
     const pct = u?.total ? Math.round((u.used / u.total) * 100) : null;
     const status = repoStatus(r);
     const sftp = r.url.startsWith("sftp://");
+    const s3 = /^s3(\+https?)?:\/\//.test(r.url);
     const conf = data.repoConf?.[r.name];
     const sources = data.sources.filter((s) => s.repo === r.name).length;
     const iv = r.integrity;
     const paused = !!iv?.prunePaused;
     const full = pct >= 85 ? h`<span class="badge warning"><span class="dot"></span>${t("Warning: disk {pct}% full", { pct })}</span>` : "";
     return h`<div class="card pad" style="display:flex;flex-direction:column;gap:14px;${iv?.errors ? "border-color:var(--danger)" : ""}">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="display:flex;gap:8px;align-items:center"><b style="font-size:18px">${r.name}</b><span class="tag">${sftp ? "SFTP" : t("Local folder")}</span></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="display:flex;gap:8px;align-items:center"><b style="font-size:18px">${r.name}</b><span class="tag">${s3 ? "S3" : sftp ? "SFTP" : t("Local folder")}</span></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">${iv?.errors ? h`${full}<span class="badge error"><span class="dot"></span>${problemCounts(iv)}</span>` : full || badge(status)}</div></div>
       <div class="path" style="max-width:100%;margin-top:-8px">${r.url}</div>
-      ${u ? h`<div><div style="display:flex;justify-content:space-between;font-size:var(--text-sm)"><span class="muted">${t("Disk usage")}</span><span class="mono small">${t("{used} of {total} · {pct}%", { used: bytes(u.used), total: bytes(u.total), pct })}</span></div>
+      ${s3 ? h`<div class="muted small" style="margin-top:-10px">${[providerOf(r.url)?.name ?? t("S3-compatible"), r.s3?.region, r.s3?.pathStyle ? t("path-style") : t("virtual-hosted")].filter(Boolean).join(" · ")}</div>` : ""}
+      ${s3 && !u ? h`<div><div style="display:flex;justify-content:space-between;font-size:var(--text-sm)"><span class="muted">${t("Space")}</span><span class="mono small">${t("no limit set")}</span></div>
+        <div class="space-note" style="margin-top:8px">${icon("infinity")}<span>${t("Quota unknown: the provider bills per GiB. Set a soft limit in ⋯ to get “Repository almost full” alerts.")}</span></div></div>` : ""}
+      ${u ? h`<div><div style="display:flex;justify-content:space-between;font-size:var(--text-sm)"><span class="muted">${s3 ? t("Space") : t("Disk usage")}</span><span class="mono small">${s3 ? t("{used} of {total} limit · {pct}%", { used: bytes(u.used), total: bytes(u.total), pct }) : t("{used} of {total} · {pct}%", { used: bytes(u.used), total: bytes(u.total), pct })}</span></div>
         <div class="bar ${pct >= 85 ? "warn" : "neutral"}" style="margin-top:8px"><span style="width:${pct}%"></span></div></div>` : ""}
       <div class="grid" style="grid-template-columns:repeat(3,1fr);gap:14px 16px">
         ${big(t("Stored"), st ? bytes(st.stored) : "—")}${big(t("Logical"), st ? bytes(st.protected) : "—")}${big(t("Dedup"), st?.dedup ? `${st.dedup}×` : "—")}
@@ -316,11 +321,43 @@ export async function page(el, _params, { session, navigate }) {
 
   function repoMenu(anchor, name) {
     const r = data.repos.find((x) => x.name === name);
+    const s3 = /^s3(\+https?)?:\/\//.test(r.url);
     menu(anchor, [
+      ...(s3 && isAdmin ? [{ label: t("Set soft limit…"), icon: "gauge", onClick: () => softLimitDialog(r) }] : []),
       { label: t("Copy address"), icon: "copy", onClick: () => copyText(r.url) },
       { label: t("Snapshots"), icon: "camera", onClick: () => navigate(`snapshots?repo=${encodeURIComponent(name)}`) },
       ...(isAdmin ? ["-", { label: t("Forget this repository…"), icon: "x", danger: true, onClick: () => removeRepo(name) }] : []),
     ]);
+  }
+
+  /** A soft limit for storage that cannot tell its size (S3): the card gets a bar and "almost full" alerts work. */
+  async function softLimitDialog(r) {
+    const GiB = 1024 ** 3;
+    let typed = r.softLimit ? String(Math.round(r.softLimit / GiB)) : "";
+    const v = await modal({
+      title: t("Soft limit for {name}", { name: r.name }),
+      body: h`<p class="muted" style="margin:-6px 0 0">${t("The provider does not tell Arca how much space it allows. Set how much this repository may use: the card shows a bar and the “Repository almost full” notification works from it. Nothing is enforced.")}</p>
+        <div class="field"><label for="soft-limit">${t("Limit, GiB")}</label><input class="input big mono" id="soft-limit" type="number" min="1" step="1" value="${r.softLimit ? Math.round(r.softLimit / GiB) : ""}" placeholder="1024" /></div>`,
+      actions: [
+        ...(r.softLimit ? [{ label: t("Remove the limit"), kind: "secondary", left: true, value: "clear" }] : []),
+        { label: t("Save"), kind: "primary", value: "save" },
+      ],
+      onMount: (m) => {
+        m.classList.add("bs");
+        m.querySelector("#soft-limit").addEventListener("input", (e) => (typed = e.target.value));
+        m.querySelector("#soft-limit").focus();
+      },
+    }).then((x) => (x === "save" ? Number(typed || 0) : x));
+    if (v === null || v === undefined) return;
+    const softLimit = v === "clear" ? null : Math.round(Number(v) * GiB);
+    if (softLimit !== null && !(softLimit > 0)) return toastError(new Error(t("Enter a number of GiB")));
+    try {
+      await api(`/api/repos/${encodeURIComponent(r.name)}`, { method: "PUT", body: { softLimit } });
+      toast(softLimit ? t("Soft limit of {name}: {size}", { name: r.name, size: bytes(softLimit) }) : t("Soft limit of {name} removed", { name: r.name }), "ok");
+      load();
+    } catch (e) {
+      toastError(e);
+    }
   }
 
   async function removeRepo(name) {
@@ -403,18 +440,59 @@ export function passphrase() {
   return s.match(/.{5}/g).join("-");
 }
 
-/** Create or connect a repository. Resolves with the API result or null. */
+/** S3 providers: the endpoint template ({region} is filled in), a default region, path-style addressing. */
+export const PROVIDERS = [
+  { id: "aws", name: "Amazon S3", domain: "amazonaws.com", endpoint: "s3.{region}.amazonaws.com", region: "us-east-1", pathStyle: false },
+  { id: "b2", name: "Backblaze B2", domain: "backblazeb2.com", endpoint: "s3.{region}.backblazeb2.com", region: "eu-central-003", pathStyle: false },
+  { id: "r2", name: "Cloudflare R2", domain: "r2.cloudflarestorage.com", endpoint: "<account-id>.r2.cloudflarestorage.com", region: "auto", pathStyle: false },
+  { id: "hetzner", name: "Hetzner Object Storage", domain: "your-objectstorage.com", endpoint: "{region}.your-objectstorage.com", region: "fsn1", pathStyle: false },
+  { id: "wasabi", name: "Wasabi", domain: "wasabisys.com", endpoint: "s3.{region}.wasabisys.com", region: "us-east-1", pathStyle: false },
+  { id: "minio", name: "MinIO / self-hosted", domain: "", endpoint: "", region: "us-east-1", pathStyle: true },
+  { id: "other", name: "Other S3-compatible", domain: "", endpoint: "", region: "", pathStyle: false },
+];
+
+/** Which provider an s3:// address belongs to, by the endpoint domain. */
+export function providerOf(url) {
+  const host = /^s3(\+https?)?:\/\/([^/]+)/.exec(url)?.[2] ?? "";
+  return PROVIDERS.find((p) => p.domain && host.endsWith(p.domain)) ?? null;
+}
+
+/** The address shown under the S3 fields: s3://endpoint/bucket/prefix (s3+http:// for plain http). */
+function s3Preview(endpoint, bucket, prefix) {
+  const http = /^http:\/\//i.test(endpoint);
+  const host = endpoint.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  const pre = prefix.split("/").filter(Boolean).join("/");
+  return `${http ? "s3+http" : "s3"}://${host || "…"}/${bucket || "…"}${pre ? `/${pre}` : ""}`;
+}
+
+/** Create or connect a repository: a local folder, SFTP or an S3 bucket. Resolves with the API result or null. */
 export async function repoDialog() {
   let mEl;
   let pass = passphrase();
+  let s3Tested = null; // the S3 settings of the last successful test (JSON), for "Create" to be allowed
   const v = await modal({
     title: t("Add repository"),
     body: h`<div class="muted" style="margin-top:-8px">${t("Where encrypted backups live")}</div>
-      <div class="field"><label>${t("Type")}</label><div class="seg wide" id="type"><button type="button" data-t="local" class="on">${icon("folder")}${t("Local folder")}</button><button type="button" data-t="sftp">${icon("server")}SFTP</button></div></div>
+      <div class="field"><label>${t("Type")}</label><div class="seg wide" id="type"><button type="button" data-t="local" class="on">${icon("folder")}${t("Local folder")}</button><button type="button" data-t="sftp">${icon("server")}SFTP</button><button type="button" data-t="s3">${icon("cloud")}S3</button></div></div>
       <div class="field"><label>${t("Mode")}</label><div class="seg wide" id="mode"><button type="button" data-m="create" class="on">${t("Create new")}</button><button type="button" data-m="connect">${t("Connect existing")}</button></div></div>
-      <div class="field"><label for="r-name">${t("Name")}</label><input class="input big" id="r-name" placeholder="nas" autocomplete="off" /></div>
-      <div class="field"><label for="r-url">${t("Address")}</label><input class="input big mono" id="r-url" placeholder="/mnt/backup/arca" autocomplete="off" />
+      <div class="f-row name-row"><div class="field" id="name-field"><label for="r-name">${t("Name")}</label><input class="input big" id="r-name" placeholder="nas" autocomplete="off" /></div>
+        <div class="field s3-only hidden"><label for="s3-provider">${t("Provider")}</label><select class="input big" id="s3-provider">${PROVIDERS.map((p) => h`<option value="${p.id}">${p.id === "other" ? t("Other S3-compatible") : p.name}</option>`)}</select></div></div>
+      <div class="field not-s3"><label for="r-url">${t("Address")}</label><input class="input big mono" id="r-url" placeholder="/mnt/backup/arca" autocomplete="off" />
         <div style="display:flex;gap:10px;align-items:center;margin-top:6px"><button type="button" class="btn secondary" id="test">${icon("refresh-cw")}${t("Test connection")}</button><span id="test-res"></span></div></div>
+      <div class="s3-only hidden s3-fields">
+        <div class="f-row wide-first"><div class="field"><label for="s3-endpoint">${t("Endpoint")}</label><input class="input big mono" id="s3-endpoint" placeholder="s3.example.com" autocomplete="off" spellcheck="false" /></div>
+          <div class="field"><label for="s3-region">${t("Region")}</label><input class="input big mono" id="s3-region" placeholder="us-east-1" autocomplete="off" spellcheck="false" /></div></div>
+        <div class="f-row"><div class="field"><label for="s3-bucket">${t("Bucket")}</label><input class="input big mono" id="s3-bucket" placeholder="arca-backups" autocomplete="off" spellcheck="false" /></div>
+          <div class="field"><label for="s3-prefix">${t("Prefix")} <span class="muted small" style="font-weight:400">${t("optional")}</span></label><div class="input-wrap"><input class="input big mono" id="s3-prefix" placeholder="vault" autocomplete="off" spellcheck="false" /><span class="suffix mono muted">/</span></div></div></div>
+        <div class="muted small mono" id="s3-addr"></div>
+        <div class="f-row"><div class="field"><label for="s3-key">${t("Access key ID")}</label><input class="input big mono" id="s3-key" autocomplete="off" spellcheck="false" /></div>
+          <div class="field"><label for="s3-secret">${t("Secret access key")}</label><div class="input-wrap"><input class="input big mono" id="s3-secret" type="password" autocomplete="new-password" spellcheck="false" /><button type="button" class="btn ghost icon sm" id="s3-eye" aria-label="${t("Show")}">${icon("eye")}</button></div>
+            <div class="err-text hidden small" id="s3-secret-err"></div></div></div>
+        <div class="switch-row"><label class="tgl"><input type="checkbox" id="s3-path" /><span></span></label><div><label for="s3-path"><b style="font-weight:500">${t("Path-style addressing")}</b></label>
+          <div class="muted small">${t("endpoint/bucket instead of bucket.endpoint. Needed for MinIO and most self-hosted S3; off for AWS, Backblaze, R2 and Wasabi.")}</div></div></div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="btn secondary" id="s3-test" disabled>${icon("plug")}${t("Test connection")}</button><span class="muted small" id="s3-test-hint">${t("Writes, reads and deletes one small test object")}</span></div>
+        <div id="s3-res"></div>
+      </div>
       <div class="field" id="pass-new"><label>${t("Password")}</label>
         <div class="card" style="background:var(--surface-2);padding:14px 16px;display:flex;flex-direction:column;gap:8px">
           <div style="display:flex;justify-content:space-between;align-items:center"><span class="muted small">${t("Generated passphrase")}</span>
@@ -428,21 +506,63 @@ export async function repoDialog() {
     actions: [{ label: t("Create repository"), kind: "primary", icon: "plus", value: "go" }],
     onMount: (m) => {
       mEl = m;
+      m.classList.add("tall");
       const $ = (s) => m.querySelector(s);
       const go = $(".m-foot .btn.primary");
-      const state = { type: "local", mode: "create" };
+      const state = { type: "local", mode: "create", provider: "aws", region: "" };
+      const s3Body = () => ({
+        type: "s3",
+        endpoint: $("#s3-endpoint").value.trim(),
+        region: $("#s3-region").value.trim(),
+        bucket: $("#s3-bucket").value.trim(),
+        prefix: $("#s3-prefix").value.trim(),
+        pathStyle: $("#s3-path").checked,
+        accessKeyId: $("#s3-key").value.trim(),
+        secretAccessKey: $("#s3-secret").value.trim(),
+      });
+      m.s3Body = s3Body;
+      const s3Ready = () => { const b = s3Body(); return !!(b.endpoint && b.bucket && b.accessKeyId && b.secretAccessKey); };
       const sync = () => {
         $("#pass").textContent = pass;
         const create = state.mode === "create";
+        const s3 = state.type === "s3";
+        m.querySelectorAll(".s3-only").forEach((x) => x.classList.toggle("hidden", !s3));
+        m.querySelectorAll(".not-s3").forEach((x) => x.classList.toggle("hidden", s3));
         $("#pass-new").classList.toggle("hidden", !create);
         $("#pass-old").classList.toggle("hidden", create);
         $("#warn").classList.toggle("hidden", !create);
         $("#saved-row").classList.toggle("hidden", !create);
         $("#r-url").placeholder = state.type === "sftp" ? "sftp://user@storage.example/srv/arca" : "/mnt/backup/arca";
+        const b = s3Body();
+        $("#s3-addr").textContent = `${t("Address")}  ${s3Preview(b.endpoint, b.bucket, b.prefix)}`;
+        $("#s3-test").disabled = !s3Ready();
+        $("#s3-test-hint").textContent = s3Ready() ? t("Writes, reads and deletes one small test object") : t("Fill in Endpoint, Bucket and the keys first");
         go.innerHTML = h`${icon("plus")}${create ? t("Create repository") : t("Connect repository")}`.s;
-        go.disabled = !$("#r-name").value.trim() || !$("#r-url").value.trim() || (create ? !$("#saved").checked : $("#r-pass").value.length < 8);
+        const target = s3 ? s3Ready() && (!create || s3Tested === JSON.stringify(b)) : !!$("#r-url").value.trim();
+        go.disabled = !$("#r-name").value.trim() || !target || (create ? !$("#saved").checked : $("#r-pass").value.length < 8);
         m.dataset.type = state.type;
         m.dataset.mode = state.mode;
+      };
+      const applyProvider = () => {
+        const p = PROVIDERS.find((x) => x.id === $("#s3-provider").value);
+        state.provider = p.id;
+        $("#s3-region").value = p.region;
+        $("#s3-endpoint").value = p.endpoint.replace("{region}", p.region);
+        $("#s3-endpoint").placeholder = p.id === "minio" ? "http://minio.lan:9000" : "s3.example.com";
+        $("#s3-path").checked = p.pathStyle;
+        state.region = p.region;
+      };
+      $("#s3-provider").onchange = () => (applyProvider(), sync());
+      // Typing a region keeps a templated endpoint in step: s3.<region>.backblazeb2.com
+      $("#s3-region").addEventListener("input", (e) => {
+        const p = PROVIDERS.find((x) => x.id === state.provider);
+        const ep = $("#s3-endpoint");
+        if (p?.endpoint.includes("{region}") && ep.value === p.endpoint.replace("{region}", state.region)) ep.value = p.endpoint.replace("{region}", e.target.value.trim());
+        state.region = e.target.value.trim();
+      });
+      $("#s3-eye").onclick = () => {
+        const i = $("#s3-secret");
+        i.type = i.type === "password" ? "text" : "password";
       };
       m.querySelectorAll("#type [data-t]").forEach((b) => (b.onclick = () => {
         state.type = b.dataset.t;
@@ -469,6 +589,48 @@ export async function repoDialog() {
           $("#test-res").innerHTML = h`<span class="badge error"><span class="dot"></span>${e.message}</span>`.s;
         }
       };
+      $("#s3-test").onclick = async () => {
+        const body = s3Body();
+        const box = $("#s3-res");
+        m.querySelectorAll(".s3-fields .input").forEach((x) => x.classList.remove("error"));
+        $("#s3-secret-err").classList.add("hidden");
+        box.innerHTML = h`<div class="notice">${icon("loader-circle", "spin")}<div>${t("Testing the connection…")}</div></div>`.s;
+        let r;
+        try {
+          r = await api("/api/repos/test", { method: "POST", body });
+        } catch (e) {
+          r = { reachable: false, error: e.message };
+        }
+        s3Tested = null;
+        if (r.reachable) {
+          const create = state.mode === "create";
+          const where = body.prefix ? `${body.prefix.split("/").filter(Boolean).join("/")}/` : t("the bucket root");
+          const head = r.isRepo ? t("Connected · found an Arca repository") : r.empty ? t("Connected · bucket is empty under {where}", { where }) : t("Connected · {where} already has files", { where });
+          const ok = r.isRepo ? !create : r.empty || !create;
+          if (r.empty || r.isRepo) s3Tested = JSON.stringify(body);
+          box.innerHTML = h`<div class="notice ${ok ? "ok" : "warn"}">${icon(ok ? "circle-check" : "triangle-alert")}<div><b style="font-weight:500">${head}</b>
+            <div class="mono small muted" style="margin-top:4px">PUT ${r.ms.write}ms · GET ${r.ms.read}ms · DELETE ${r.ms.delete}ms${body.region ? ` · ${t("region")} ${body.region}` : ""}</div>
+            ${r.isRepo && create ? h`<div class="small" style="margin-top:4px">${t("Switch to Connect existing and enter its password.")}</div>` : ""}
+            ${!r.isRepo && !r.empty ? h`<div class="small" style="margin-top:4px">${t("Prefix already has files: choose another prefix, or Connect existing.")}</div>` : ""}
+            ${ok ? h`<div class="small" style="margin-top:4px">${t("Space is billed by the provider; Arca cannot see a quota. Set a soft limit later to get “almost full” alerts.")}</div>` : ""}</div></div>`.s;
+          if (r.isRepo && create) $('#mode [data-m="connect"]').click();
+        } else {
+          const e = r.s3Error ?? {};
+          const FIELD = { secretAccessKey: "#s3-secret", accessKeyId: "#s3-key", bucket: "#s3-bucket", region: "#s3-region", endpoint: "#s3-endpoint" };
+          if (FIELD[e.field]) $(FIELD[e.field]).classList.add("error");
+          if (e.field === "secretAccessKey") {
+            $("#s3-secret-err").textContent = t("Does not match the key ID");
+            $("#s3-secret-err").classList.remove("hidden");
+          }
+          const title = e.code ? `${/AccessDenied|SignatureDoesNotMatch|InvalidAccessKeyId/.test(e.code) ? t("Access denied") : t("Error")}: ${e.code}${e.http ? ` (HTTP ${e.http})` : ""}` : t("Cannot connect");
+          box.innerHTML = h`<div class="notice danger">${icon("circle-x")}<div><b style="font-weight:500">${title}</b>
+            <div class="mono small muted" style="margin-top:4px;word-break:break-all">${e.op ? `${{ write: "PUT", read: "GET", delete: "DELETE", list: "LIST" }[e.op] ?? e.op} ` : ""}${r.url ?? ""}</div>
+            <div class="small" style="margin-top:4px">${e.hint ? s3Hint(e.field) : r.error}</div></div></div>`.s;
+        }
+        sync();
+      };
+      $("#s3-provider").value = "aws";
+      applyProvider();
       sync();
       $("#r-name").focus();
     },
@@ -476,12 +638,25 @@ export async function repoDialog() {
   if (v !== "go") return null;
   const $ = (s) => mEl.querySelector(s);
   const create = mEl.dataset.mode === "create";
+  const s3 = mEl.dataset.type === "s3";
   try {
-    return await api("/api/repos", { method: "POST", body: { name: $("#r-name").value.trim(), url: $("#r-url").value.trim(), password: create ? pass : $("#r-pass").value, create } });
+    const base = { name: $("#r-name").value.trim(), password: create ? pass : $("#r-pass").value, create };
+    return await api("/api/repos", { method: "POST", body: s3 ? { ...base, ...mEl.s3Body() } : { ...base, url: $("#r-url").value.trim() } });
   } catch (e) {
     toastError(e);
     return null;
   }
+}
+
+/** Advice for the field the S3 error points at (the server's hint, in the reader's language). */
+function s3Hint(field) {
+  return {
+    secretAccessKey: t("The secret key does not match the access key. Copy it again from the provider console."),
+    accessKeyId: t("The key has no access to this bucket, or the provider does not know it. Check the key and its rights (it also needs to delete files for prune)."),
+    bucket: t("There is no such bucket. Create it in the provider console."),
+    region: t("The bucket is in another region: check Region."),
+    endpoint: t("The endpoint does not answer. Check the address, http:// or https://, and the port."),
+  }[field] ?? "";
 }
 
 export { raw };

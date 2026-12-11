@@ -46,7 +46,10 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
   ["POST", "/api/sources/:name/exclude", "admin", async (s, p, r) => admin.addExclude(s, p.name!, (await jsonBody(r)).pattern)],
   ["POST", "/api/sources/preview", "admin", async (s, _p, r) => admin.previewSource(s, await jsonBody(r))],
   ["POST", "/api/repos", "admin", async (s, _p, r) => admin.createRepo(s, await jsonBody(r))],
-  ["POST", "/api/repos/test", "admin", async (_s, _p, r) => admin.testStorage((await jsonBody(r)).url)],
+  ["POST", "/api/repos/test", "admin", async (_s, _p, r) => {
+    const b = await jsonBody(r);
+    return admin.testStorage(b.url, b);
+  }],
   ["PUT", "/api/repos/:name", "admin", async (s, p, r) => admin.updateRepo(s, p.name!, await jsonBody(r))],
   ["DELETE", "/api/repos/:name", "admin", async (s, p) => admin.removeRepo(s, p.name!)],
   ["POST", "/api/repos/:name/prune-preview", "admin", async (s, p) => admin.prunePreview(s, p.name!)],

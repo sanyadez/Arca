@@ -28,8 +28,9 @@ Commands:
           [--source S] [--host H]       for latest: the latest snapshot of this source/host
   check [--read-data] [--subset 0.1]    check integrity (changes nothing)
 
-Storage URL: a directory path, local:/path or sftp://user@host[:port]/path
-(SFTP needs the system ssh/sftp and key-based access).
+Storage URL: a directory path, local:/path, sftp://user@host[:port]/path
+(SFTP needs the system ssh/sftp and key-based access) or s3://endpoint/bucket[/prefix]
+(s3+http:// for plain http; ?region=…&path-style=1; keys in AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY).
 Password: ARCA_PASSWORD, --password-file / ARCA_PASSWORD_FILE or a terminal prompt.
 The URL can also come from ARCA_REPO. --json: JSON output.
 `;

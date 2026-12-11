@@ -9,6 +9,7 @@ import { readFile, rm, stat } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { openBackend } from "../backends";
+import { s3Url } from "../backends/s3";
 import { Repository } from "../core/repo";
 import { prune } from "../core/maintenance";
 import { withLock } from "../core/lock";
@@ -132,8 +133,82 @@ export async function deleteSource(svc: Service, name: string) {
 
 // ── repositories ──
 
+/** S3 settings from a request body: { endpoint, bucket, prefix?, region?, pathStyle?, accessKeyId, secretAccessKey }. */
+function s3FromBody(b: any) {
+  const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const endpoint = str(b.endpoint);
+  const bucket = str(b.bucket);
+  if (!endpoint || !bucket) throw new HttpError(400, "endpoint and bucket are required");
+  if (!str(b.accessKeyId) || !str(b.secretAccessKey)) throw new HttpError(400, "accessKeyId and secretAccessKey are required");
+  const prefix = str(b.prefix).split("/").filter(Boolean).join("/");
+  let url: string;
+  try {
+    url = s3Url({ endpoint, bucket, prefix });
+  } catch {
+    throw new HttpError(400, `Invalid endpoint: ${endpoint}`);
+  }
+  const region = str(b.region) || undefined;
+  const pathStyle = !!b.pathStyle;
+  const keys = { accessKeyId: str(b.accessKeyId), secretAccessKey: str(b.secretAccessKey) };
+  return { url, region, pathStyle, keys, backend: () => openBackend(url, { s3: { region, pathStyle, ...keys } }) };
+}
+
+/** Which field is most likely wrong for an S3 error code, and what to do. */
+function s3Advice(code: string, op: string): { field: string | null; hint: string } {
+  if (/SignatureDoesNotMatch/.test(code)) return { field: "secretAccessKey", hint: "The secret key does not match the access key. Copy it again from the provider console." };
+  if (/InvalidAccessKeyId/.test(code)) return { field: "accessKeyId", hint: "The provider does not know this access key ID." };
+  if (/NoSuchBucket/.test(code)) return { field: "bucket", hint: "There is no such bucket. Create it in the provider console." };
+  if (/PermanentRedirect|AuthorizationHeaderMalformed|IllegalLocationConstraint/.test(code)) return { field: "region", hint: "The bucket is in another region: check Region." };
+  if (/AccessDenied/.test(code) && op === "delete") return { field: "accessKeyId", hint: "The key cannot delete files: prune could not free space. Give it delete rights." };
+  if (/AccessDenied/.test(code)) return { field: "accessKeyId", hint: "The key has no access to this bucket (or the bucket does not exist)." };
+  if (/ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET|certificate|TLS|SSL|fetch failed|Unable to connect/i.test(code)) return { field: "endpoint", hint: "The endpoint does not answer. Check the address, http:// or https://, and the port." };
+  return { field: null, hint: "" };
+}
+
+/** S3: write, read and delete a test object, then look for a repository under the prefix. */
+async function testS3(b: any) {
+  let s3;
+  try {
+    s3 = s3FromBody(b);
+  } catch (e: any) {
+    return { reachable: false, error: e.message };
+  }
+  const backend = s3.backend();
+  const ms = { write: 0, read: 0, delete: 0 };
+  const name = `.arca-test-${randomBytes(4).toString("hex")}`;
+  let op = "write";
+  const t = async (k: keyof typeof ms, fn: () => Promise<unknown>) => {
+    op = k;
+    const t0 = performance.now();
+    await fn();
+    ms[k] = Math.round(performance.now() - t0);
+  };
+  try {
+    const payload = new TextEncoder().encode("arca connection test");
+    await t("write", () => backend.put(name, payload));
+    await t("read", async () => {
+      const got = await backend.get(name);
+      if (got.length !== payload.length) throw new Error("the object read back differs from the one written");
+    });
+    await t("delete", () => backend.delete(name));
+    op = "list";
+    const isRepo = await backend.exists("config");
+    const files = isRepo ? [] : [...(await backend.list("data")), ...(await backend.list("snapshots")), ...(await backend.list("keys"))];
+    return { reachable: true, url: s3.url, isRepo, empty: !isRepo && files.length === 0, usage: null, ms };
+  } catch (e: any) {
+    const code = String(e?.code ?? e?.cause?.code ?? e?.name ?? "Error");
+    const http = e?.http ?? null;
+    const { field, hint } = s3Advice(`${code} ${e?.message ?? ""}`, op);
+    await backend.delete(name).catch(() => {});
+    return { reachable: false, url: s3.url, error: e?.message ?? String(e), s3Error: { code, http, op, field, hint }, ms };
+  } finally {
+    await backend.close().catch(() => {});
+  }
+}
+
 /** Is the address reachable, and is there a repository, an empty folder or something else? */
-export async function testStorage(url: string) {
+export async function testStorage(url: string, body: any = {}) {
+  if (body?.type === "s3") return testS3(body);
   if (typeof url !== "string" || !url.trim()) throw new HttpError(400, "url is required");
   let backend;
   try {
@@ -160,10 +235,11 @@ export async function testStorage(url: string) {
 export async function createRepo(svc: Service, b: any) {
   const name = checkName("Repository", b.name);
   if (svc.cfg.repos[name]) throw new HttpError(409, `A repository named ${name} already exists`);
-  if (typeof b.url !== "string" || !b.url.trim()) throw new HttpError(400, "url is required");
+  const s3 = b.type === "s3" ? s3FromBody(b) : null;
+  if (!s3 && (typeof b.url !== "string" || !b.url.trim())) throw new HttpError(400, "url is required");
   if (typeof b.password !== "string" || b.password.length < 8) throw new HttpError(400, "The password must have at least 8 characters");
-  const url = b.url.trim();
-  const backend = openBackend(url);
+  const url = s3 ? s3.url : b.url.trim();
+  const backend = s3 ? s3.backend() : openBackend(url);
   try {
     if (b.create) {
       if (await backend.exists("config")) throw new HttpError(409, "There is already a repository at this address: connect it instead");
@@ -183,9 +259,10 @@ export async function createRepo(svc: Service, b: any) {
     if (e?.code === "EEXIST") throw new HttpError(409, `${file} already exists next to the config; remove it or pick another name`);
     throw e;
   });
+  const keysFile = s3 ? await store(svc).writeSecret(`${name}.s3.json`, JSON.stringify(s3.keys)) : undefined;
   await save(svc, (raw) => {
     raw.repos ??= {};
-    raw.repos[name] = { url, passwordFile };
+    raw.repos[name] = { url, passwordFile, ...(s3 ? { s3: { ...(s3.region ? { region: s3.region } : {}), pathStyle: s3.pathStyle, keysFile }, checkReadData: 0.02 } : {}) };
   });
   return { name, url, created: !!b.create };
 }
@@ -196,7 +273,13 @@ export async function updateRepo(svc: Service, name: string, b: any) {
     const r = raw.repos[name];
     for (const k of ["prune", "check"] as const) if (typeof b[k] === "string") r[k] = b[k].trim();
     if (b.checkReadData !== undefined) r.checkReadData = Math.min(1, Math.max(0, Number(b.checkReadData)));
+    if (b.softLimit !== undefined) {
+      if (b.softLimit === null || b.softLimit === 0) delete r.softLimit;
+      else if (Number(b.softLimit) > 0) r.softLimit = Math.round(Number(b.softLimit));
+      else throw new HttpError(400, "softLimit must be a positive number of bytes, or null");
+    }
   });
+  if (b.softLimit !== undefined) await svc.computeRepoStats(name).catch(() => {});
   return { name, ...svc.cfg.repos[name] };
 }
 
@@ -397,7 +480,12 @@ export async function recoveryInfo(svc: Service) {
     } catch {
       // unreachable now; the address is what matters for the kit
     }
-    repos.push({ name, url: r.url, id: id?.slice(0, 8) ?? null });
+    // For S3 the address carries region and addressing, so arca-restore needs only the keys besides it.
+    const q = new URLSearchParams();
+    if (r.s3?.region) q.set("region", r.s3.region);
+    if (r.s3?.pathStyle) q.set("path-style", "1");
+    const url = r.s3 && q.size ? `${r.url}?${q}` : r.url;
+    repos.push({ name, url, id: id?.slice(0, 8) ?? null, ...(r.s3 ? { s3: true } : {}) });
   }
   const state = svc.db.getValue<{ saved: Record<string, boolean>; testedAt: string | null }>("recovery-state") ?? { saved: {}, testedAt: null };
   return { version: VERSION, repos, state, restoreBinary: await restoreBinary() };

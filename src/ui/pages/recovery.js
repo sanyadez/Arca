@@ -55,7 +55,7 @@ export async function page(el, _params, { session }) {
           <div class="sheet" id="sheet">
             <b>${t("Arca recovery sheet")}</b><div class="mono small muted">${host} · Arca ${k.version} · ${new Date().toLocaleDateString(locale)}</div>
             ${k.repos.map((r) => h`<div class="sheet-repo"><div style="display:flex;justify-content:space-between"><b>${r.name}</b><span class="mono small muted">${r.id ? `id ${r.id}` : ""}</span></div>
-              <div class="mono small">${r.url}</div><div class="small muted">${t("Password (write by hand)")}</div><div class="sheet-line"></div></div>`)}
+              <div class="mono small">${r.url}</div>${r.s3 ? h`<div class="small"><b>${t("The S3 access key is NOT in the kit: keep it with the password (arca-restore reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY).")}</b></div>` : ""}<div class="small muted">${t("Password (write by hand)")}</div><div class="sheet-line"></div></div>`)}
             <div class="small muted" style="margin-top:12px">${t("Command")}</div><div class="mono small">arca-restore snapshots --repo &lt;${t("address")}&gt;</div>
             <div class="small" style="margin-top:12px"><b>${t("To restore")}</b><ol style="margin:4px 0 0;padding-left:18px"><li>${t("Get arca-restore on any Linux machine (github.com/sanyadez/Arca/releases).")}</li><li>${t("Run the command above for each repository.")}</li><li>${t("Enter the password, then: {cmd}.", { cmd: `arca-restore restore latest --target <${t("folder")}>` })}</li></ol></div>
           </div>

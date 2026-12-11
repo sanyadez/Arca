@@ -3,6 +3,16 @@
 Versions follow [semver](https://semver.org/). While on 0.x, the storage format and the API may change;
 a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
+## Unreleased
+
+- S3-compatible storage (AWS S3, Backblaze B2, Cloudflare R2, Hetzner, Wasabi, MinIO…) through Bun's built-in S3 client:
+  `s3://endpoint/bucket/prefix` (`s3+http://` for plain http). In the config: `s3: { region, pathStyle, keysFile }`, the
+  keys in a separate file; on the command line `?region=…&path-style=1` and `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`.
+  Clients back up through the server to S3 like to any other storage. Web UI: S3 in Add repository with provider
+  presets, the address preview and Test connection (writes, reads and deletes a test object; explains the error and
+  points at the field). `softLimit` gives a bucket a size for the card and the "almost full" notification
+  (Set soft limit… in the card menu). New S3 repositories check 2% of the data by default (reads are billed).
+
 ## 0.1.0-beta.3 — 2026-12-11
 
 - Installer: after the first install it points to the web UI (address and token) instead of manual config steps. The

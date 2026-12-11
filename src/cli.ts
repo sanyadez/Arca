@@ -49,7 +49,9 @@ Clients (machines that back up their own folders to this server, docs/clients.md
   client run                        on the machine: wait for jobs from the server and run them
 
 Common options:
-  --repo <url>                      path, local:/path or sftp://user@host[:port]/path
+  --repo <url>                      path, local:/path, sftp://user@host[:port]/path or
+                                    s3://endpoint/bucket[/prefix] (s3+http:// for plain http;
+                                    ?region=…&path-style=1; keys in AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY)
   --password-file <file>
   --json                            JSON output
   --version                         version

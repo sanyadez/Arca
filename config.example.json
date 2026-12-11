@@ -40,6 +40,13 @@
     "laptop": {
       "url": "sftp://arca@192.0.2.30/data/laptop",
       "passwordFile": "/etc/arca/laptop.pass"
+    },
+    "offsite": {
+      "url": "s3://s3.eu-central-003.backblazeb2.com/arca-offsite/vault",
+      "passwordFile": "/etc/arca/offsite.pass",
+      "s3": { "region": "eu-central-003", "pathStyle": false, "keysFile": "/etc/arca/offsite.s3.json" },
+      "softLimit": 1099511627776,
+      "checkReadData": 0.02
     }
   },
   "sources": {

@@ -15,6 +15,11 @@ This description exists so that data can be restored without Arca — even with 
 
 Writes are atomic (temporary name `*.tmp-*` → rename); files with `.tmp-` in the name are ignored.
 
+In an S3 bucket the same paths are object keys under the repository prefix (`<prefix>/data/ab/abcd…`); a PUT is
+atomic by itself, so there are no temporary names. Locks rely on the storage being strongly consistent for
+read-after-write and list (AWS S3, Backblaze B2, Cloudflare R2, Wasabi, Hetzner and MinIO are): a lock is written,
+then `locks/` is listed again to see whether another process entered at the same moment.
+
 ## Keys
 
 `KeyFile = {v:1, created, host, kdf:"scrypt", N, r, p, salt(base64), data(base64)}`.
