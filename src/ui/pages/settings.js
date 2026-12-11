@@ -1,5 +1,5 @@
 // Settings: what this server is and how it is set up; the web UI's own preferences; the config file.
-import { api, bindLang, can, h, ht, icon, langSelect, locale, modal, rel, t, tn, toast, toastError, zone } from "../lib.js";
+import { api, bindLang, can, h, ht, icon, langField, locale, modal, rel, t, tn, toast, toastError, zone } from "../lib.js";
 
 export async function page(el, _params, { session }) {
   const s = session.server;
@@ -22,7 +22,7 @@ export async function page(el, _params, { session }) {
         <div class="card">
           <div class="card-head"><span style="display:flex;gap:8px;align-items:center">${icon("monitor")}${t("Web UI")}</span></div>
           ${row(t("Theme"), t("Applies to this browser"), h`<div class="seg wide" id="theme">${[["light", "sun", t("Light")], ["dark", "moon", t("Dark")], ["system", "monitor", t("System")]].map(([v, i, l]) => h`<button type="button" data-t="${v}" class="${theme === v ? "on" : ""}">${icon(i)}${l}</button>`)}</div>`)}
-          ${row(t("Language"), t("Applies to this browser; the page reloads"), langSelect("lang-set", ""))}
+          ${row(t("Language"), t("Applies to this browser; the page reloads"), langField("lang-set"))}
           ${row(t("Session length"), t("12 hours of inactivity, or 30 days with “Keep me signed in”"), h`<span class="muted">${t("Fixed for now")}</span>`)}
           ${row(t("All sessions"), t("Ends every web session of your token, including this one. API tokens keep working."), h`<button class="btn secondary" id="out-all">${icon("log-out")}${t("Sign out everywhere")}</button>`)}
         </div>

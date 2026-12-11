@@ -5,6 +5,15 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ## Unreleased
 
+- Web UI: one dropdown in place of the browser's `<select>` everywhere (Snapshots filters, the source wizard, token
+  expiry, the language, notification options). It looks the same in light and dark, opens in the page's top layer
+  (a dialog does not clip it), flips above its button when there is no room below, searches long lists, shows meta
+  such as snapshot counts, storage types and expiry dates, and on a phone opens as a bottom sheet that stays above
+  the on-screen keyboard. Keyboard and ARIA follow the select-only combobox pattern (arrows, Home/End, PgUp/PgDn,
+  Enter, Escape, Tab, type-ahead in any script). An applied filter is tinted and has its own ×; on a phone the
+  filters are one row that scrolls sideways, applied ones first. The schedule time is an editable field with a list
+  in 30-minute steps and says how to fix a wrong value. New token: Name and Expires side by side, a 7-day option.
+
 - Web UI fixes from a design audit: a folder in the snapshot browser can be ticked again (the row click cancelled
   the checkbox); a picked table row no longer takes the filter-label style. Every time on screen is in the server's
   time zone, the one schedules run in, with the zone named next to schedules when the browser is elsewhere. No page

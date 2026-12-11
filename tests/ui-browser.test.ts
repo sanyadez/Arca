@@ -174,6 +174,54 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(r).toEqual({ tabbable: true, hash: "#/sources/broken" });
   }, 60_000);
 
+  test("filters are dropdowns: keyboard, type-ahead, change event, clear", async () => {
+    await browser.viewport(1440, 900);
+    await browser.go("snapshots");
+    const r = await browser.eval(`(async () => {
+      const w = (ms) => new Promise((r) => setTimeout(r, ms));
+      const key = (k) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+      const native = document.querySelector("#f-status");
+      const trig = document.querySelector("#f-status-dd");
+      const out = { hidden: getComputedStyle(native).display === "none", role: trig.getAttribute("role") };
+      let changed = 0;
+      native.addEventListener("change", () => changed++);
+      trig.focus();
+      key("ArrowDown");
+      out.open = trig.getAttribute("aria-expanded") === "true" && !!document.querySelector(".dd-panel [role=listbox]");
+      key("o"); // type-ahead: "OK"
+      out.active = document.getElementById(trig.getAttribute("aria-activedescendant"))?.textContent.trim();
+      key("Enter");
+      await w(50);
+      out.value = native.value;
+      out.changed = changed;
+      out.closed = !document.querySelector(".dd-panel") && document.activeElement === trig;
+      out.applied = trig.closest(".dd-filt").classList.contains("applied");
+      document.querySelector("#f-status-dd").closest(".dd-filt").querySelector(".dd-clear").click();
+      await w(50);
+      out.cleared = document.querySelector("#f-status").value;
+      return out;
+    })()`);
+    expect(r).toEqual({ hidden: true, role: "combobox", open: true, active: "OK", value: "ok", changed: 1, closed: true, applied: true, cleared: "" });
+  }, 60_000);
+
+  test("Escape closes an open dropdown in a dialog, not the dialog", async () => {
+    await browser.go("access");
+    const r = await browser.eval(`(async () => {
+      const w = (ms) => new Promise((r) => setTimeout(r, ms));
+      document.querySelector("#new").click();
+      await w(300);
+      document.querySelector("#t-exp-dd").click();
+      await w(50);
+      const open = !!document.querySelector(".dd-panel");
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await w(50);
+      const res = { open, panelGone: !document.querySelector(".dd-panel"), dialog: !!document.querySelector(".modal") };
+      document.querySelector(".modal [data-v='__cancel']").click();
+      return res;
+    })()`);
+    expect(r).toEqual({ open: true, panelGone: true, dialog: true });
+  }, 60_000);
+
   test("a folder in the snapshot browser can be ticked", async () => {
     await browser.viewport(1440, 900);
     await browser.go(`snapshots/main/${snapId}`);

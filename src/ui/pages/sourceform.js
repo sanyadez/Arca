@@ -53,6 +53,11 @@ export async function page(el, params, { session, navigate }) {
   }
   const overview = await api("/api/overview");
   const repos = overview.repos.map((r) => r.name);
+  /** Repository options: the storage type as meta, and "Add a repository…" at the end for an admin. */
+  const repoKind = (url = "") => (url.startsWith("sftp:") ? "SFTP" : /^s3(\+https?)?:/.test(url) ? "S3" : url.startsWith("rest:") ? "REST" : t("local"));
+  const repoOptions = () =>
+    h`${overview.repos.map((r) => h`<option value="${r.name}" data-icon="database" data-meta="${repoKind(r.url)}" ${r.name === st.repo ? raw("selected") : ""}>${r.name}</option>`)}${
+      can(session, "admin") ? h`<option value="" data-action="#/repositories?new=1">${t("Add a repository…")}</option>` : ""}`;
   const clients = await api("/api/clients");
   const preset = new URLSearchParams(location.hash.split("?")[1] ?? "").get("client");
   const st = {
@@ -199,7 +204,7 @@ export async function page(el, params, { session, navigate }) {
     return h`<div class="card pad stack"><h3 style="margin:0">${t("Inbox")}</h3>
       <div class="grid inbox-f">
         <div class="field"><label for="f-name">${t("Name")}</label><input class="input big mono" id="f-name" value="${st.name}" ${editing ? raw("disabled") : ""} placeholder="agent-reports" spellcheck="false" /><span class="hint">${editing ? t("The name of a source cannot change.") : t("Agents name the inbox in inbox_put. Letters, digits and dashes.")}</span></div>
-        <div class="field"><label for="f-repo">${t("Repository")}</label><select class="input big" id="f-repo">${repos.map((r) => h`<option value="${r}" ${r === st.repo ? raw("selected") : ""}>${r}</option>`)}</select><span class="hint">${repoUse(st.repo)}</span></div>
+        <div class="field"><label for="f-repo">${t("Repository")}</label><select class="input big" id="f-repo">${repoOptions()}</select><span class="hint">${repoUse(st.repo)}</span></div>
       </div>
       <div class="grid inbox-f2">
         <div class="field"><label for="f-maxmib">${t("Limit per upload")}</label><div class="input-wrap"><input class="input big mono" id="f-maxmib" value="${st.maxMiB}" inputmode="decimal" /><span class="suffix mono muted">MiB</span></div></div>
@@ -237,7 +242,7 @@ export async function page(el, params, { session, navigate }) {
                 <div class="field"><label for="f-port">${t("Port")}</label><input class="input big mono" id="f-port" value="${st.port}" inputmode="numeric" /></div></div>
               <div class="field"><label for="f-rpath">${t("Path")}</label><input class="input big mono" id="f-rpath" value="${st.rpath}" placeholder="/var/lib/gitea" spellcheck="false" /><span class="hint mono">${where() ? sourcePath() : ""}</span></div>`}
           <div class="field"><label for="f-name">${t("Name")}</label><input class="input big" id="f-name" value="${st.name}" ${editing ? raw("disabled") : ""} placeholder="my-folder" /><span class="hint">${editing ? t("The name of a source cannot change.") : t("Filled from the path; you can change it")}</span></div>
-          <div class="field"><label for="f-repo">${t("Repository")}</label><select class="input big" id="f-repo">${repos.map((r) => h`<option value="${r}" ${r === st.repo ? raw("selected") : ""}>${r}</option>`)}</select><span class="hint">${t("Where the encrypted snapshots go.")} <a href="#/repositories?new=1">${t("Add a repository")}</a></span></div>
+          <div class="field"><label for="f-repo">${t("Repository")}</label><select class="input big" id="f-repo">${repoOptions()}</select><span class="hint">${t("Where the encrypted snapshots go.")}</span></div>
           ${st.type !== "ssh" ? h`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${testButton()}</div>` : ""}
         </div>
         ${st.type === "ssh" ? h`<div class="card pad stack">
@@ -257,7 +262,7 @@ export async function page(el, params, { session, navigate }) {
   function clientFields() {
     if (!clients.length) return h`<div class="notice info">${icon("info")}<div>${ht("No machines run a client yet. {link}.", { link: h`<a href="#/clients?new=1">${t("Add a client")}</a>` })}</div></div>`;
     const c = clients.find((x) => x.name === st.client);
-    return h`<div class="field"><label for="f-client">${t("Client")}</label><select class="input big" id="f-client" ${editing ? raw("disabled") : ""}>${[...clients, ...(c ? [] : [{ name: st.client }])].map((x) => h`<option value="${x.name}" ${x.name === st.client ? raw("selected") : ""}>${x.name}</option>`)}</select>
+    return h`<div class="field"><label for="f-client">${t("Client")}</label><select class="input big" id="f-client" ${editing ? raw("disabled") : ""}>${[...clients, ...(c ? [] : [{ name: st.client }])].map((x) => h`<option value="${x.name}" data-icon="laptop" ${x.host ? h`data-meta="${x.host}"` : ""} ${x.name === st.client ? raw("selected") : ""}>${x.name}</option>`)}</select>
         <span class="hint" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${c ? clientBadge(c) : clientBadge({ known: false })}${c?.host ? h`<span class="mono small">${c.host}</span>` : ""}<a href="#/clients">${t("All clients")}</a></span></div>
       <div class="field"><label for="f-cpath">${t("Path on the machine")}</label><input class="input big mono" id="f-cpath" value="${st.cpath}" placeholder="/home/me" spellcheck="false" /><span class="hint">${t("Give each client its own repository, so that a compromised machine sees only its own snapshots.")}</span></div>`;
   }
@@ -332,7 +337,7 @@ export async function page(el, params, { session, navigate }) {
     return h`<div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start">
       <div class="card pad stack"><h3 style="margin:0">${t("Schedule")}</h3>
         <div class="grid" style="grid-template-columns:1fr 1fr 1fr;gap:8px">${modes.map(([v, l]) => h`<button type="button" class="btn secondary preset ${st.schedMode === v ? "on" : ""}" data-sched="${v}">${st.schedMode === v ? icon("check") : ""}${l}</button>`)}</div>
-        ${st.schedMode === "daily" || st.schedMode === "weekly" ? h`<div style="display:flex;gap:12px">${st.schedMode === "weekly" ? h`<div class="field" style="flex:1"><label for="f-day">${t("Day")}</label><select class="input" id="f-day">${DAYS.map((d, i) => h`<option value="${i}" ${String(i) === st.day ? raw("selected") : ""}>${d}</option>`)}</select></div>` : ""}
+        ${st.schedMode === "daily" || st.schedMode === "weekly" ? h`<div style="display:flex;gap:12px">${st.schedMode === "weekly" ? h`<div class="field" style="flex:1"><label for="f-day">${t("Day")}</label><select class="input big" id="f-day">${DAYS.map((d, i) => h`<option value="${i}" ${String(i) === st.day ? raw("selected") : ""}>${d}</option>`)}</select></div>` : ""}
           <div class="field"><label for="f-time">${t("Time")}</label><input class="input mono" id="f-time" type="time" value="${st.time}" /></div></div>` : ""}
         ${st.schedMode === "custom" ? h`<div class="field"><label for="f-cron">${t("Cron expression")}</label><input class="input mono" id="f-cron" value="${st.cron}" placeholder="30 3 * * *" spellcheck="false" /><span class="hint">${t("minute hour day-of-month month day-of-week, in the server's local time")}</span></div>` : ""}
         <div class="notice info">${icon("info")}<div>${t("Times are the server's local time ({zone}). A backup that is still running when the next one is due is not started twice.", { zone: overview.server.timeZone ?? t("local") })}</div></div>

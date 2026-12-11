@@ -1,6 +1,6 @@
 // An inbox source: files agents upload through MCP. Each upload is a snapshot; this page lists them with
 // refused and interrupted attempts, shows how to connect an agent, and the inbox's limits.
-import { api, badge, bytes, can, copyText, cronText, h, ht, icon, menu, modal, num, raw, rel, t, tn, toast, toastError, when, clock, zone } from "../lib.js";
+import { api, badge, bytes, can, copyText, cronText, h, ht, icon, menu, modal, num, raw, rel, t, tn, toast, toastError, when, clock, zone, expiryOptions } from "../lib.js";
 
 const PAGE = 20;
 
@@ -362,7 +362,7 @@ export async function uploadToken(inbox) {
     title: t("New upload token"),
     body: h`<p class="muted" style="margin:0">${t("Scope inbox, limited to {name}: the token can upload here and nothing else.", { name: inbox })}</p>
       <div class="field"><label for="t-name">${t("Name")}</label><input class="input big" id="t-name" placeholder="${t("agent name, e.g. n8n-invoices")}" autocomplete="off" /><span class="hint">${t("Uploads show this name as the agent. Lowercase letters, digits, - and _.")}</span></div>
-      <div class="field"><label for="t-exp">${t("Expires")}</label><select class="input" id="t-exp"><option value="0">${t("Never")}</option><option value="30">${t("In 30 days")}</option><option value="90" selected>${t("In 90 days")}</option><option value="365">${t("In a year")}</option></select></div>`,
+      <div class="field"><label for="t-exp">${t("Expires")}</label><select class="input" id="t-exp">${expiryOptions(90)}</select></div>`,
     actions: [{ label: t("Create token"), kind: "primary", icon: "plus", value: "go" }],
     onMount: (m) => {
       mEl = m;

@@ -61,13 +61,17 @@ export async function page(el, _params, { session, navigate }) {
   }
 
   function toolbar() {
-    const uniq = (k) => [...new Set(all.flatMap((s) => (Array.isArray(s[k]) ? s[k] : [s[k]])))].sort();
-    el.querySelector("#toolbar").innerHTML = h`
-      ${select("f-source", t("Source"), [["", t("All")], ...uniq("source").map((v) => [v, v])], f.source)}
-      ${select("f-repo", t("Repository"), [["", t("All")], ...uniq("repo").map((v) => [v, v])], f.repo)}
-      ${select("f-host", t("Host"), [["", t("All")], ...uniq("host").map((v) => [v, v])], f.host)}
-      ${select("f-tag", t("Tag"), [["", t("Any")], ...uniq("tags").map((v) => [v, v])], f.tag)}
-      ${select("f-status", t("Status"), [["", t("All")], ["problems", problemCount() ? t("Problems ({n})", { n: problemCount() }) : t("Problems")], ["errors", t("Read errors")], ["ok", t("OK")]], f.status)}
+    const vals = (s, k) => (Array.isArray(s[k]) ? s[k] : [s[k]]);
+    const uniq = (k) => [...new Set(all.flatMap((s) => vals(s, k)))].sort();
+    const snaps = (n) => tn("{n} snapshot", "{n} snapshots", n);
+    // each value with how many snapshots it has, as in the list of the design
+    const opts = (k, allLabel) => [["", allLabel, snaps(all.length)], ...uniq(k).map((v) => [v, v, snaps(all.filter((s) => vals(s, k).includes(v)).length)])];
+    el.querySelector("#toolbar").innerHTML = h`<div class="dd-row">
+      ${select("f-source", t("Source"), opts("source", t("All")), f.source, { search: t("Search {n} sources…") })}
+      ${select("f-repo", t("Repository"), opts("repo", t("All")), f.repo, { search: t("Search {n} repositories…") })}
+      ${select("f-host", t("Host"), opts("host", t("All")), f.host, { search: t("Search {n} hosts…") })}
+      ${select("f-tag", t("Tag"), opts("tags", t("Any")), f.tag, { search: t("Search {n} tags…") })}
+      ${select("f-status", t("Status"), [["", t("All")], ["problems", problemCount() ? t("Problems ({n})", { n: problemCount() }) : t("Problems")], ["errors", t("Read errors")], ["ok", t("OK")]], f.status)}</div>
       <label class="search">${icon("search")}<input class="input" id="find" type="search" placeholder="${t("Find a file in snapshots…")}" /></label>`.s;
     for (const k of ["source", "repo", "host", "tag", "status"])
       el.querySelector(`#f-${k}`).onchange = (e) => {

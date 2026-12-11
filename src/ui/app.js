@@ -1,5 +1,6 @@
 // Arca web UI: shell (sidebar / phone tab bar), hash router, session, theme, sign-in, connection banner.
 import { SPRITE } from "./icons.js";
+import { watch as watchDropdowns } from "./dropdown.js";
 import { api, bindLang, h, ht, icon, langSelect, onApi, raw, setZone, t, tn, toast } from "./lib.js";
 
 const NAV = [
@@ -37,6 +38,8 @@ const ROUTES = [
 ];
 
 const app = document.getElementById("app");
+// every <select> and time field becomes the Arca dropdown (dropdown.js)
+watchDropdowns(document.body);
 let session = null;
 let cleanup = null;
 let reason = null; // why the sign-in screen is shown: expired / revoked

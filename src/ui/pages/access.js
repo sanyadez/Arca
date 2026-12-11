@@ -1,5 +1,5 @@
 // Access: tokens and their scopes, creating one (shown once), connecting an MCP agent, who can do what.
-import { adminTag, api, can, copyText, h, ht, icon, locale, menu, modal, raw, rel, t, tn, toast, toastError, when, zone } from "../lib.js";
+import { adminTag, api, can, copyText, h, ht, icon, locale, menu, modal, raw, rel, t, tn, toast, toastError, when, zone, expiryOptions } from "../lib.js";
 
 const MATRIX = [
   [t("Look through sources and snapshots"), ["read"]],
@@ -133,10 +133,10 @@ export async function page(el, _params, { session }) {
     let mEl;
     const v = await modal({
       title: t("New token"),
-      body: h`<div class="field"><label for="t-name">${t("Name")}</label><input class="input big" id="t-name" placeholder="claude-code" autocomplete="off" /><span class="hint">${t("Who or what uses it: lowercase letters, digits, - and _.")}</span></div>
+      body: h`<div class="name-exp"><div class="field"><label for="t-name">${t("Name")}</label><input class="input big" id="t-name" placeholder="claude-code" autocomplete="off" /><span class="hint">${t("Who or what uses it: lowercase letters, digits, - and _.")}</span></div>
+        <div class="field"><label for="t-exp">${t("Expires")}</label><select class="input" id="t-exp">${expiryOptions(0)}</select></div></div>
         <div class="field"><label>${t("Scopes")}</label><div style="display:flex;gap:16px;flex-wrap:wrap">${["read", "backup", "restore", "admin"].map((s) => h`<label class="check"><input type="checkbox" data-scope="${s}" ${s === "read" ? raw("checked") : ""} /> ${s}</label>`)}</div></div>
-        ${inboxes.length ? h`<div class="field"><label>${t("Can upload into")} <span class="muted">${t("(inbox scope, optional)")}</span></label>${inboxChecks()}</div>` : ""}
-        <div class="field"><label for="t-exp">${t("Expires")}</label><select class="input" id="t-exp"><option value="0">${t("Never")}</option><option value="30">${t("In 30 days")}</option><option value="90">${t("In 90 days")}</option><option value="365">${t("In a year")}</option></select></div>`,
+        ${inboxes.length ? h`<div class="field"><label>${t("Can upload into")} <span class="muted">${t("(inbox scope, optional)")}</span></label>${inboxChecks()}</div>` : ""}`,
       actions: [{ label: t("Create token"), kind: "primary", icon: "plus", value: "go" }],
       onMount: (m) => {
         mEl = m;

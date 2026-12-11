@@ -346,6 +346,7 @@ export function modal({ title, body, actions = [{ label: t("OK"), kind: "primary
     // Escape closes; Tab stays inside the dialog
     const onKey = (e) => {
       if (!scrim.isConnected) return;
+      if (document.querySelector(".dd-panel, .dd-sheet")) return; // an open dropdown takes its own keys first
       if (e.key === "Escape") return (e.stopPropagation(), done(null));
       if (e.key !== "Tab") return;
       const f = [...scrim.querySelectorAll("button,a[href],input,select,textarea,[tabindex]:not([tabindex='-1'])")].filter((x) => !x.disabled && x.offsetParent !== null);
@@ -485,12 +486,23 @@ export function stamp(ms) {
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
 }
 
-/** A labelled select that looks like the filter buttons of the design. */
-export const select = (id, label, options, value) =>
-  h`<label class="sel"><span class="muted">${label}</span><select id="${id}">${options.map(([v, l]) => h`<option value="${v}" ${v === value ? raw("selected") : ""}>${l}</option>`)}</select>${icon("chevron-down")}</label>`;
+/**
+ * A filter button: label, value, a list (dropdown.js). options: [value, label, meta?]; the first is "all".
+ * o.search: the search placeholder ("Search {n} sources…"); o.note: a line under the list.
+ */
+export const select = (id, label, options, value, o = {}) =>
+  h`<label class="sel"><span class="muted">${label}</span><select id="${id}" ${o.search ? h`data-search="${o.search}"` : ""} ${o.note ? h`data-note="${o.note}"` : ""}>${options.map(([v, l, meta]) => h`<option value="${v}" ${meta ? h`data-meta="${meta}"` : ""} ${v === value ? raw("selected") : ""}>${l}</option>`)}</select>${icon("chevron-down")}</label>`;
 
 /** The language picker; the page reloads in the chosen language. Wire it up with bindLang(). */
-export const langSelect = (id = "lang", label = t("Language")) => select(id, label, LANGS, lang);
+export const langSelect = (id = "lang", label = t("Language")) => select(id, label, LANGS.map(([v, l]) => [v, l, v]), lang, { note: t("Dates and numbers follow the language") });
+
+/** Options of a token's "Expires" field: Never, in 7/30/90/365 days, each with its date as meta. */
+export const expiryOptions = (selected = 0) =>
+  h`${[[0, t("Never")], [7, t("In 7 days")], [30, t("In 30 days")], [90, t("In 90 days")], [365, t("In a year")]].map(([d, l]) => h`<option value="${d}" data-meta="${d ? new Date(Date.now() + d * 86400_000).toLocaleDateString(locale, { timeZone: zone, day: "numeric", month: "short", year: "numeric" }) : "—"}" ${d === selected ? raw("selected") : ""}>${l}</option>`)}`;
+
+/** The language as a form field (Settings): the language icon, the code as meta. */
+export const langField = (id = "lang") =>
+  h`<select class="input" id="${id}" aria-label="${t("Language")}" data-note="${t("Dates and numbers follow the language")}">${LANGS.map(([v, l]) => h`<option value="${v}" data-meta="${v}" data-icon="languages" ${v === lang ? raw("selected") : ""}>${l}</option>`)}</select>`;
 export function bindLang(root, id = "lang") {
   const s = root.querySelector(`#${id}`);
   if (s) s.onchange = () => setLang(s.value);
