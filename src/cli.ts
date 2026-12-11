@@ -10,7 +10,7 @@ import { Repository } from "./core/repo";
 import { backup } from "./core/backup";
 import { restore } from "./core/restore";
 import { walkTree } from "./core/tree";
-import { check, forget, prune } from "./core/maintenance";
+import { check, forget, prune, repairIndex } from "./core/maintenance";
 import { withLock } from "./core/lock";
 import type { RetentionPolicy } from "./core/retention";
 import { formatBytes, formatNode } from "./util";
@@ -35,6 +35,9 @@ Commands:
   prune [--dry-run]                 remove data not referenced by any snapshot
   check [--read-data]               check integrity; --read-data also downloads
                                     and decrypts the data (--subset 0.1: only a share of packs)
+  repair-index [--read-data] [--dry-run]
+                                    drop index entries for missing packs (and, with --read-data,
+                                    for blobs that fail to decrypt) so the next backup uploads them again
   key-add                           add another password (the new one from ARCA_NEW_PASSWORD or a prompt)
   token [name]                      generate an API/MCP token and the line for the server config
   serve [config]                    run the server (see config.example.json)
@@ -328,6 +331,16 @@ async function main(argv: string[]) {
           c,
         );
         if (c.errors.length) process.exitCode = 1;
+        break;
+      }
+      case "repair-index": {
+        const bad = o["read-data"] ? (await withLock(repo, false, "check", () => check(repo, { readData: 1 }))).badBlobs : [];
+        const r = await withLock(repo, true, "repair", () => repairIndex(repo, { badBlobs: bad, dryRun: o["dry-run"] }));
+        out(
+          `${r.dryRun ? "Would drop" : "Dropped"} ${r.dropped} index entries (${r.missingPacks.length} missing packs, ${r.damagedBlobs} damaged blobs)` +
+            (r.dropped && !r.dryRun ? ". Back up the affected sources: their files are uploaded again" : ""),
+          r,
+        );
         break;
       }
       case "key-add": {

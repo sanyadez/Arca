@@ -308,7 +308,8 @@ export class Repository {
     return encrypt(this.key.enc, framed);
   }
 
-  private openBlob(id: string, sealed: Uint8Array): Uint8Array {
+  /** Decrypt one sealed blob and check it against its id; throws if it does not open or does not match. */
+  openBlob(id: string, sealed: Uint8Array): Uint8Array {
     const framed = decrypt(this.key.enc, sealed, `blob ${id.slice(0, 12)}`);
     const body = framed.subarray(1);
     let plain: Uint8Array;
@@ -438,12 +439,15 @@ export class Repository {
    * prune refuses to run while there are any, and forgetSnapshot removes them.
    */
   readonly unreadable = new Map<string, string>();
+  /** Sizes of those files (bytes). */
+  readonly unreadableSize = new Map<string, number>();
 
   async listSnapshots(): Promise<{ id: string; snapshot: Snapshot }[]> {
     const files = await this.backend.list("snapshots");
     const ids = new Set<string>();
     const out = [];
     this.unreadable.clear();
+    this.unreadableSize.clear();
     for (const f of files) {
       const id = f.name.slice("snapshots/".length);
       ids.add(id);
@@ -456,6 +460,7 @@ export class Repository {
         } catch (e) {
           if (!(e instanceof DecryptError || e instanceof SyntaxError)) throw e;
           this.unreadable.set(id, damageReason(id, data));
+          this.unreadableSize.set(id, data.length);
           continue;
         }
         this.snapCache.set(id, snapshot);
