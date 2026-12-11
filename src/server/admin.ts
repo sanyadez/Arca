@@ -28,6 +28,7 @@ import {
   DEFAULT_OFFLINE_HOURS,
   DEFAULT_WEEKLY,
   failingRun,
+  parseHeaders,
   EVENTS,
   type NotificationConf,
   REPEAT_MS,
@@ -429,6 +430,15 @@ async function readSecretFile(file: string | undefined) {
   return file ? (await readFile(file, "utf8").catch(() => "")).trim() : "";
 }
 
+/** Names of the saved extra headers; their values (tokens) never leave the server. */
+function headerNames(text: string) {
+  try {
+    return Object.keys(parseHeaders(text));
+  } catch {
+    return [];
+  }
+}
+
 async function notificationView(svc: Service, n: NotificationConf) {
   const deliveries = svc.notifier.deliveries(n.name);
   const token = n.type === "telegram" ? await readSecretFile(n.botTokenFile) : "";
@@ -442,6 +452,7 @@ async function notificationView(svc: Service, n: NotificationConf) {
     url: n.url ?? null,
     format: n.format ?? "json",
     signed: !!n.secretFile,
+    headers: n.headersFile ? headerNames(await readSecretFile(n.headersFile)) : [],
     chatId: n.chatId ?? null,
     chatTitle: n.chatTitle ?? null,
     botToken: token ? tokenHint(token) : null,
@@ -470,7 +481,7 @@ function findChannel(svc: Service, name: string) {
 }
 
 /** A channel from a form, on top of the saved one (fields left out keep their values). Secrets come back separately. */
-function channelFromBody(b: any, existing?: NotificationConf): { n: NotificationConf; secret?: string | null; botToken?: string } {
+function channelFromBody(b: any, existing?: NotificationConf): { n: NotificationConf; secret?: string | null; headers?: string | null; botToken?: string } {
   const name = typeof b.name === "string" ? b.name.trim() : existing?.name;
   if (!name || !CHANNEL_NAME.test(name)) throw new HttpError(400, "Name: 1–64 characters, without /");
   const type = existing?.type ?? b.type;
@@ -492,7 +503,17 @@ function channelFromBody(b: any, existing?: NotificationConf): { n: Notification
     if (b.format === "json" || b.format === "text") n.format = b.format;
     if (n.format === "json") delete n.format;
     const secret = typeof b.secret === "string" && b.secret.trim() ? b.secret.trim() : b.secret === null || b.secret === "" ? null : undefined;
-    return { n, secret };
+    let headers: string | null | undefined;
+    if (b.headers === null) headers = null;
+    else if (typeof b.headers === "string") {
+      const text = b.headers.trim();
+      try {
+        headers = text ? Object.entries(parseHeaders(text)).map(([k, v]) => `${k}: ${v}`).join("\n") : null;
+      } catch (e: any) {
+        throw new HttpError(400, e.message);
+      }
+    }
+    return { n, secret, headers };
   }
   if (b.chatId !== undefined) n.chatId = String(b.chatId).trim();
   if (b.chatTitle !== undefined) {
@@ -513,7 +534,7 @@ async function dropSecret(file: string | undefined) {
 
 export async function saveNotification(svc: Service, name: string | null, b: any) {
   const existing = name ? findChannel(svc, name) : undefined;
-  const { n, secret, botToken } = channelFromBody(b, existing);
+  const { n, secret, headers, botToken } = channelFromBody(b, existing);
   if (svc.cfg.notifications.some((x) => x !== existing && x.name.toLowerCase() === n.name.toLowerCase())) throw new HttpError(409, `A channel named ${n.name} already exists`);
   const created: string[] = [];
   const dropped: (string | undefined)[] = [];
@@ -524,6 +545,13 @@ export async function saveNotification(svc: Service, name: string | null, b: any
     } else if (secret === null) {
       dropped.push(n.secretFile);
       delete n.secretFile;
+    }
+    if (headers) {
+      created.push((n.headersFile = await notifySecret(svc, "headers", headers)));
+      dropped.push(existing?.headersFile);
+    } else if (headers === null) {
+      dropped.push(n.headersFile);
+      delete n.headersFile;
     }
     if (botToken) {
       created.push((n.botTokenFile = await notifySecret(svc, "telegram", botToken)));
@@ -553,6 +581,7 @@ export async function deleteNotification(svc: Service, name: string) {
     raw.notifications = (raw.notifications ?? []).filter((x: any) => x.name !== name);
   });
   await dropSecret(n.secretFile);
+  await dropSecret(n.headersFile);
   await dropSecret(n.botTokenFile);
   svc.notifier.forgetChannel(name);
   return { removed: name };
@@ -566,9 +595,10 @@ export async function testNotification(svc: Service, name: string) {
 /** Test what the form holds, before saving: `existing` names the channel whose secrets to reuse. */
 export async function testNotificationDraft(svc: Service, b: any) {
   const existing = typeof b.existing === "string" ? findChannel(svc, b.existing) : undefined;
-  const { n, secret, botToken } = channelFromBody({ name: "test", ...b }, existing);
-  const draft: ChannelDraft = { ...n, ...(secret ? { secret } : {}), ...(botToken ? { botToken } : {}) };
+  const { n, secret, headers, botToken } = channelFromBody({ name: "test", ...b }, existing);
+  const draft: ChannelDraft = { ...n, ...(secret ? { secret } : {}), ...(headers ? { headers } : {}), ...(botToken ? { botToken } : {}) };
   if (secret === null) delete draft.secretFile;
+  if (headers === null) delete draft.headersFile;
   if (draft.type === "webhook" && !/^https?:\/\/\S+$/.test(draft.url ?? "")) throw new HttpError(400, "URL: http:// or https:// address");
   if (draft.type === "telegram" && !draft.chatId) throw new HttpError(400, "Choose a chat");
   return svc.notifier.test(draft, !!existing && existing.name === n.name);

@@ -272,6 +272,10 @@ export async function page(el, _params, { session }) {
               <button type="button" class="btn ghost icon sm" data-eye="n-secret" aria-label="${t("Show")}">${icon("eye")}</button><button type="button" class="btn ghost sm" id="n-gen">${icon("refresh-cw")}${t("Generate")}</button></div>
             <span class="hint">${t("Signs every request: header X-Arca-Signature: sha256=HMAC(secret, body). Paste the same value in the receiver.")}</span>
             ${c?.signed ? h`<label class="check small"><input type="checkbox" id="n-unsign" /> ${t("Stop signing (remove the saved secret)")}</label>` : ""}</div>
+          <div class="field"><label for="n-headers">${t("Headers")} <span class="muted" style="font-weight:400">${t("optional")}</span></label>
+            <textarea class="input mono" id="n-headers" rows="2" spellcheck="false" autocomplete="off" placeholder="${c?.headers?.length ? t("saved: {names} — type to replace", { names: c.headers.join(", ") }) : "Authorization: Bearer …"}"></textarea>
+            <span class="hint">${t("Added to every request, one Name: value per line: e.g. the receiver's token. Kept like the secret and never shown again.")}</span>
+            ${c?.headers?.length ? h`<label class="check small"><input type="checkbox" id="n-unheaders" /> ${t("Remove the saved headers")}</label>` : ""}</div>
           <div class="field"><label for="n-format">${t("Payload")}</label><select class="input" id="n-format">
             <option value="json" ${c?.format !== "text" ? raw("selected") : ""}>${t("Arca JSON")} — application/json</option>
             <option value="text" ${c?.format === "text" ? raw("selected") : ""}>${t("Plain text (ntfy)")} — text/plain</option></select></div>`;
@@ -290,6 +294,8 @@ export async function page(el, _params, { session }) {
         b.format = v("#n-format");
         if (v("#n-secret")) b.secret = v("#n-secret");
         else if (m.querySelector("#n-unsign")?.checked) b.secret = null;
+        if (v("#n-headers")) b.headers = v("#n-headers");
+        else if (m.querySelector("#n-unheaders")?.checked) b.headers = null;
       } else {
         if (v("#n-token")) b.botToken = v("#n-token");
         b.chatId = v("#n-chat");

@@ -40,6 +40,7 @@ Notifications page; a failing channel is also shown on the Overview.
     "type": "webhook",
     "url": "https://n8n.example.org/webhook/arca",
     "secretFile": "/etc/arca/n8n-hook.secret",
+    "headersFile": "/etc/arca/n8n-hook.headers",
     "events": ["run-failed", "check-failed", "client-offline", "repo-full"]
   },
   {
@@ -63,7 +64,8 @@ Notifications page; a failing channel is also shown on the Overview.
 
 Names are free text (up to 64 characters, no `/`), unique regardless of case. Secrets live in files (mode 600), like
 repository passwords; the web UI writes them next to the config. The API never returns a webhook secret or a bot
-token (only whether a secret is set and a masked hint of the token).
+token, nor the values of extra headers (only whether a secret is set, the header names and a masked hint of the
+token).
 
 ## Webhook message
 
@@ -83,6 +85,10 @@ token (only whether a secret is set and a masked hint of the token).
 `event` is one of the events above, `recovered` or `test`; `severity` is `error`, `warning`, `ok` or `info`;
 `subject.kind` is `source`, `repo`, `client` or `server`. Headers: `X-Arca-Event: <event>` and, with a secret,
 `X-Arca-Signature: sha256=<hex HMAC-SHA256 of the raw body with the secret>`. Any 2xx answer counts as delivered.
+
+`headersFile` (web UI: **Headers**) adds request headers, one `Name: value` per line, e.g.
+`Authorization: Bearer <token>` for a receiver that wants a token. Like the secret, the file is mode 600 and the API
+returns only the header names.
 
 With `"format": "text"` the body is just `text`, plus the headers `Title`, `Priority` and `Tags` that
 [ntfy](https://ntfy.sh) understands: POST to `https://<ntfy server>/<topic>`.
@@ -116,8 +122,8 @@ All of these need the admin scope.
 | | |
 | --- | --- |
 | `GET /api/notifications` | channels (without secrets) with their last delivery, the deliveries of the last 24 h, the list of events |
-| `POST /api/notifications` | create: `{ name, type, events?, enabled?, url?, format?, secret?, botToken?, chatId?, clientOfflineHours?, repoFullPercent?, weeklyAt? }` |
-| `PUT /api/notifications/:name` | change (a new `name` renames it and keeps its history); fields left out stay as they were, `"secret": null` removes the signature, `"enabled": false` pauses |
+| `POST /api/notifications` | create: `{ name, type, events?, enabled?, url?, format?, secret?, headers?, botToken?, chatId?, clientOfflineHours?, repoFullPercent?, weeklyAt? }` |
+| `PUT /api/notifications/:name` | change (a new `name` renames it and keeps its history); fields left out stay as they were, `"secret": null` removes the signature, `"headers": null` the extra headers, `"enabled": false` pauses |
 | `DELETE /api/notifications/:name` | remove the channel and its secret files |
 | `POST /api/notifications/:name/test` | send a test message now, one attempt; answers with the delivery |
 | `POST /api/notifications/test` | test a channel that is not saved yet (same body as create; `existing` names a saved channel whose secrets to reuse) |

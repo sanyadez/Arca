@@ -284,6 +284,20 @@ describe("notifications API", () => {
       const r = await call("PUT", `/api/notifications/${N}`, { name: "n8n", secret: null, enabled: true });
       expect(r.body).toMatchObject({ name: "n8n", signed: false, enabled: true, pausedSince: null, last: { ok: true, event: "test" } });
 
+      // Extra headers: sent with every request, only their names come back; a bad line is refused without echoing it.
+      expect((await call("PUT", "/api/notifications/n8n", { headers: "Bearer tok-123" })).body.error).not.toContain("tok-123");
+      expect((await call("POST", "/api/notifications/test", { existing: "n8n", headers: "X-Webhook-Token: draft-tok" })).body.ok).toBe(true);
+      expect(rx.got.at(-1)!.headers.get("x-webhook-token")).toBe("draft-tok");
+      const hd = await call("PUT", "/api/notifications/n8n", { headers: "Authorization: Bearer tok-123\n\nX-Extra:  two " });
+      expect(hd.body.headers).toEqual(["Authorization", "X-Extra"]);
+      expect(JSON.stringify((await call("GET", "/api/notifications")).body)).not.toContain("tok-123");
+      await call("POST", "/api/notifications/n8n/test");
+      expect(rx.got.at(-1)!.headers.get("authorization")).toBe("Bearer tok-123");
+      expect(rx.got.at(-1)!.headers.get("x-extra")).toBe("two");
+      const headersFile = svc.cfg.notifications[0]!.headersFile!;
+      expect((await call("PUT", "/api/notifications/n8n", { headers: null })).body.headers).toEqual([]);
+      expect(existsSync(headersFile)).toBe(false);
+
       const tg = await call("POST", "/api/notifications", { name: "tg", type: "telegram", botToken: "7312948810:AAHsecretsecretk3Q", chatId: 42, chatTitle: "Olena" });
       expect(tg.body).toMatchObject({ type: "telegram", chatId: "42", chatTitle: "Olena", botToken: "7312948810:AAH…k3Q", botName: "@arca_vault_bot" });
       expect((await call("POST", "/api/notifications/telegram-chats", { existing: "tg" })).body).toEqual({

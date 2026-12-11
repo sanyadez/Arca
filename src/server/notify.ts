@@ -42,6 +42,8 @@ export interface NotificationConf {
   format?: "json" | "text";
   /** webhook: file with the HMAC-SHA256 key; the signature goes in X-Arca-Signature: sha256=<hex of the body>. */
   secretFile?: string;
+  /** webhook: file with extra request headers, one `Name: value` per line (an auth token for the receiver). */
+  headersFile?: string;
   /** telegram: file with the bot token. */
   botTokenFile?: string;
   /** telegram: chat id (a number, or @channel), and the chat's title as Detect found it. */
@@ -58,7 +60,23 @@ export interface NotificationConf {
 }
 
 /** A channel as the Test button sends it: secrets may come inline, before anything is saved. */
-export type ChannelDraft = NotificationConf & { secret?: string; botToken?: string };
+export type ChannelDraft = NotificationConf & { secret?: string; botToken?: string; headers?: string };
+
+const HEADER_LINE = /^([!#$%&'*+.^_`|~0-9A-Za-z-]+)[ \t]*:[ \t]*(\S.*)$/;
+
+/** Extra headers as written by the user: `Name: value` per line, blank lines ignored. Throws on a bad line. */
+export function parseHeaders(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [i, raw] of text.split(/\r?\n/).entries()) {
+    const line = raw.trim();
+    if (!line) continue;
+    const m = HEADER_LINE.exec(line);
+    // The line itself is not quoted: it may hold a token.
+    if (!m || /[^\x20-\x7e\t]/.test(m[2]!)) throw new Error(`Headers, line ${i + 1}: write it as Name: value (ASCII)`);
+    out[m[1]!] = m[2]!.trim();
+  }
+  return out;
+}
 
 export interface Message {
   event: NotifyEvent | "recovered" | "test";
@@ -371,6 +389,7 @@ export class Notifier {
       if (text) Object.assign(headers, { Title: asciiHeader(m.title), Priority: m.severity === "error" ? "high" : "default", Tags: m.severity === "ok" ? "white_check_mark" : m.severity === "error" ? "rotating_light" : "information_source" });
       const secret = ch.secret ?? (ch.secretFile ? await readSecret(ch.secretFile) : "");
       if (secret) headers["X-Arca-Signature"] = "sha256=" + createHmac("sha256", secret).update(body).digest("hex");
+      Object.assign(headers, parseHeaders(ch.headers ?? (ch.headersFile ? await readSecret(ch.headersFile) : "")));
       const res = await fetch(ch.url, { method: "POST", body, headers, signal }).catch((e) => {
         throw timeout(e);
       });

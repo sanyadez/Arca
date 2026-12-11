@@ -214,6 +214,8 @@ table.t .mono { font-size: var(--text-xs); }
   height: var(--field); padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); width: 100%;
 }
 .input:focus { outline: none; border: 2px solid var(--accent); padding: 0 11px; }
+textarea.input { height: auto; padding: 8px 12px; resize: vertical; }
+textarea.input:focus { padding: 7px 11px; }
 .input.big { height: 40px; }
 .input-wrap { position: relative; }
 .input-wrap .input { padding-right: 40px; }

@@ -123,6 +123,7 @@ export function validateConfig(raw: any, baseDir: string): Config {
       events,
       ...(n.chatId !== undefined ? { chatId: String(n.chatId).trim() } : {}),
       ...(n.secretFile ? { secretFile: abs(n.secretFile) } : {}),
+      ...(n.headersFile ? { headersFile: abs(n.headersFile) } : {}),
       ...(n.botTokenFile ? { botTokenFile: abs(n.botTokenFile) } : {}),
     });
   }
