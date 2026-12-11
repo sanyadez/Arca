@@ -31,6 +31,7 @@ Commands:
   restore <snapshot> --target <dir> restore into a new directory (--path: only a part)
   forget --keep-last N ...          retention (--keep-hourly/daily/weekly/monthly/yearly,
                                     --keep-within-days, --dry-run, --prune)
+  forget --id ID [--id ID]...       remove given snapshots, damaged ones included
   prune [--dry-run]                 remove data not referenced by any snapshot
   check [--read-data]               check integrity; --read-data also downloads
                                     and decrypts the data (--subset 0.1: only a share of packs)
@@ -169,6 +170,7 @@ async function main(argv: string[]) {
       "keep-monthly": { type: "string" },
       "keep-yearly": { type: "string" },
       "keep-within-days": { type: "string" },
+      id: { type: "string", multiple: true },
       config: { type: "string" },
       "client-config": { type: "string" },
       server: { type: "string" },
@@ -245,6 +247,7 @@ async function main(argv: string[]) {
       }
       case "snapshots": {
         const all = await repo.listSnapshots();
+        for (const [id, why] of repo.unreadable) console.error(`warning: snapshot ${id.slice(0, 12)} cannot be read: ${why}`);
         out(
           all.length === 0
             ? "No snapshots"
@@ -280,6 +283,12 @@ async function main(argv: string[]) {
         break;
       }
       case "forget": {
+        if (o.id?.length) {
+          const ids = await repo.resolveSnapshotIds(o.id);
+          if (!o["dry-run"]) await withLock(repo, false, "forget", async () => { for (const id of ids) await repo.deleteSnapshot(id); });
+          out(`Snapshots ${o["dry-run"] ? "that would be removed" : "removed"}: ${ids.map((x) => x.slice(0, 8)).join(" ")}`, { removed: ids });
+          break;
+        }
         const policy: RetentionPolicy = {
           last: num(o["keep-last"]),
           hourly: num(o["keep-hourly"]),

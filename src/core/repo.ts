@@ -86,6 +86,20 @@ const enc = new TextEncoder();
 const dec = new TextDecoder();
 const toJson = (v: unknown) => enc.encode(JSON.stringify(v));
 const fromJson = <T>(u: Uint8Array): T => JSON.parse(dec.decode(u));
+
+/**
+ * Why a content-addressed file (named by the sha256 of its contents) does not open. A name mismatch means
+ * the bytes changed after writing (storage damage, a truncated or overwritten file); a match means the file is
+ * intact but was sealed with another key.
+ */
+export function damageReason(id: string, data: Uint8Array): string {
+  if (data.length === 0) return "the file is empty";
+  if (sha256Hex(data) !== id) {
+    const zeros = data.every((b) => b === 0);
+    return `the contents are damaged (${data.length} bytes${zeros ? ", all zeros" : ""}; sha256 does not match the name)`;
+  }
+  return "the file is intact but does not decrypt with this repository's key";
+}
 const typeCode = (t: BlobType) => (t === "data" ? "d" : "t");
 const codeType = (c: string): BlobType => (c === "d" ? "data" : "tree");
 
@@ -418,16 +432,32 @@ export class Repository {
   /** Snapshot files never change, so decrypted snapshots are kept; only new ones are fetched. */
   private snapCache = new Map<string, Snapshot>();
 
+  /**
+   * Snapshot files found by the last listSnapshots that cannot be read: id → reason. They are left out of
+   * the list (one damaged file must not stop every backup of the repository); check reports them as errors,
+   * prune refuses to run while there are any, and forgetSnapshot removes them.
+   */
+  readonly unreadable = new Map<string, string>();
+
   async listSnapshots(): Promise<{ id: string; snapshot: Snapshot }[]> {
     const files = await this.backend.list("snapshots");
     const ids = new Set<string>();
     const out = [];
+    this.unreadable.clear();
     for (const f of files) {
       const id = f.name.slice("snapshots/".length);
       ids.add(id);
       let snapshot = this.snapCache.get(id);
       if (!snapshot) {
-        snapshot = this.openJson<Snapshot>(await this.backend.get(f.name), `snapshot ${id.slice(0, 12)}`);
+        // A storage error (network, permissions) still fails the call: only bad contents are skipped.
+        const data = await this.backend.get(f.name);
+        try {
+          snapshot = this.openJson<Snapshot>(data, `snapshot ${id.slice(0, 12)}`);
+        } catch (e) {
+          if (!(e instanceof DecryptError || e instanceof SyntaxError)) throw e;
+          this.unreadable.set(id, damageReason(id, data));
+          continue;
+        }
         this.snapCache.set(id, snapshot);
       }
       out.push({ id, snapshot });
@@ -446,9 +476,24 @@ export class Repository {
     }
     if (ref.length < 4) throw new Error("Specify at least 4 characters of the snapshot id");
     const m = all.filter((x) => x.id.startsWith(ref));
-    if (m.length === 0) throw new Error(`Snapshot ${ref} not found`);
+    if (m.length === 0) {
+      const bad = [...this.unreadable].find(([id]) => id.startsWith(ref));
+      if (bad) throw new Error(`Snapshot ${bad[0].slice(0, 12)} cannot be read: ${bad[1]}`);
+      throw new Error(`Snapshot ${ref} not found`);
+    }
     if (m.length > 1) throw new Error(`Prefix ${ref} is ambiguous`);
     return m[0]!;
+  }
+
+  /** Full ids for id prefixes (at least 4 characters), unreadable snapshots included: forget must reach those too. */
+  async resolveSnapshotIds(refs: string[]): Promise<string[]> {
+    const ids = [...(await this.listSnapshots()).map((x) => x.id), ...this.unreadable.keys()];
+    return refs.map((ref) => {
+      if (ref.length < 4) throw new Error("Specify at least 4 characters of the snapshot id");
+      const m = ids.filter((id) => id.startsWith(ref));
+      if (m.length !== 1) throw new Error(`Snapshot ${ref} ${m.length ? "is ambiguous" : "not found"}`);
+      return m[0]!;
+    });
   }
 
   async deleteSnapshot(id: string) {

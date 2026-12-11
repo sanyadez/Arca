@@ -176,3 +176,49 @@ describe("service + HTTP + MCP", () => {
     delete svc.cfg.sources.broken;
   });
 });
+
+describe("service: a damaged snapshot file", () => {
+  test("backups go on with a warning; check names the file; forget by id clears it", async () => {
+    const root = await tmp("arca-test-srv-bad-");
+    const src = join(root, "src");
+    await makeTree(src);
+    await Repository.init(new LocalBackend(join(root, "repo")), "srv-pass", { kdf: FAST_KDF, chunker: SMALL_CHUNKER });
+    await writeFile(join(root, "pass"), "srv-pass\n");
+    const cfg = validateConfig(
+      {
+        dataDir: join(root, "data"),
+        tokens: [{ name: "admin", sha256: hashToken("adm"), scopes: ["admin"] }],
+        repos: { main: { url: join(root, "repo"), passwordFile: join(root, "pass"), prune: "", check: "" } },
+        sources: { test: { path: src, repo: "main", retention: { last: 3 } } },
+      },
+      root,
+    );
+    const call = async (svc: Service, method: string, path: string, body?: unknown) => {
+      const r = await makeHandler(svc)(
+        new Request(`http://x${path}`, { method, headers: { authorization: "Bearer adm", "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }),
+      );
+      return (await r.json()) as any;
+    };
+    const first = new Service(cfg, () => {}, new RunsDb(":memory:"));
+    await call(first, "POST", "/api/sources/test/backup?wait=1");
+    const bad = (await call(first, "POST", "/api/sources/test/backup?wait=1")).snapshot as string;
+    await first.stop();
+    const file = join(root, "repo", "snapshots", bad);
+    await writeFile(file, new Uint8Array((await readFile(file)).length)); // the contents lost, the size kept
+
+    const svc = new Service(cfg, () => {}, new RunsDb(":memory:"));
+    try {
+      const r = await call(svc, "POST", "/api/sources/test/backup?wait=1");
+      expect(r.status).toBe("warning");
+      expect(r.summary).toContain(`1 damaged snapshot in the repository (${bad.slice(0, 12)})`);
+      const c = await call(svc, "POST", "/api/repos/main/check?wait=1");
+      expect(c.status).toBe("error");
+      expect(c.summary).toContain(`snapshots/${bad}`);
+      expect(c.summary).toContain("all zeros");
+      expect((await call(svc, "POST", "/api/repos/main/forget", { ids: [bad.slice(0, 8)] })).removed).toEqual([bad]);
+      expect((await call(svc, "POST", "/api/sources/test/backup?wait=1")).status).toBe("ok");
+    } finally {
+      await svc.stop();
+    }
+  });
+});

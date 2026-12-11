@@ -10,6 +10,12 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
   state on the source page, a Clients filter in Sources. API: `GET/POST /api/clients`, `DELETE /api/clients/:name`.
 - `GET /api/client/poll` now answers `{ job, request }`: the server can ask a client to read a folder. Clients older than
   this version ignore `request`; the wizard then says so, and backups work as before.
+- A damaged snapshot file no longer stops every backup of its repository. Unreadable snapshots are left out of the
+  list (the previous snapshot becomes the parent); the backup run ends with a warning that names them, `check` reports
+  each one as an error with the reason (contents changed after writing, or intact but sealed with another key), and
+  `prune` refuses to run until they are removed. `arca forget --id <id>` and `POST /api/repos/:name/forget` remove
+  them.
+- SFTP: every write checks the size of the uploaded file before giving it its final name.
 
 ## 0.1.0-beta.2 — 2026-10-30
 

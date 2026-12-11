@@ -59,6 +59,8 @@ export interface BackupResult {
   changed: number;
   snapshot: Snapshot;
   errors: BackupError[];
+  /** Snapshot files in the repository that could not be read (left out when choosing the parent): id → reason. */
+  unreadable: Map<string, string>;
 }
 
 /** Exclude patterns: match the relative path or the name. `dir/` matches directories only. */
@@ -123,6 +125,7 @@ export async function backup(repo: Repository, o: BackupOptions): Promise<Backup
     newBytes: 0,
   };
   const log = o.onLog ?? (() => {});
+  for (const [id, why] of repo.unreadable) log("scan", `Skipping unreadable snapshot ${id.slice(0, 12)}: ${why}`);
   const progress = () => o.onProgress?.(prog);
   progress();
   log("scan", `Scanning ${src.label}${parentId ? `, parent snapshot ${parentId.slice(0, 8)}` : ""}`);
@@ -300,5 +303,5 @@ export async function backup(repo: Repository, o: BackupOptions): Promise<Backup
   prog.stage = "done";
   progress();
   log("write", `Snapshot ${id.slice(0, 8)} saved`);
-  return { id, snapshot, errors, changed: prog.filesNew + prog.filesChanged };
+  return { id, snapshot, errors, changed: prog.filesNew + prog.filesChanged, unreadable: new Map(repo.unreadable) };
 }

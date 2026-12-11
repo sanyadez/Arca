@@ -167,7 +167,7 @@ export class Service {
     const s = this.source(sourceName);
     const res = this.enqueue("backup", s.repo, sourceName, trigger, async (repo, ctl, runId) => {
       const tags = [...(s.tags ?? []), triggerTag(trigger)];
-      let r: { id: string; changed: number; stats: NonNullable<Snapshot["stats"]>; errors: { path: string; error: string }[] };
+      let r: { id: string; changed: number; stats: NonNullable<Snapshot["stats"]>; errors: { path: string; error: string }[]; unreadable?: Map<string, string> };
       if (isClientSource(s.path)) {
         // The client chunks, encrypts and writes through the storage proxy; this repository only reads the result.
         r = await this.clients.backup(sourceName, { runId, kind: "backup", source: sourceName, url: s.path, exclude: s.exclude ?? [], tags, owner: s.owner, repo: s.repo }, ctl);
@@ -178,7 +178,7 @@ export class Service {
         const b = await withLock(repo, false, `backup ${sourceName}`, () =>
           backup(repo, { from, source: sourceName, exclude: s.exclude, tags, owner: s.owner, signal: ctl.signal, onProgress: ctl.progress, onLog: ctl.log }),
         ).finally(() => from.close());
-        r = { id: b.id, changed: b.changed, stats: b.snapshot.stats!, errors: b.errors };
+        r = { id: b.id, changed: b.changed, stats: b.snapshot.stats!, errors: b.errors, unreadable: b.unreadable };
       }
       const st = r.stats;
       let summary = `+${formatBytes(st.newBytes)}, ${r.changed} file${r.changed === 1 ? "" : "s"} changed · snapshot ${r.id.slice(0, 8)}`;
@@ -191,11 +191,16 @@ export class Service {
         if (forgotten.length) summary += ` · retention removed ${forgotten.length}`;
       }
       if (r.errors.length) summary = `${r.errors.length} file${r.errors.length === 1 ? "" : "s"} unreadable · ${summary}`;
+      // Damaged snapshot files no longer stop the backup, but they must stay visible until someone removes them.
+      if (!forgotten.length) await repo.listSnapshots(); // refresh repo.unreadable (cheap: snapshots are cached)
+      const badSnaps = [...repo.unreadable].map(([id, reason]) => ({ id, reason }));
+      if (badSnaps.length)
+        summary = `${badSnaps.length} damaged snapshot${badSnaps.length === 1 ? "" : "s"} in the repository (${badSnaps.map((b) => b.id.slice(0, 12)).join(", ")}) · ${summary}`;
       return {
-        status: r.errors.length ? "warning" : "ok",
+        status: r.errors.length || badSnaps.length ? "warning" : "ok",
         summary,
         snapshot: r.id,
-        details: { stats: st, errors: r.errors.slice(0, 200), forgotten },
+        details: { stats: st, errors: r.errors.slice(0, 200), forgotten, ...(badSnaps.length ? { unreadableSnapshots: badSnaps } : {}) },
       };
     });
     return res;
@@ -267,12 +272,12 @@ export class Service {
   /** Remove snapshots (admin). Their data is freed by the next prune. */
   async forgetSnapshots(repoName: string, ids: string[]) {
     const repo = await this.repo(repoName);
-    const all = await repo.listSnapshots();
-    const full = ids.map((ref) => {
-      const m = all.filter((x) => x.id.startsWith(ref));
-      if (m.length !== 1) throw new HttpError(400, `Snapshot ${ref} not found or ambiguous`);
-      return m[0]!.id;
-    });
+    let full: string[];
+    try {
+      full = await repo.resolveSnapshotIds(ids);
+    } catch (e: any) {
+      throw new HttpError(400, e.message);
+    }
     await withLock(repo, false, "forget", async () => {
       for (const id of full) await repo.deleteSnapshot(id);
     });

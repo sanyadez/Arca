@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { backup } from "../src/core/backup";
 import { check, forget, prune } from "../src/core/maintenance";
@@ -117,5 +117,54 @@ describe("forget + prune + check", () => {
     await rm(join(dir, first!.name));
     const c = await check(await Repository.open(new LocalBackend(dir), "test-pass"));
     expect(c.errors.some((e) => e.includes("missing"))).toBe(true);
+  });
+});
+
+describe("a damaged snapshot file", () => {
+  test("does not stop backups; check names it, prune refuses, forget by id removes it", async () => {
+    const { repo, dir } = await newRepo();
+    const src = await tmp();
+    await makeTree(src);
+    const r1 = await backup(repo, { root: src, source: "s" });
+    const r2 = await backup(repo, { root: src, source: "s" });
+    // Damage the newest snapshot on disk, as storage loss would: a fresh process cannot read it any more.
+    const path = join(dir, "snapshots", r2.id);
+    const buf = await readFile(path);
+    buf[20]! ^= 0xff;
+    await writeFile(path, buf);
+
+    const fresh = await Repository.open(new LocalBackend(dir), "test-pass");
+    const logs: string[] = [];
+    const r3 = await backup(fresh, { root: src, source: "s", onLog: (_s, t) => logs.push(t) });
+    expect(r3.snapshot.parent).toBe(r1.id); // the damaged one is skipped, the previous one is the parent
+    expect([...r3.unreadable.keys()]).toEqual([r2.id]);
+    expect(logs.some((l) => l.includes(`Skipping unreadable snapshot ${r2.id.slice(0, 12)}`) && l.includes("damaged"))).toBe(true);
+    expect((await fresh.listSnapshots()).map((x) => x.id).sort()).toEqual([r1.id, r3.id].sort());
+    await expect(fresh.findSnapshot(r2.id.slice(0, 8))).rejects.toThrow("cannot be read");
+
+    const c = await check(fresh);
+    expect(c.errors).toHaveLength(1);
+    expect(c.errors[0]).toContain(`snapshots/${r2.id}`);
+    expect(c.errors[0]).toContain("sha256 does not match the name");
+    // Its data cannot be told from garbage: prune must not guess.
+    await expect(prune(fresh)).rejects.toThrow(r2.id.slice(0, 12));
+
+    const [full] = await fresh.resolveSnapshotIds([r2.id.slice(0, 8)]);
+    expect(full).toBe(r2.id);
+    await fresh.deleteSnapshot(full!);
+    expect((await check(fresh, { readData: 1 })).errors).toEqual([]);
+    await prune(fresh);
+  });
+
+  test("an intact file sealed with another key is told apart from damage", async () => {
+    const a = await newRepo();
+    const b = await newRepo();
+    const src = await tmp();
+    await makeTree(src);
+    const r = await backup(b.repo, { root: src });
+    await mkdir(join(a.dir, "snapshots"), { recursive: true });
+    await writeFile(join(a.dir, "snapshots", r.id), await readFile(join(b.dir, "snapshots", r.id)));
+    await a.repo.listSnapshots();
+    expect(a.repo.unreadable.get(r.id)).toContain("does not decrypt with this repository's key");
   });
 });

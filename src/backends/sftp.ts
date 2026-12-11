@@ -101,7 +101,14 @@ export class SftpBackend implements Backend {
       await writeFile(local, data, { mode: 0o600 });
       const dirs = this.mkdirs(posix.dirname(dst));
       try {
-        await this.run([...dirs, `put ${q(local)} ${q(tmpName)}`, `rename ${q(tmpName)} ${q(dst)}`]);
+        // The size check rides in the same batch: a short write (full disk, dropped link) is caught before the
+        // name is published.
+        const out = await this.run([...dirs, `put ${q(local)} ${q(tmpName)}`, `-ls -ln ${q(tmpName)}`, `rename ${q(tmpName)} ${q(dst)}`]);
+        const got = this.parseListing(out).get(tmpName)?.find((e) => !e.dir)?.size;
+        if (got !== data.length) {
+          await this.run([`-rm ${q(dst)}`]).catch(() => {});
+          throw new SftpError(`Write of ${path} came out ${got ?? "missing"} bytes instead of ${data.length}`);
+        }
       } catch (e) {
         for (const c of dirs) this.knownDirs.delete(c.slice(8, -1));
         await this.run([`-rm ${q(tmpName)}`]).catch(() => {});

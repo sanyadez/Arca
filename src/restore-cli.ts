@@ -75,6 +75,7 @@ async function main(argv: string[]) {
     switch (cmd) {
       case "snapshots": {
         const all = (await repo.listSnapshots()).filter((x) => filter(x.snapshot));
+        for (const [id, why] of repo.unreadable) console.error(`warning: snapshot ${id.slice(0, 12)} cannot be read: ${why}`);
         out(
           all.length === 0
             ? "No snapshots"

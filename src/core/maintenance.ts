@@ -36,6 +36,11 @@ export async function reachableBlobs(repo: Repository): Promise<Set<string>> {
     }
   };
   for (const { snapshot } of await repo.listSnapshots()) await walk(snapshot.tree);
+  // The data of an unreadable snapshot cannot be told apart from garbage: refuse rather than guess.
+  if (repo.unreadable.size)
+    throw new Error(
+      `Unreadable snapshot files: ${[...repo.unreadable.keys()].map((id) => id.slice(0, 12)).join(", ")}. Run check, then forget them by id before prune`,
+    );
   return used;
 }
 
@@ -166,6 +171,8 @@ export async function check(repo: Repository, o: { readData?: number } = {}): Pr
     r.snapshots++;
     await walk(snapshot.tree, `snapshot ${id.slice(0, 8)}`);
   }
+  for (const [id, why] of repo.unreadable)
+    r.errors.push(`Snapshot file snapshots/${id} cannot be read: ${why}. Remove it with forget by id (arca forget --id ${id.slice(0, 12)})`);
 
   // Data: download some of the packs and verify every blob.
   const share = o.readData ?? 0;
