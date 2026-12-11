@@ -1,5 +1,6 @@
 // Repositories: storage state, check and prune (with a dry-run preview), history, adding a repository.
-import { adminTag, api, badge, bytes, can, copyText, cronText, duration, h, ht, icon, menu, modal, num, raw, rel, runDuration, shortAt, t, tn, toast, toastError, when } from "../lib.js";
+import { adminTag, api, badge, bytes, can, copyText, cronText, duration, h, ht, icon, menu, modal, num, raw, rel, runDuration, shortAt, t, tn, toast, toastError, when, loadFailed } from "../lib.js";
+import { listOpenIn } from "../dropdown.js";
 import { checkMode, forgetUnreadable, PROBLEM, reasonText, short, who } from "../integrity.js";
 
 export async function page(el, _params, { session, navigate }) {
@@ -15,9 +16,9 @@ export async function page(el, _params, { session, navigate }) {
       const [o, runs] = await Promise.all([api("/api/overview"), api("/api/runs?kind=check,prune&limit=8")]);
       data = o;
       history = runs.runs;
-      if (!stopped) draw();
+      if (!stopped && !listOpenIn(el)) draw();
     } catch (e) {
-      if (e.status) toastError(e);
+      loadFailed(e, el);
     } finally {
       if (!stopped) timer = setTimeout(load, 10000);
     }

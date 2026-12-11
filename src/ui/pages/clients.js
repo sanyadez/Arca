@@ -1,5 +1,6 @@
 // Clients: machines running `arca client`, their state and sources; adding one with its install command; removing one.
-import { adminTag, api, can, clientBadge, copyText, h, ht, icon, modal, rel, t, tn, toast, toastError, when } from "../lib.js";
+import { adminTag, api, can, clientBadge, copyText, h, ht, icon, modal, rel, t, tn, toast, toastError, when, loadFailed } from "../lib.js";
+import { listOpenIn } from "../dropdown.js";
 
 const INSTALLER = "https://raw.githubusercontent.com/sanyadez/Arca/main/install.sh";
 const DOCS = "https://github.com/sanyadez/Arca/blob/main/docs/clients.md";
@@ -13,9 +14,9 @@ export async function page(el, _params, { session, navigate }) {
   async function load() {
     try {
       list = await api("/api/clients");
-      if (!stopped) draw();
+      if (!stopped && !listOpenIn(el)) draw();
     } catch (e) {
-      if (e.status) toastError(e);
+      loadFailed(e, el);
     } finally {
       if (!stopped) timer = setTimeout(load, 5000);
     }

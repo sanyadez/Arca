@@ -1,5 +1,6 @@
 // Runs: what is running now and the history of every backup, prune, check and restore.
-import { api, badge, h, icon, num, runDuration, sourcePath, t, tn, toast, toastError, trigger, when, duration, dayKey } from "../lib.js";
+import { api, badge, h, icon, num, runDuration, sourcePath, t, tn, toast, toastError, trigger, when, duration, dayKey, loadFailed } from "../lib.js";
+import { listOpenIn } from "../dropdown.js";
 import { progressOf } from "./overview.js";
 
 const PAGE = 25;
@@ -42,9 +43,9 @@ export async function page(el, _params, { navigate }) {
       const [data, overview] = await Promise.all([api(`/api/runs?${p}`), sources.size ? null : api("/api/sources").catch(() => [])]);
       if (overview) sources = new Map(overview.map((s) => [s.name, s]));
       if (stopped) return;
-      draw(data);
+      if (!listOpenIn(el)) draw(data);
     } catch (e) {
-      if (e.status) toastError(e);
+      loadFailed(e, el);
     } finally {
       if (!stopped) timer = setTimeout(load, 4000);
     }

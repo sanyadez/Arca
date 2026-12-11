@@ -24,6 +24,7 @@ let snapId = "";
 let dumpSnap = "";
 let hookRun = 0;
 let browser: Browser;
+let serverZone = "";
 
 /** The bare minimum of the DevTools protocol: one page, evaluate, navigate, viewport. */
 class Browser {
@@ -47,9 +48,13 @@ class Browser {
       const m = JSON.parse(String(e.data));
       if (m.id && this.pending.has(m.id)) this.pending.get(m.id)!(m.result ?? m.error);
       if (m.method === "Runtime.exceptionThrown") this.errors.push(m.params.exceptionDetails?.exception?.description ?? m.params.exceptionDetails?.text);
+      // A page that catches its own bug reports it with console.error (loadFailed): that is a failure too.
+      if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") this.errors.push(m.params.args.map((a: any) => a.description ?? a.value).join(" "));
     };
     await this.send("Page.enable");
     await this.send("Runtime.enable");
+    // focus and blur work as in a window that has the focus
+    await this.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   }
   send(method: string, params: any = {}) {
     return new Promise<any>((r) => {
@@ -66,14 +71,32 @@ class Browser {
     const mobile = width < 768;
     return this.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile });
   }
-  /** Open a page by hash and wait until the router has drawn it and pending loads have settled. */
+  /** Open a page by hash and wait until the router has drawn it and pending loads have settled. False: it never
+   *  got past its skeleton. */
   async go(hash: string) {
     await this.send("Page.navigate", { url: `${base}/?r=${Math.random()}#/${hash}` });
-    for (let i = 0; i < 50; i++) {
+    let drawn = false;
+    for (let i = 0; i < 50 && !drawn; i++) {
       await Bun.sleep(100);
-      if (await this.eval(`!!document.querySelector("#page")?.children.length && !document.querySelector("#page .sk, #page .spin")`)) break;
+      drawn = await this.eval(`!!document.querySelector("#page")?.children.length && !document.querySelector("#page .sk, #page .spin")`);
     }
     await Bun.sleep(300);
+    return drawn;
+  }
+  /** A real mouse click (pointerdown, mousedown, focus, pointerup, click) at a point of the viewport. */
+  async click(x: number, y: number) {
+    await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    await this.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+    await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+    await Bun.sleep(150);
+  }
+  /** A real key press, with the browser's own default action (Tab moves the focus). */
+  async key(key: string, shift = false) {
+    const code = key === "Tab" ? 9 : key === "Escape" ? 27 : 0;
+    const p = { key, code: key, windowsVirtualKeyCode: code, modifiers: shift ? 8 : 0 };
+    await this.send("Input.dispatchKeyEvent", { type: "keyDown", ...p });
+    await this.send("Input.dispatchKeyEvent", { type: "keyUp", ...p });
+    await Bun.sleep(100);
   }
   close() {
     this.ws?.close();
@@ -96,6 +119,9 @@ beforeAll(async () => {
         "documents-with-a-rather-long-name": { path: join(root, "src"), repo: "main", schedule: "0 3 * * *" },
         broken: { path: join(root, "missing"), repo: "main", schedule: "30 */6 * * *" },
         "agent-reports": { path: "inbox://agent-reports", repo: "main", description: "Reports an agent saves" },
+        // never run, nothing uploaded: the empty states
+        "empty-inbox": { path: "inbox://empty-inbox", repo: "main" },
+        "never-run": { path: join(root, "src"), repo: "main" },
         "app-dump": {
           path: "command://local",
           repo: "main",
@@ -113,7 +139,18 @@ beforeAll(async () => {
   dumpSnap = dump.snapshot!;
   hookRun = dump.id;
   const handler = makeHandler(svc);
-  server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: handler });
+  // The server's zone as the web UI sees it can be set by a test (the process zone cannot change at run time).
+  server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (r) => {
+      const res = await handler(r);
+      if (!serverZone || r.method !== "GET" || new URL(r.url).pathname !== "/api/session" || !res.ok) return res;
+      const j: any = await res.json();
+      if (j.server) j.server.timeZone = serverZone;
+      return Response.json(j, { status: res.status });
+    },
+  });
   base = `http://127.0.0.1:${server.port}`;
   const snaps: any = await (await handler(new Request(`${base}/api/snapshots`, { headers: { authorization: `Bearer ${ADMIN}` } }))).json();
   snapId = (snaps.snapshots ?? snaps).find((x: any) => x.source === "documents-with-a-rather-long-name").id;
@@ -132,12 +169,14 @@ afterAll(async () => {
 });
 
 describe.skipIf(!CHROME)("web UI in a browser", () => {
-  test("no page scrolls sideways on a 390 px phone", async () => {
+  const PHONE_PAGES = () => ["", "sources", "sources/documents-with-a-rather-long-name", "sources/agent-reports", "sources/empty-inbox", "sources/never-run", "sources/new", "snapshots", `snapshots/main/${snapId}`, "runs", "clients", "repositories", "access", "recovery", "settings", "settings/notifications", "more", `snapshots/main/${dumpSnap}`, `runs/${hookRun}`];
+
+  /** Pages wider than a 390 px phone, or stuck on their skeleton. */
+  async function widePages() {
     await browser.viewport(390, 844);
-    const pages = ["", "sources", "sources/documents-with-a-rather-long-name", "sources/agent-reports", "sources/new", "snapshots", `snapshots/main/${snapId}`, "runs", "clients", "repositories", "access", "recovery", "settings", "settings/notifications", "more", `snapshots/main/${dumpSnap}`, `runs/${hookRun}`];
     const wide: string[] = [];
-    for (const p of pages) {
-      await browser.go(p);
+    for (const p of PHONE_PAGES()) {
+      if (!(await browser.go(p))) wide.push(`#/${p}: never drawn`);
       // Wider than the screen: the page itself, or any box that sticks out of it, unless it sits in a
       // container that scrolls sideways on purpose (a wide table, a code line). A box clipped by an
       // overflow: hidden parent counts too: its content is cut off.
@@ -150,9 +189,36 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
       })()`);
       if (r.w > 390 || r.who.length) wide.push(`#/${p}: ${r.w}px (${r.who.join(", ")})`);
     }
-    expect(wide).toEqual([]);
+    return wide;
+  }
+
+  test("no page scrolls sideways on a 390 px phone", async () => {
+    browser.errors = [];
+    expect(await widePages()).toEqual([]);
     expect(browser.errors).toEqual([]);
   }, 120_000);
+
+  test("nor in Ukrainian, with a long time zone name shown next to times", async () => {
+    // The server's zone differs from the browser's, so times say which zone they are in.
+    serverZone = "America/Argentina/ComodRivadavia";
+    await browser.send("Emulation.setTimezoneOverride", { timezoneId: "Asia/Tokyo" });
+    await browser.go("");
+    await browser.eval(`localStorage.setItem("arca-lang", "uk")`);
+    browser.errors = [];
+    try {
+      const zoneShown = async () => {
+        await browser.go("sources");
+        return browser.eval(`document.documentElement.lang + " " + document.querySelector("#sub").textContent.includes("America/Argentina/ComodRivadavia")`);
+      };
+      expect(await zoneShown()).toBe("uk true");
+      expect(await widePages()).toEqual([]);
+      expect(browser.errors).toEqual([]);
+    } finally {
+      await browser.eval(`localStorage.removeItem("arca-lang")`);
+      await browser.send("Emulation.setTimezoneOverride", { timezoneId: "" });
+      serverZone = "";
+    }
+  }, 180_000);
 
   test("the database / command wizard: test a command, no sideways scroll on a phone", async () => {
     await browser.viewport(390, 844);
@@ -264,6 +330,83 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
       return res;
     })()`);
     expect(r).toEqual({ open: true, panelGone: true, dialog: true });
+  }, 60_000);
+
+  test("a click outside an open list only closes the list", async () => {
+    await browser.viewport(1440, 900);
+    // in a dialog: the dialog stays, with what was typed
+    await browser.go("access");
+    await browser.eval(`(async () => { document.querySelector("#new").click(); await new Promise((r) => setTimeout(r, 300)); document.querySelector(".modal input").value = "typed"; document.querySelector("#t-exp-dd").click(); })()`);
+    await Bun.sleep(100);
+    const opened = await browser.eval(`!!document.querySelector(".dd-panel")`);
+    await browser.click(8, 890); // the dialog's backdrop
+    const dialog = await browser.eval(`({ panel: !!document.querySelector(".dd-panel"), dialog: !!document.querySelector(".modal"), typed: document.querySelector(".modal input")?.value, focus: document.activeElement?.id })`);
+    await browser.eval(`document.querySelector(".modal [data-v='__cancel']")?.click()`);
+    expect({ opened, ...dialog }).toEqual({ opened: true, panel: false, dialog: true, typed: "typed", focus: "t-exp-dd" });
+
+    // on a page: the row under the click is not opened
+    await browser.go("snapshots");
+    await browser.eval(`document.querySelector("#f-status-dd").click()`);
+    await Bun.sleep(100);
+    const row = await browser.eval(`(() => { const r = document.querySelector("#list tbody tr, #list [data-row], #list .click").getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`);
+    await browser.click(row[0], row[1]);
+    expect(await browser.eval(`({ panel: !!document.querySelector(".dd-panel"), hash: location.hash })`)).toEqual({ panel: false, hash: "#/snapshots" });
+  }, 60_000);
+
+  test("Tab from a list's search field goes on to the next field", async () => {
+    await browser.viewport(1440, 900);
+    await browser.go("snapshots");
+    await browser.eval(`(async () => {
+      const box = document.createElement("div");
+      box.innerHTML = '<button id="t-before">before</button><select id="t-many">' + Array.from({ length: 12 }, (_, i) => '<option value="' + i + '">Option ' + i + '</option>').join("") + '</select><input id="t-after" />';
+      document.querySelector("#page").prepend(box);
+      await new Promise((r) => setTimeout(r, 200));
+      document.querySelector("#t-many-dd").click();
+    })()`);
+    await Bun.sleep(150);
+    const search = await browser.eval(`document.activeElement?.closest(".dd-search") ? "search" : document.activeElement?.id`);
+    await browser.key("Tab");
+    const after = await browser.eval(`({ panel: !!document.querySelector(".dd-panel"), focus: document.activeElement?.id })`);
+    expect({ search, ...after }).toEqual({ search: "search", panel: false, focus: "t-after" });
+  }, 60_000);
+
+  test("a page that refreshes does not redraw the trigger under an open list", async () => {
+    await browser.viewport(1440, 900);
+    await browser.go("sources");
+    // a list on the page (as the Agent filter of an inbox): Sources draws itself again every 5 s
+    await browser.eval(`(async () => {
+      const box = document.createElement("div");
+      box.innerHTML = '<select id="t-poll"><option>a</option><option>b</option></select>';
+      document.querySelector("#chips").append(box);
+      await new Promise((r) => setTimeout(r, 200));
+      document.querySelector("#t-poll-dd").click();
+    })()`);
+    await Bun.sleep(6000);
+    const open = await browser.eval(`({ panel: !!document.querySelector(".dd-panel"), trigger: !!document.querySelector("#t-poll-dd") })`);
+    await browser.key("Escape");
+    await Bun.sleep(5500);
+    const after = await browser.eval(`!!document.querySelector("#t-poll-dd")`);
+    expect({ ...open, redrawnAfterClose: !after }).toEqual({ panel: true, trigger: true, redrawnAfterClose: true });
+  }, 60_000);
+
+  test("a wrong or empty time keeps Next and Save off", async () => {
+    await browser.viewport(1440, 900);
+    await browser.go("sources/documents-with-a-rather-long-name/edit");
+    const r = await browser.eval(`(async () => {
+      const w = (ms) => new Promise((r) => setTimeout(r, ms));
+      document.querySelector("[data-go='2']").click();
+      await w(300);
+      const time = document.querySelector("#f-time");
+      const state = () => ({ next: document.querySelector("#next")?.disabled, saveStep: !document.querySelector("[data-go='3']") || document.querySelector("[data-go='3']").disabled, err: !!document.querySelector(".dd-time.error"), invalid: time.getAttribute("aria-invalid") });
+      const type = async (v) => { time.focus(); time.value = v; time.dispatchEvent(new Event("input", { bubbles: true })); time.blur(); time.dispatchEvent(new Event("change", { bubbles: true })); await w(300); return state(); };
+      return { bad: await type("25:00"), empty: await type(""), good: await type("4:30"), value: time.value };
+    })()`);
+    expect(r).toEqual({
+      bad: { next: true, saveStep: true, err: true, invalid: "true" },
+      empty: { next: true, saveStep: true, err: true, invalid: "true" },
+      good: { next: false, saveStep: false, err: false, invalid: null },
+      value: "04:30",
+    });
   }, 60_000);
 
   test("a folder in the snapshot browser can be ticked", async () => {

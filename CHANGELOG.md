@@ -5,6 +5,14 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ## Unreleased
 
+- Web UI fixes from a second audit: an inbox with no uploads opens again (it stayed a skeleton), and a page whose own
+  code fails now says so instead of waiting forever. A click outside an open list only closes the list: it no longer
+  closes the dialog under it or opens the row under it. Tab from a list's search field goes on to the next field, and
+  the focus returns to the list's button after a click elsewhere. Pages that refresh on a timer wait while a list on
+  them is open. A wrong or empty schedule time keeps Next and Save off (Enter no longer takes the highlighted time
+  instead). Sources and run pages fit a 390 px phone in Ukrainian and with a long time zone name. The details of an
+  upload span the whole table; on a phone an upload opens as a sheet with a grabber, `⋯` and ×.
+
 - Database dumps and hooks. A new source type, **command**, stores the output of a command as one file of the snapshot:
   presets for PostgreSQL (`pg_dump --no-owner`, or `pg_dumpall`), MySQL / MariaDB, SQLite and a custom command line. It
   runs on the server, over SSH through `arca-src` (in a Docker container or on the host) or on a client. A non-zero

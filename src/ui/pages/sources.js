@@ -1,5 +1,6 @@
 // Sources: every folder Arca backs up, with its schedule and the state of its last backup.
-import { api, badge, bytes, can, clock, cronText, h, ht, icon, menu, num, rel, sourcePath, t, tn, toast, toastError, when, zoneNote, stripe } from "../lib.js";
+import { api, badge, bytes, can, clock, cronText, h, ht, icon, menu, num, rel, sourcePath, t, tn, toast, toastError, when, zoneNote, stripe, loadFailed } from "../lib.js";
+import { listOpenIn } from "../dropdown.js";
 import { progressOf } from "./overview.js";
 
 const ORDER = { error: 0, warning: 1, running: 2, queued: 3, interrupted: 4, never: 5, ok: 6 };
@@ -13,7 +14,7 @@ export async function page(el, _params, { session, navigate }) {
 
   el.innerHTML = h`
     <div class="page-head">
-      <div><h1>${t("Sources")}</h1><div class="sub nowrap" id="sub">&nbsp;</div></div>
+      <div><h1>${t("Sources")}</h1><div class="sub" id="sub">&nbsp;</div></div>
       <div class="actions">
         <label class="search">${icon("search")}<input class="input" id="q" type="search" placeholder="${t("Search sources")}" /></label>
         <div class="chip-group" id="chips"></div>
@@ -29,9 +30,9 @@ export async function page(el, _params, { session, navigate }) {
   async function load() {
     try {
       data = await api("/api/overview");
-      if (!stopped) draw();
+      if (!stopped && !listOpenIn(el)) draw();
     } catch (e) {
-      if (e.status) toastError(e);
+      loadFailed(e, el);
     } finally {
       if (!stopped) timer = setTimeout(load, 5000);
     }

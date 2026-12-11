@@ -1,6 +1,7 @@
 // One source: size history, recent snapshots, the last run, schedule, retention, excludes, repository, connection.
 import { inboxPage } from "./inbox.js";
-import { api, badge, bytes, can, clientBadge, copyText, cronText, duration, esc, h, ht, icon, locale, menu, num, raw, rel, t, tn, toast, toastError, when, clock, stamp, zone, dayKey, dayName, dayKeyLabel, zoneTag } from "../lib.js";
+import { api, badge, bytes, can, clientBadge, copyText, cronText, duration, esc, h, ht, icon, locale, menu, num, raw, rel, t, tn, toast, toastError, when, clock, stamp, zone, dayKey, dayName, dayKeyLabel, zoneTag, loadFailed } from "../lib.js";
+import { listOpenIn } from "../dropdown.js";
 
 export async function page(el, { name }, { session, navigate }) {
   name = decodeURIComponent(name);
@@ -22,13 +23,13 @@ export async function page(el, { name }, { session, navigate }) {
         }
         return;
       }
-      if (!stopped) draw();
+      if (!stopped && !listOpenIn(el)) draw();
     } catch (e) {
       if (e.status === 404) {
         el.innerHTML = h`<div class="notice danger">${icon("triangle-alert")}<div>${t("There is no source “{name}”.", { name })}</div></div>`.s;
         return;
       }
-      if (e.status) toastError(e);
+      loadFailed(e, el);
     } finally {
       if (!stopped && d && !inboxStop) timer = setTimeout(load, d.status === "running" || d.status === "queued" ? 3000 : 15000);
     }

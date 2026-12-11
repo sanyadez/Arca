@@ -54,7 +54,7 @@ export async function page(el, _params, { session }) {
         <div class="card pad">
           <h3>${t("Printable sheet")}</h3>
           <p class="muted" style="margin:-4px 0 16px">${t("One page with everything except the password. You write that in by hand, then keep the page away from {host}.", { host })}</p>
-          <div class="sheet" id="sheet">
+          <div class="kit-sheet" id="sheet">
             <b>${t("Arca recovery sheet")}</b><div class="mono small muted">${host} · Arca ${k.version} · ${new Date().toLocaleDateString(locale, { timeZone: zone })}</div>
             ${k.repos.map((r) => h`<div class="sheet-repo"><div style="display:flex;justify-content:space-between"><b>${r.name}</b><span class="mono small muted">${r.id ? `id ${r.id}` : ""}</span></div>
               <div class="mono small">${r.url}</div>${r.s3 ? h`<div class="small"><b>${t("The S3 access key is NOT in the kit: keep it with the password (arca-restore reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY).")}</b></div>` : ""}<div class="small muted">${t("Password (write by hand)")}</div><div class="sheet-line"></div></div>`)}

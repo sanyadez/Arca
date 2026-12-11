@@ -1,6 +1,7 @@
 // An inbox source: files agents upload through MCP. Each upload is a snapshot; this page lists them with
 // refused and interrupted attempts, shows how to connect an agent, and the inbox's limits.
-import { api, badge, bytes, can, copyText, cronText, h, ht, icon, menu, modal, num, raw, rel, t, tn, toast, toastError, when, clock, zone, expiryOptions } from "../lib.js";
+import { api, badge, bytes, can, copyText, cronText, h, ht, icon, menu, modal, num, raw, rel, t, tn, toast, toastError, when, clock, zone, expiryOptions, loadFailed, locale } from "../lib.js";
+import { listOpenIn } from "../dropdown.js";
 
 const PAGE = 20;
 
@@ -51,9 +52,9 @@ export async function inboxPage(el, d, { session, navigate, onStop }) {
     try {
       const q = new URLSearchParams({ limit: String(limit), ...(agent ? { agent } : {}) });
       [u, d] = await Promise.all([api(`/api/sources/${encodeURIComponent(name)}/uploads?${q}`), api(`/api/sources/${encodeURIComponent(name)}`)]);
-      if (!stopped) draw();
+      if (!stopped && !listOpenIn(el)) draw();
     } catch (e) {
-      if (e.status) toastError(e);
+      loadFailed(e, el);
     } finally {
       const busy = u && (u.uploading.length || u.items.some((x) => x.status === "running" || x.status === "queued"));
       if (!stopped) timer = setTimeout(load, busy ? 3000 : 15000);
@@ -171,12 +172,12 @@ export async function inboxPage(el, d, { session, navigate, onStop }) {
         <div class="sub">${meta(x)}${unchanged(x) ? h` <span class="tag">${t("unchanged")}</span>` : ""}${x.forgotten ? h` <span class="tag">${t("forgotten")}</span>` : ""}</div>
         ${x.pending ? h`<div class="inline-bar"><div class="bar"><span style="width:${pct ?? 0}%"></span></div><b>${pct ?? 0}%</b><span class="muted">${t("{done} of {total}", { done: bytes(x.received), total: bytes(x.total) })}</span></div>` : ""}
         ${x.status === "rejected" ? h`<div class="row-msg err">${icon("info")}<span class="small"><b>${t("Nothing was stored.")}</b> ${x.reason?.hint ?? ""}</span></div>` : ""}
-        ${isOpen ? detail(x) : ""}</td>
+</td>
       <td style="vertical-align:top;padding-top:12px">${agentCell(x)}</td>
       <td class="mono nowrap" style="vertical-align:top;padding-top:12px">${x.pending ? t("now") : when(x.started)}</td>
       <td class="num" style="vertical-align:top;padding-top:12px">${size(x)}</td>
       <td style="vertical-align:top;padding-top:8px;width:84px" class="nowrap">${x.pending ? "" : h`<button class="btn ghost icon sm" data-toggle="${id}" aria-label="${t("Details")}">${icon(isOpen ? "chevron-down" : "chevron-right")}</button><button class="btn ghost icon sm" data-umenu="${x.runId}" aria-label="${t("Actions")}">${icon("ellipsis")}</button>`}</td>
-    </tr>`;
+    </tr>${isOpen && detail(x) ? h`<tr class="up-detail-row ${cls}"><td></td><td colspan="5">${detail(x)}</td></tr>` : ""}`;
   }
 
   function fileRows(x, n) {
@@ -318,7 +319,7 @@ export async function inboxPage(el, d, { session, navigate, onStop }) {
     if (!x) return;
     const ok = x.snapshot && !x.forgotten && x.status !== "rejected";
     await modal({
-      title: h`<div class="sheet-head"><div>${upBadge(x.status)}<div class="ttl">${title(x)}</div></div><button class="btn ghost icon" data-sheet-menu aria-label="${t("Actions")}">${icon("ellipsis")}</button></div>`,
+      title: h`<div class="sheet-head"><div class="grow">${upBadge(x.status)}<div class="ttl">${title(x)}</div></div><button class="btn ghost icon" data-sheet-menu aria-label="${t("Actions")}">${icon("ellipsis")}</button></div>`,
       body: h`<dl class="kv sheet-kv">
           <dt>${t("Agent")}</dt><dd>${x.agent}</dd>
           <dt>${t("Session")}</dt><dd>${x.session ?? t("no session name")}</dd>
@@ -330,10 +331,13 @@ export async function inboxPage(el, d, { session, navigate, onStop }) {
         ${x.status === "interrupted" ? h`<div class="notice info" style="margin-top:12px">${icon("info")}<div>${x.summary}. ${t("Nothing was stored.")}</div></div>` : ""}
         ${x.note && x.note !== title(x) ? h`<div class="note-box">${icon("message-square")}<span>${x.note}</span></div>` : ""}
         ${ok && x.list?.length ? h`<b style="display:block;margin:16px 0 8px">${tn("{n} file", "{n} files", x.files)}</b>${fileRows(x, 4)}` : ""}`,
-      actions: ok ? [{ label: t("Restore…"), kind: "secondary", icon: "history", value: "restore" }, { label: t("Browse"), kind: "secondary", icon: "folder", value: "browse" }] : [],
+      actions: ok ? [{ label: t("Browse"), kind: "secondary", icon: "folder", value: "browse" }, { label: t("Restore…"), kind: "secondary", icon: "history", value: "restore" }] : [],
       cancel: t("Close"),
       onMount: (m) => {
-        m.classList.add("bs", "sheet");
+        m.classList.add("bs", "up-sheet");
+        m.insertAdjacentHTML("afterbegin", '<div class="grab" aria-hidden="true"></div>');
+        m.querySelector(".sheet-head").insertAdjacentHTML("beforeend", h`<button class="btn ghost icon" data-sheet-x aria-label="${t("Close")}">${icon("x")}</button>`.s);
+        m.querySelector("[data-sheet-x]").onclick = () => m.querySelector("[data-v='__cancel']")?.click();
         m.querySelector("[data-sheet-menu]").onclick = (e) => upMenu(e.currentTarget, x, () => m.querySelector("[data-v='__cancel']")?.click());
       },
     }).then((v) => {

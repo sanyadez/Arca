@@ -327,6 +327,7 @@ export async function page(el, params, { session, navigate }) {
   // ── rendering ──
 
   function draw() {
+    st.timeBad = false; // the time field is drawn again with the last good time
     el.innerHTML = h`<div class="wiz-root" data-wiz="${wizId}">
       <div class="crumbs"><a href="#/sources">${t("Sources")}</a>${icon("chevron-right")}${editing ? h`<a href="#/sources/${encodeURIComponent(editing)}">${editing}</a>${icon("chevron-right")}<span class="cur">${t("Edit")}</span>` : h`<span class="cur">${t("New source")}</span>`}</div>
       <div class="page-head"><div><h1>${editing ? t("Edit {name}", { name: editing }) : t("New source")}</h1><div class="sub">${t("Step {n} of {total}", { n: pos() + 1, total: flow().length })} · ${isInbox() && st.step === 0 ? t("Where the files come from") : isCmd() && st.step === 0 ? t("Where the data comes from") : isCmd() && st.step === 1 ? t("What to dump") : SUBTITLE[st.step]}</div></div>
@@ -336,7 +337,7 @@ export async function page(el, params, { session, navigate }) {
       <div class="wiz-foot"><div class="grow">${footSummary()}</div>
         ${isCmd() && st.step === 1 && !testOk() && !st.skipTest && !st.testRunning ? h`<button class="btn ghost" id="skip-test">${testFailed() ? t("Continue without a working test") : t("Skip the test")}</button>` : ""}
         ${st.step > 0 ? h`<button class="btn secondary" id="back">${icon("chevron-left")}${t("Back")}</button>` : ""}
-        ${st.step < last() ? h`<button class="btn primary" id="next" ${canGo(flow()[pos() + 1]) ? "" : "disabled"}>${t("Next")}${icon("arrow-right")}</button>` : h`<button class="btn primary" id="save">${icon(editing ? "check" : "plus")}${editing ? t("Save changes") : t("Create source")}</button>`}</div></div>`.s;
+        ${st.step < last() ? h`<button class="btn primary" id="next" ${canGo(flow()[pos() + 1]) ? "" : "disabled"}>${t("Next")}${icon("arrow-right")}</button>` : h`<button class="btn primary" id="save" ${canGo(last()) ? "" : "disabled"}>${icon(editing ? "check" : "plus")}${editing ? t("Save changes") : t("Create source")}</button>`}</div></div>`.s;
     bind();
     afterDraw();
   }
@@ -648,6 +649,7 @@ export async function page(el, params, { session, navigate }) {
     if (isCmd() && i >= 1 && st.runOn === "ssh" && st.conn?.arcaSrc?.state === "old" && st.connFor === sourcePath()) return false;
     if (isCmd() && i >= 2 && (specError() || !(testOk() || st.skipTest))) return false;
     if (i >= 3 && st.schedMode === "custom" && !st.cron.trim()) return false;
+    if (i >= 3 && st.timeBad && (st.schedMode === "daily" || st.schedMode === "weekly")) return false;
     return true;
   }
 
@@ -1086,6 +1088,8 @@ export async function page(el, params, { session, navigate }) {
     const box = el.querySelector("#next-runs");
     const expr = schedule();
     if (!box || !expr) return;
+    if (st.timeBad && (st.schedMode === "daily" || st.schedMode === "weekly"))
+      return (box.innerHTML = h`<div class="err-text">${icon("triangle-alert")}<span>${t("Use HH:MM, e.g. 03:30")}</span></div>`.s);
     const r = await api(`/api/cron?expr=${encodeURIComponent(expr)}`).catch((e) => ({ valid: false, error: e.message }));
     if (!el.contains(box)) return;
     box.innerHTML = r.valid
@@ -1251,7 +1255,14 @@ export async function page(el, params, { session, navigate }) {
       st.schedMode = b.dataset.sched;
       draw();
     }));
-    $("#f-time")?.addEventListener("change", (e) => ((st.time = e.target.value || "03:30"), loadNextRuns(), refreshChrome()));
+    $("#f-time")?.addEventListener("change", (e) => {
+      // The field's own check shows the error; a wrong or empty time keeps Next and Save off.
+      const m = /^([01]?\d|2[0-3]):?([0-5]\d)$/.exec(e.target.value.trim());
+      st.timeBad = !m;
+      if (m) st.time = `${m[1].padStart(2, "0")}:${m[2]}`;
+      loadNextRuns();
+      refreshChrome();
+    });
     $("#f-day")?.addEventListener("change", (e) => ((st.day = e.target.value), loadNextRuns(), refreshChrome()));
     $("#f-cron")?.addEventListener("input", (e) => {
       st.cron = e.target.value;
@@ -1281,6 +1292,12 @@ export async function page(el, params, { session, navigate }) {
     if (foot) foot.innerHTML = footSummary().s;
     const next = el.querySelector("#next");
     if (next) next.disabled = !canGo(flow()[pos() + 1]);
+    const save = el.querySelector("#save");
+    if (save) save.disabled = !canGo(last());
+    el.querySelectorAll(".stepper [data-go]").forEach((b) => {
+      const i = Number(b.dataset.go);
+      b.disabled = i > st.step && !canGo(i);
+    });
     const test = el.querySelector("#test");
     if (test) test.disabled = !where();
     const conn = el.querySelector("#connect");

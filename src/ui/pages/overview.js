@@ -1,5 +1,6 @@
 // Overview: is everything protected, and what to do if not. First run shows a checklist instead.
-import { shortAt, api, badge, bytes, can, clock, h, ht, icon, locale, num, rel, sourcePath, stripe, t, tn, toast, toastError, menu, when, zone, dayKey, zoneTag, zoneNote } from "../lib.js";
+import { shortAt, api, badge, bytes, can, clock, h, ht, icon, locale, num, rel, sourcePath, stripe, t, tn, toast, toastError, menu, when, zone, dayKey, zoneTag, zoneNote, loadFailed } from "../lib.js";
+import { listOpenIn } from "../dropdown.js";
 
 const KIND = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), repair: t("Index repair"), upload: t("Upload"), download: t("Download") };
 const kindTag = (k) => (KIND[k] ?? k).toLowerCase();
@@ -14,9 +15,9 @@ export async function page(el, _params, { session, navigate }) {
     try {
       const o = await api("/api/overview");
       if (stopped) return;
-      draw(o);
+      if (!listOpenIn(el)) draw(o);
     } catch (e) {
-      if (e.status) toastError(e);
+      loadFailed(e, el);
     } finally {
       if (!stopped) timer = setTimeout(load, REFRESH_MS);
     }

@@ -278,6 +278,21 @@ export async function api(path, { method = "GET", body, signal } = {}) {
 
 export const isOffline = () => offline;
 
+/**
+ * A page's load failed. A lost connection shows the offline banner; a server error is a toast; anything else is a
+ * bug in the page: it goes to the console and onto the page, instead of leaving a skeleton forever.
+ */
+export function loadFailed(e, el) {
+  if (e?.name === "AbortError") return;
+  if (e instanceof ApiError) {
+    if (e.status) toastError(e);
+    return;
+  }
+  console.error(e);
+  const box = h`<div class="notice danger page-error">${icon("triangle-alert")}<div>${t("This page failed: {error}", { error: e?.message ?? String(e) })}</div></div>`.s;
+  if (el && !el.querySelector(".page-error")) el.innerHTML = box;
+}
+
 // ── toasts ──
 
 function toastsEl() {

@@ -703,6 +703,7 @@ export const UK = {
   "Without locking the tables": "Без блокування таблиць",
   "Your changes to the command are lost: the fields build it again.": "Ваші зміни в команді пропадуть: поля складуть її знову.",
   "You will see the exit code, the size of the dump and its first lines here.": "Тут буде код виходу, розмір дампу й перші рядки.",
+  "This page failed: {error}": "Сторінка не відкрилася: {error}",
   "Stop signing (remove the saved secret)": "Не підписувати (видалити збережений секрет)",
   "Telegram does not know this bot token: copy it from @BotFather again.": "Telegram не знає цього токена бота: скопіюйте його з @BotFather ще раз.",
   "Test failed: {error}": "Тест не вдався: {error}",

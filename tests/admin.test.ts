@@ -93,6 +93,12 @@ describe("repositories and sources", () => {
     const b = await j(await call("POST", "/api/sources/docs/backup?wait=1"));
     expect(b.status).toBe("ok");
     expect((await call("PUT", "/api/sources/docs", { path: join(dir, "src"), repo: "main", schedule: "bad cron" })).status).toBe(400);
+    // an hour out of range (a wrong time typed in the web UI) is refused too, on create and on update
+    for (const [method, path] of [["PUT", "/api/sources/docs"], ["POST", "/api/sources"]] as const) {
+      const r = await call(method, path, { name: "docs-2", path: join(dir, "src"), repo: "main", schedule: "0 25 * * *" });
+      expect(r.status).toBe(400);
+      expect(((await r.json()) as any).error).toContain('Invalid value "25"');
+    }
     expect((await onDisk()).sources.docs.schedule).toBe("30 2 * * *"); // an invalid change is never written
     expect((await call("DELETE", "/api/repos/main")).status).toBe(409); // still used
     const prev = await j(await call("POST", "/api/repos/main/prune-preview"));

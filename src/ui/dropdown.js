@@ -202,7 +202,8 @@ function upgradeTime(inp) {
   const setErr = (bad) => {
     box.classList.toggle("error", bad);
     err.hidden = !bad;
-    inp.toggleAttribute("aria-invalid", bad);
+    if (bad) inp.setAttribute("aria-invalid", "true");
+    else inp.removeAttribute("aria-invalid");
     if (bad) inp.setAttribute("aria-describedby", err.id);
     else inp.removeAttribute("aria-describedby");
   };
@@ -241,7 +242,7 @@ function upgradeTime(inp) {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") (e.preventDefault(), open(ctl, { keyboard: true }));
     else if (e.key === "Enter") (e.preventDefault(), commit(inp.value));
   });
-  inp.addEventListener("blur", () => setTimeout(() => current?.ctl !== ctl && inp.value.trim() && commit(inp.value), 120));
+  inp.addEventListener("blur", () => setTimeout(() => current?.ctl !== ctl && commit(inp.value), 120));
 }
 
 // ── the open list: a panel, or a bottom sheet on a phone ──
@@ -368,7 +369,9 @@ function open(ctl, { keyboard, last = false, typed = "" }) {
     else if (e.key === "PageUp") move(firstEnabled(Math.max(0, st.active - 8), 1));
     else if (e.key === "Enter") {
       e.preventDefault();
-      if (ctl.editable && e.target === ctl.trig && ctl.trig.value.trim() && TIME_RE.test(ctl.trig.value.trim()) && ctl.trig.value.trim() !== st.shown[st.active]?.value) {
+      const typedText = ctl.editable && e.target === ctl.trig ? ctl.trig.value.trim() : "";
+      if (typedText && typedText !== st.shown[st.active]?.value) {
+        // what was typed wins: a valid time is taken, a wrong one shows the error and changes nothing
         close();
         ctl.pick(ctl.trig.value);
       } else choose(st.active);
@@ -384,8 +387,14 @@ function open(ctl, { keyboard, last = false, typed = "" }) {
         const i = f.indexOf(document.activeElement);
         e.preventDefault();
         f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length]?.focus();
-      } else if (st.active >= 0 && !ctl.editable) choose(st.active, false);
-      else close(false);
+      } else {
+        // From the search field (in the panel, at the end of the page) Tab would jump to the top: go on from the
+        // trigger instead, as if the list had never been open.
+        if (input) e.preventDefault();
+        if (st.active >= 0 && !ctl.editable) choose(st.active, !!input);
+        else close(!!input);
+        if (input) focusNext(ctl.trig, e.shiftKey);
+      }
     } else if (e.key === " " && !input && !ctl.editable) {
       e.preventDefault();
       choose(st.active);
@@ -420,10 +429,15 @@ function open(ctl, { keyboard, last = false, typed = "" }) {
   };
   document.addEventListener("keydown", esc, true);
   st.cleanup.push(() => document.removeEventListener("keydown", esc, true));
-  // a click elsewhere closes without a change
+  // A click elsewhere only closes the list: it does not also press what is under it (a row, a dialog's backdrop).
+  // The focus goes back to the trigger unless the click focused something else.
   const outside = (e) => {
     if (root.contains(e.target) || ctl.box.contains(e.target)) return;
     close(false);
+    swallowClick();
+    setTimeout(() => {
+      if ((document.activeElement === document.body || !document.activeElement) && ctl.trig.isConnected) ctl.trig.focus({ preventScroll: true });
+    });
   };
   setTimeout(() => document.addEventListener("pointerdown", outside, true));
   st.cleanup.push(() => document.removeEventListener("pointerdown", outside, true));
@@ -475,6 +489,37 @@ function place(st) {
   root.style.top = `${Math.round(up ? Math.max(8, r.top - 4 - ph) : r.bottom + 4)}px`;
   root.style.left = `${Math.round(Math.max(8, Math.min(r.left, innerWidth - pw - 8)))}px`;
   if (!up && below < ph + 4) root.style.maxHeight = `${Math.max(120, below - 4)}px`;
+}
+
+/** Is a list open on a trigger inside el? Pages that refresh on a timer skip the redraw then, so the trigger under
+ *  the list stays where it is (the next refresh draws). */
+export const listOpenIn = (el) => !!current && el.contains(current.ctl.trig);
+
+/** Eats the click that follows the pointerdown which closed a list. */
+function swallowClick() {
+  const stop = (e) => (e.preventDefault(), e.stopPropagation(), e.stopImmediatePropagation(), off());
+  const up = () => setTimeout(off);
+  const timer = setTimeout(() => off(), 5000);
+  const off = () => {
+    document.removeEventListener("click", stop, true);
+    document.removeEventListener("pointerup", up, true);
+    document.removeEventListener("pointercancel", up, true);
+    clearTimeout(timer);
+  };
+  document.addEventListener("click", stop, true);
+  document.addEventListener("pointerup", up, true);
+  document.addEventListener("pointercancel", up, true);
+}
+
+/** Moves the focus to the next (or previous) focusable element after el, inside an open dialog if there is one. */
+function focusNext(el, back) {
+  const scope = el.closest(".scrim, [role=dialog]") ?? document;
+  const all = [...scope.querySelectorAll("a[href],button,input,select,textarea,[tabindex]")].filter(
+    (x) => !x.disabled && x.tabIndex >= 0 && x.offsetParent !== null && !x.closest(".dd-panel, .dd-sheet"),
+  );
+  const i = all.indexOf(el);
+  const to = all[i + (back ? -1 : 1)];
+  (to ?? el).focus({ preventScroll: false });
 }
 
 export function close(refocus = true) {
