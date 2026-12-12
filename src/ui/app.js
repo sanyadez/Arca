@@ -137,9 +137,19 @@ function updateNav(path) {
   document.getElementById("topbar-title").textContent = label;
 }
 
+/** The page finished drawing, and whether something was typed in it since: then a reconnect must not redraw it. */
+let pageLoaded = false;
+let pageEdited = false;
+const FORM_PAGE = /^(sources\/new|sources\/[^/]+\/edit|settings(\/.*)?)$/;
+document.addEventListener("input", (e) => {
+  if (e.target.closest?.("#page")) pageEdited = true;
+});
+
 async function route() {
   if (!session) return;
   const path = currentPath();
+  pageLoaded = false;
+  pageEdited = false;
   updateNav(path);
   // Back, Forward or a typed address leave the page: its dialogs, menus and open lists go with it
   closeDropdown(false);
@@ -160,6 +170,7 @@ async function route() {
     const mod = await m.load();
     if (currentPath() !== path) return; // navigated away while loading
     cleanup = (await mod.page(pageEl, m.params, { session, navigate })) ?? null;
+    pageLoaded = true;
   } catch (e) {
     if (e instanceof ApiError && !e.status) return; // offline: the skeleton and its title stay until the connection is back
     pageEl.innerHTML = h`<div class="notice danger">${icon("triangle-alert")}<div>${e.message ?? e}</div></div>`.s;
@@ -231,7 +242,10 @@ onApi("online", () => {
   const b = document.getElementById("banner");
   if (b) b.innerHTML = "";
   toast(t("Connection restored"), "ok");
-  route();
+  // A page that never loaded is drawn now. One with a form, a typed value or an open dialog stays as it is:
+  // redrawing would throw away what was entered (its own refresh brings fresh data).
+  const keep = pageLoaded && (FORM_PAGE.test(currentPath().split("?")[0]) || pageEdited || document.querySelector(".scrim .modal"));
+  if (!keep) route();
 });
 onApi("unauthorized", (r) => {
   if (!session) return;

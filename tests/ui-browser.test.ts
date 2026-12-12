@@ -406,6 +406,34 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(browser.errors).toEqual([]);
   }, 60_000);
 
+  test("after a lost connection comes back, a form, typed values and an open dialog stay as they were", async () => {
+    await browser.viewport(1280, 900);
+    const blip = () =>
+      browser.eval(`(async () => {
+        const { api } = await import("/assets/lib.js");
+        const real = window.fetch;
+        window.fetch = () => Promise.reject(new TypeError("Failed to fetch"));
+        await api("/api/overview").catch(() => {});
+        window.fetch = real;
+        await api("/api/overview").catch(() => {});
+        await new Promise((r) => setTimeout(r, 600));
+        return true;
+      })()`);
+    // the source wizard: a step chosen and a name typed
+    await browser.go("sources/new");
+    await browser.eval(`(() => { document.querySelector("[data-type=ssh]").click(); return true; })()`);
+    await Bun.sleep(200);
+    await browser.eval(`(() => { const i = document.querySelector("#f-host"); i.value = "files.example.lan"; i.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+    await blip();
+    expect(await browser.eval(`document.querySelector("#f-host")?.value ?? null`)).toBe("files.example.lan");
+    // an open dialog on a list page
+    await browser.go("repositories?new=1");
+    await blip();
+    expect(await browser.eval(`!!document.querySelector(".scrim .modal")`)).toBe(true);
+    await browser.eval(`document.querySelector(".scrim [data-v=__cancel]")?.click()`);
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
+
   test("a run whose After command failed offers to run it again", async () => {
     await browser.viewport(1440, 900);
     await browser.go(`runs/${hookRun}`);
