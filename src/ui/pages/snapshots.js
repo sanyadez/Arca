@@ -3,10 +3,12 @@ import { zoneTag, adminTag, api, badge, bytes, can, clock, copyText, duration, e
 import { checkMode, damageWhy, forgetUnreadable, marksTitle, reasonText, short } from "../integrity.js";
 
 const DAY_PAGE = 7; // days shown at first; "Load older days" adds more
+const DAY_ROWS = 8; // rows of a day shown before "N more"
 
 export async function page(el, _params, { session, navigate }) {
   const qs = new URLSearchParams(location.hash.split("?")[1] ?? "");
-  const f = { source: qs.get("source") ?? "", repo: qs.get("repo") ?? "", host: "", tag: "", status: qs.get("status") ?? "" };
+  const f = { source: qs.get("source") ?? "", repo: qs.get("repo") ?? "", host: "", tag: "", range: "", status: qs.get("status") ?? "" };
+  const openDays = new Set(); // days whose rows past the first DAY_ROWS are shown
   let all = [];
   let marks = {}; // repo → what its last check found (unreadable snapshot files, snapshots with damaged files)
   let days = DAY_PAGE;
@@ -55,7 +57,8 @@ export async function page(el, _params, { session, navigate }) {
   }
 
   function filtered() {
-    return all.filter((s) => (!f.source || s.source === f.source) && (!f.repo || s.repo === f.repo) && (!f.host || s.host === f.host) && (!f.tag || s.tags.includes(f.tag)) && statusOk(s));
+    const since = f.range ? Date.now() - Number(f.range) * 86400_000 : 0;
+    return all.filter((s) => (!f.source || s.source === f.source) && (!f.repo || s.repo === f.repo) && (!f.host || s.host === f.host) && (!f.tag || s.tags.includes(f.tag)) && (!since || Date.parse(s.time) >= since) && statusOk(s));
   }
 
   /** Unreadable snapshot files shown above the days: they have no source, host or tags to filter by. */
@@ -76,10 +79,11 @@ export async function page(el, _params, { session, navigate }) {
       ${select("f-repo", t("Repository"), opts("repo", t("All repositories")), f.repo, { search: t("Search {n} repositories…"), group: t("Repositories"), groupCount: tn("{n} repository", "{n} repositories", n("repo")) })}
       ${select("f-host", t("Host"), opts("host", t("All hosts")), f.host, { search: t("Search {n} hosts…"), group: t("Hosts"), groupCount: tn("{n} host", "{n} hosts", n("host")) })}
       ${select("f-tag", t("Tag"), opts("tags", t("Any tag"), t("Any")), f.tag, { search: t("Search {n} tags…"), group: t("Tags"), groupCount: tn("{n} tag", "{n} tags", n("tags")) })}
+      ${select("f-range", t("Date range"), [["", t("All time")], ["1", t("Last 24 hours")], ["7", t("Last 7 days")], ["30", t("Last 30 days")], ["90", t("Last 90 days")]], f.range)}
       ${select("f-status", t("Status"), [["", t("All")], ["problems", problemCount() ? t("Problems ({n})", { n: problemCount() }) : t("Problems")], ["errors", t("Read errors")], ["ok", t("OK")]], f.status)}</div>
       <label class="search">${icon("search")}<input class="input" id="find" type="search" placeholder="${t("Find a file in snapshots…")}" /></label>`.s;
     phoneChips();
-    for (const k of ["source", "repo", "host", "tag", "status"])
+    for (const k of ["source", "repo", "host", "tag", "range", "status"])
       el.querySelector(`#f-${k}`).onchange = (e) => {
         f[k] = e.target.value;
         days = DAY_PAGE;
@@ -98,7 +102,7 @@ export async function page(el, _params, { session, navigate }) {
     const box = el.querySelector("#ph-chip-row");
     const pc = problemCount();
     const repos = [...new Set(all.map((s) => s.repo))].sort();
-    const more = ["source", "host", "tag"].filter((k) => f[k]).length + (f.status && f.status !== "problems" ? 1 : 0);
+    const more = ["source", "host", "tag", "range"].filter((k) => f[k]).length + (f.status && f.status !== "problems" ? 1 : 0);
     box.innerHTML = h`<div class="chip-group ph-chips show-phone">
       <button class="chip" id="ph-more" aria-expanded="${phoneMore ? "true" : "false"}">${icon("sliders-horizontal")}${t("Filters")}${more ? h` <span class="count">${more}</span>` : ""}</button>
       <button class="chip ${!f.status && !f.repo ? "on" : ""}" data-pc="all">${t("All")}</button>
@@ -230,9 +234,9 @@ export async function page(el, _params, { session, navigate }) {
     el.querySelector("#list").innerHTML = (rows.length || bad.length
       ? h`<div class="show-phone" style="padding:4px 12px 12px">${bad.length ? h`<div class="m-day">${t("Cannot be read")}</div>${bad.map(phoneUnreadable)}` : ""}${phoneDays}</div>
         <div class="table-wrap hide-phone"><table class="t">
-        <thead><tr><th class="cb"></th><th>${t("Status")}</th><th>ID</th><th>${t("Time")}${zoneTag()}</th><th>${t("Source")}</th><th class="hide-phone">${t("Host")}</th><th class="hide-phone">${t("Tags")}</th><th class="right hide-phone">${t("Files")}</th><th class="right">${t("Size")}</th><th class="right">${t("Added")}</th><th class="right hide-phone">${t("Duration")}</th><th></th></tr></thead>
+        <thead><tr><th class="cb"><input type="checkbox" class="cbx" id="sel-all" aria-label="${t("Select all shown")}" /></th><th>${t("Status")}</th><th>ID</th><th>${t("Time")}${zoneTag()}</th><th>${t("Source")}</th><th class="hide-phone">${t("Host")}</th><th class="hide-phone">${t("Tags")}</th><th class="right hide-phone">${t("Files")}</th><th class="right">${t("Size")}</th><th class="right">${t("Added")}</th><th class="right hide-phone">${t("Duration")}</th><th></th></tr></thead>
         <tbody>${unreadableRows(bad)}${shown.map((g) => h`<tr class="day-row"><td colspan="12"><b>${dayName(g.at)}</b> <span class="muted">${new Date(g.at).toLocaleDateString(locale, [t("Today"), t("Yesterday")].includes(dayName(g.at)) ? { timeZone: zone, weekday: "short", month: "short", day: "numeric" } : { timeZone: zone, weekday: "long" })} · ${tn("{n} snapshot, {size} added", "{n} snapshots, {size} added", g.rows.length, { size: bytes(g.rows.reduce((a, s) => a + (s.stats?.newBytes ?? 0), 0), { plus: true }) })}</span>${dayName(g.at) === t("Today") ? runningNote() : ""}</td></tr>
-          ${g.rows.map(row)}`)}</tbody></table></div>`
+          ${dayRows(g).map(row)}${foldRow(g)}`)}</tbody></table></div>`
       : h`<div class="empty-ok">${icon("info")}${all.length ? t("No snapshot matches these filters.") : t("No snapshots yet: they appear after the first backup.")}</div>`).s;
     el.querySelector("#more").innerHTML = rows.length
       ? h`<div style="display:flex;justify-content:space-between;align-items:center;margin-top:16px"><span class="mono small muted">${t("{shown} of {total}", { shown: num(nShown), total: num(rows.length) })}</span>
@@ -244,11 +248,33 @@ export async function page(el, _params, { session, navigate }) {
       const s = byKey(r.dataset.k);
       navigate(`snapshots/${s.repo}/${s.id}`);
     }));
-    el.querySelectorAll("input[data-sel]").forEach((c) => (c.onchange = () => {
+    const boxes = [...el.querySelectorAll("input[data-sel]")];
+    const allBox = el.querySelector("#sel-all");
+    const syncAll = () => {
+      if (!allBox) return;
+      const on = boxes.filter((c) => c.checked).length;
+      allBox.checked = on > 0 && on === boxes.length;
+      allBox.indeterminate = on > 0 && on < boxes.length;
+    };
+    boxes.forEach((c) => (c.onchange = () => {
       const s = byKey(c.dataset.sel);
       c.checked ? selected.set(c.dataset.sel, s) : selected.delete(c.dataset.sel);
       c.closest("tr").classList.toggle("picked", c.checked);
+      syncAll();
       drawBulk();
+    }));
+    syncAll();
+    allBox?.addEventListener("change", () => {
+      for (const c of boxes) {
+        c.checked = allBox.checked;
+        allBox.checked ? selected.set(c.dataset.sel, byKey(c.dataset.sel)) : selected.delete(c.dataset.sel);
+        c.closest("tr").classList.toggle("picked", allBox.checked);
+      }
+      drawBulk();
+    });
+    el.querySelectorAll("[data-fold]").forEach((b) => (b.onclick = () => {
+      openDays.has(b.dataset.fold) ? openDays.delete(b.dataset.fold) : openDays.add(b.dataset.fold);
+      draw();
     }));
     el.querySelectorAll("[data-go]").forEach((c) => (c.onclick = (e) => {
       if (e.target.closest("button")) return;
@@ -274,6 +300,17 @@ export async function page(el, _params, { session, navigate }) {
       ]);
     }));
     drawBulk();
+  }
+
+  // A busy day shows its first rows; the rest fold into "N more" with the sources in them.
+  const dayRows = (g) => (openDays.has(g.key) || g.rows.length <= DAY_ROWS + 2 ? g.rows : g.rows.slice(0, DAY_ROWS));
+  function foldRow(g) {
+    if (g.rows.length <= DAY_ROWS + 2) return "";
+    const rest = g.rows.slice(DAY_ROWS);
+    const names = [...new Set(rest.map((s) => s.source))];
+    const open = openDays.has(g.key);
+    return h`<tr class="fold-row"><td colspan="12"><button type="button" class="btn ghost sm" data-fold="${g.key}" aria-expanded="${open ? "true" : "false"}">${icon(open ? "chevron-up" : "chevron-down")}${open ? t("Show fewer") : t("{n} more", { n: num(rest.length) })}</button>
+      ${open ? "" : h`<span class="muted small">${names.slice(0, 4).join(", ")}${names.length > 4 ? ` +${names.length - 4}` : ""}</span>`}</td></tr>`;
   }
 
   const key = (s) => `${s.repo}/${s.id}`;
@@ -362,12 +399,18 @@ export async function page(el, _params, { session, navigate }) {
       <span class="mono small muted">${list.length === 1 ? `${list[0].id.slice(0, 8)} ${list[0].source}, ${bytes(list[0].stats?.bytes ?? null)}` : bytes(list.reduce((a, s) => a + (s.stats?.bytes ?? 0), 0))}</span>
       <span class="grow"></span><span class="muted small hide-phone">${t("Forget frees space at the next prune")}</span>
       <button class="btn ghost" id="clear">${icon("x")}${t("Clear")}</button>
+      ${list.length === 2 ? h`<button class="btn secondary" id="compare" ${list[0].repo === list[1].repo && list[0].source === list[1].source ? "" : h`disabled title="${t("Pick two snapshots of one source")}"`}>${icon("arrow-left-right")}${t("Compare")}</button>` : ""}
       <button class="btn danger" id="forget" ${isAdmin ? "" : "disabled"}>${icon("trash-2")}${t("Forget…")}</button>${isAdmin ? "" : adminTag()}</div>`.s;
     box.querySelector("#clear").onclick = () => {
       selected.clear();
       draw();
     };
     box.querySelector("#forget").onclick = () => forget(list);
+    box.querySelector("#compare")?.addEventListener("click", () => {
+      // The newer one is browsed, marked against the older one.
+      const [older, newer] = [...list].sort((a, b) => a.time.localeCompare(b.time));
+      navigate(`snapshots/${newer.repo}/${newer.id}?against=${older.id}`);
+    });
   }
 
   async function forget(list) {

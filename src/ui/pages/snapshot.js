@@ -6,7 +6,9 @@ const PAGE = 200;
 export async function page(el, { repo, id }, { session, navigate }) {
   const qs = new URLSearchParams(location.hash.split("?")[1] ?? "");
   const snap = await api(`/api/repos/${encodeURIComponent(repo)}/snapshots/${encodeURIComponent(id)}`);
-  let compare = !!snap.parent;
+  // ?against=<id>: Compare in Snapshots, with a snapshot chosen there instead of the previous one.
+  const against = qs.get("against");
+  let compare = !!snap.parent || !!against;
   let path = qs.get("path") ?? "";
   let listing = null;
   const selected = new Map(); // path → item
@@ -21,7 +23,7 @@ export async function page(el, { repo, id }, { session, navigate }) {
       <div><h1>${ht("Snapshot {id}", { id: h`<span class="mono" style="font-weight:600">${snap.id.slice(0, 8)}</span>` })}</h1>
         <div class="meta-line"><span>${dayTime(snap.time)}${zoneTag()}</span>·<span>${ht("host {host}", { host: h`<span class="mono">${snap.host}</span>` })}</span>·<span>${tn("{n} file", "{n} files", st.files)}</span>·<span class="mono">${bytes(st.bytes ?? null)}</span>·<span>${ht("{size} new", { size: h`<span class="mono">${bytes(st.newBytes ?? null, { plus: true })}</span>` })}</span>·<span class="mono">${duration(st.seconds)}</span>${snap.tags.length ? h`·<span>${ht("tags {tags}", { tags: h`${snap.tags.map((tag) => h`<span class="tag">${tag}</span> `)}` })}</span>` : ""}</div></div>
       <div class="actions">
-        ${snap.parent ? h`<label class="switch"><input type="checkbox" id="cmp" ${compare ? raw("checked") : ""} />${t("Compare with previous")}</label>` : ""}
+        ${snap.parent || against ? h`<label class="switch"><input type="checkbox" id="cmp" ${compare ? raw("checked") : ""} />${against ? t("Compare with {id}", { id: against.slice(0, 8) }) : t("Compare with previous")}</label>` : ""}
         <button class="btn secondary" id="restore-all" ${can(session, "restore") ? "" : "disabled"}>${icon("history")}${t("Restore whole snapshot…")}</button>
       </div>
     </div>
@@ -49,6 +51,7 @@ export async function page(el, { repo, id }, { session, navigate }) {
   async function fetchFolder(p, offset = 0) {
     const q = new URLSearchParams({ path: p, limit: String(PAGE), offset: String(offset) });
     if (compare) q.set("compare", "1");
+    if (compare && against) q.set("against", against);
     return api(`/api/repos/${encodeURIComponent(repo)}/snapshots/${encodeURIComponent(snap.id)}/browse?${q}`);
   }
 

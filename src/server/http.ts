@@ -132,6 +132,7 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
     async (s, p, _r, _w, u) =>
       s.browse(p.name!, p.id!, u.searchParams.get("path") ?? "", {
         compare: u.searchParams.get("compare") === "1",
+        against: u.searchParams.get("against") || undefined,
         limit: Number(u.searchParams.get("limit") ?? 500),
         offset: Number(u.searchParams.get("offset") ?? 0),
       }),

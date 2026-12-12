@@ -1285,3 +1285,7 @@ div.rt-list.show-phone:not(.card) { margin-top: 16px; border: 1px solid var(--bo
   .save-bar .btn { flex: 1; justify-content: center; }
   .cfg-actions { grid-template-columns: 1fr; }
 }
+/* Snapshots: a busy day folds into "N more" */
+.t tr.fold-row td { padding: 4px 16px; background: var(--surface); }
+.t tr.fold-row .btn { color: var(--accent); }
+.t tr.fold-row .muted { margin-left: 6px; }

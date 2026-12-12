@@ -778,7 +778,7 @@ export class Service {
   }
 
   /** One folder of a snapshot, optionally with new/changed marks against the parent snapshot. */
-  async browse(repoName: string, ref: string, path = "", o: { compare?: boolean; limit?: number; offset?: number } = {}) {
+  async browse(repoName: string, ref: string, path = "", o: { compare?: boolean; against?: string; limit?: number; offset?: number } = {}) {
     const repo = await this.repo(repoName);
     const { id, snapshot } = await repo.findSnapshot(ref);
     const node = await findNodeOrThrow(repo, snapshot.tree, path);
@@ -786,8 +786,10 @@ export class Service {
     const tree = await loadTree(repo, node.subtree!);
     let marks: Map<string, { change: string | null; added?: number }> | undefined;
     let comparedWith: { id: string; time: string } | null = null;
-    if (o.compare && snapshot.parent) {
-      const parent = (await repo.listSnapshots()).find((x) => x.id === snapshot.parent);
+    // Compared with its parent, or with any other snapshot of the repository (Compare in Snapshots).
+    const base = o.against ? (await repo.findSnapshot(o.against)).id : o.compare ? snapshot.parent : null;
+    if (base) {
+      const parent = (await repo.listSnapshots()).find((x) => x.id === base);
       if (parent) {
         comparedWith = { id: parent.id, time: parent.snapshot.time };
         const prevNode = await findNodeOrNull(repo, parent.snapshot.tree, path);

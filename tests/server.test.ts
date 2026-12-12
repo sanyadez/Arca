@@ -288,7 +288,11 @@ describe("service: a damaged snapshot file", () => {
       expect(v.steps[0].done).toMatchObject({ by: "api:admin" });
       expect(v.steps[1].done).toBeNull();
 
-      expect((await call("POST", "/api/sources/test/backup?wait=1")).status).toBe("ok");
+      const again = await call("POST", "/api/sources/test/backup?wait=1");
+      expect(again.status).toBe("ok");
+      // Compare in Snapshots: browse one snapshot against any other, not only its parent.
+      const cmp = await call("GET", `/api/repos/main/snapshots/${again.snapshot}/browse?against=${snap.slice(0, 8)}`);
+      expect(cmp.comparedWith.id).toBe(snap);
       v = (await call("GET", "/api/overview")).repos[0].integrity;
       expect(v.steps[1].done).toBeTruthy();
       expect(v.problems[0].resolved).toMatchObject({ how: "backed-up" });
