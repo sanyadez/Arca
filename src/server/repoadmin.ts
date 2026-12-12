@@ -9,7 +9,7 @@ import { parseS3Url } from "../backends/s3";
 import { NotFoundError } from "../backends/types";
 import { listLocks, removeLock } from "../core/lock";
 import { Repository } from "../core/repo";
-import { davFiles, s3FromBody, save, store, webdavFromBody } from "./admin";
+import { davFailure, davFiles, s3FromBody, save, store, webdavFromBody } from "./admin";
 import { isWebdavUrl, parseWebdavUrl } from "../backends/webdav";
 import { repoBackend, repoPassword, type RepoConf } from "./config";
 import { HttpError, type Service } from "./service";
@@ -124,7 +124,9 @@ export async function testConnection(svc: Service, name: string, b: any) {
       id = (JSON.parse(new TextDecoder().decode(await t.backend.get("config"))) as { id: string }).id;
     } catch (e: any) {
       if (e instanceof NotFoundError) return { reachable: true, url: t.url, same: false, id: null, expected: known, error: "There is no Arca repository at this address" };
-      return { reachable: false, url: t.url, same: false, id: null, expected: known, error: e?.message ?? String(e) };
+      // WebDAV: the same detail as in Add repository (a certificate to compare and pin, the field to fix)
+      const dav = t.dav ? await davFailure(e, t.url, "read", t.dav.fingerprint) : {};
+      return { reachable: false, url: t.url, same: false, id: null, expected: known, error: e?.message ?? String(e), ...dav };
     }
     if (known && id !== known)
       return { reachable: true, url: t.url, same: false, id, expected: known, error: `This is another repository (id ${id.slice(0, 12)}, expected ${known.slice(0, 12)})` };

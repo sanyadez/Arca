@@ -470,6 +470,46 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     }
   }, 60_000);
 
+  test("Edit connection, WebDAV: a changed certificate shows the pinned and the new fingerprint, the field and a replace button", async () => {
+    await browser.viewport(1280, 900);
+    await browser.go("repositories");
+    const fpNew = "AB:".repeat(31) + "AB";
+    const fpOld = "CD:".repeat(31) + "CD";
+    const r = await browser.eval(`(async () => {
+      const w = (ms) => new Promise((r) => setTimeout(r, ms));
+      const real = window.fetch;
+      const tests = [];
+      window.fetch = async (u, o) => {
+        const path = String(u);
+        if (path.endsWith("/api/repos/nas/connection")) return Response.json({ type: "webdav", url: "webdav://nas.lan/arca", address: "https://nas.lan/arca", username: "arca", passwordSet: true, fingerprint: ${JSON.stringify(fpOld)}, caSet: false });
+        if (path.endsWith("/api/repos/nas/connection/test")) {
+          tests.push(JSON.parse(o.body));
+          return Response.json({ reachable: false, url: "webdav://nas.lan/arca", same: false, error: "certificate mismatch", davError: { kind: "tls", http: null, op: "read", field: "certificate", hint: "" }, pinned: JSON.parse(o.body).fingerprint || null, certificate: { subject: "nas.lan", issuer: "nas.lan", selfSigned: true, validTo: "2027-12-01", fingerprint: ${JSON.stringify(fpNew)} } });
+        }
+        return real(u, o);
+      };
+      const { editConnection } = await import("/assets/repomaint.js");
+      editConnection({ name: "nas" });
+      await w(300);
+      document.querySelector("#ec-test").click();
+      await w(400);
+      const res = document.querySelector("#ec-res").textContent;
+      const out = { res, fpRed: document.querySelector("#ec-fp").classList.contains("error"), open: document.querySelector(".dav-cert").open, btn: document.querySelector("#ec-res [data-pin]")?.textContent ?? null };
+      document.querySelector("#ec-res [data-pin]").click();
+      await w(400);
+      out.second = tests.at(-1)?.fingerprint;
+      out.calls = tests.length;
+      document.querySelector(".scrim [data-v=__cancel]").click();
+      window.fetch = real;
+      return out;
+    })()`);
+    expect(r.res).toContain("The certificate has changed");
+    expect(r.res).toContain(fpOld);
+    expect(r.res).toContain(fpNew);
+    expect(r).toMatchObject({ fpRed: true, open: true, btn: "Replace the pinned fingerprint", calls: 2, second: fpNew });
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
+
   test("a run whose After command failed offers to run it again", async () => {
     await browser.viewport(1440, 900);
     await browser.go(`runs/${hookRun}`);

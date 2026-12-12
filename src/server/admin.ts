@@ -345,6 +345,16 @@ function webdavAdvice(e: any, op: string): { field: string | null; hint: string 
   return { field: null, hint: "" };
 }
 
+/**
+ * What a WebDAV failure means for the form: the kind, the field to fix and advice; for an untrusted certificate the
+ * one the server sends (to compare and pin), and the pinned fingerprint when there is one: then it has changed.
+ */
+export async function davFailure(e: any, url: string, op: string, pinned?: string) {
+  const { field, hint } = webdavAdvice(e, op);
+  const certificate = e instanceof WebdavError && e.kind === "tls" ? await peerCertificate(parseWebdavUrl(url).base).catch(() => null) : null;
+  return { davError: { kind: e?.kind ?? "http", http: e?.http ?? null, op, field, hint }, certificate, pinned: pinned ?? null };
+}
+
 /** WebDAV: write, read and delete a test file, then look for a repository there. */
 async function testWebdav(b: any) {
   let w;
@@ -377,11 +387,8 @@ async function testWebdav(b: any) {
     const usage = await backend.usage?.().catch(() => null);
     return { reachable: true, url: w.url, isRepo, empty: !isRepo && files.length === 0, usage: usage ?? null, insecure: w.insecure, inPlace: (backend as { writesInPlace?: boolean }).writesInPlace === true, ms };
   } catch (e: any) {
-    const { field, hint } = webdavAdvice(e, op);
     await backend.delete(name).catch(() => {});
-    // An untrusted certificate: show the one the server sends, to compare and pin.
-    const certificate = e instanceof WebdavError && e.kind === "tls" ? await peerCertificate(parseWebdavUrl(w.url).base).catch(() => null) : null;
-    return { reachable: false, url: w.url, insecure: w.insecure, error: e?.message ?? String(e), davError: { kind: e?.kind ?? "http", http: e?.http ?? null, op, field, hint }, certificate, ms };
+    return { reachable: false, url: w.url, insecure: w.insecure, error: e?.message ?? String(e), ...(await davFailure(e, w.url, op, w.fingerprint)), ms };
   } finally {
     await backend.close().catch(() => {});
   }

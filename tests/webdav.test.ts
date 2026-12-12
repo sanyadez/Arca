@@ -279,6 +279,35 @@ describe("WebDAV over TLS with the server's own certificate", () => {
     }
   });
 
+  test("Edit connection: a certificate that does not match comes back as in Add repository, with the pinned one beside it", async () => {
+    const c = await certs();
+    if (!c) return;
+    const d = dav({ tls: { cert: c.cert, key: c.key } });
+    const { Service } = await import("../src/server/service");
+    const admin = await import("../src/server/admin");
+    const repoadmin = await import("../src/server/repoadmin");
+    const { ConfigStore } = await import("../src/server/configstore");
+    const { loadConfig } = await import("../src/server/config");
+    const { RunsDb } = await import("../src/server/db");
+    const dir = await tmp();
+    const cfgPath = join(dir, "config.json");
+    await Bun.write(cfgPath, JSON.stringify({ dataDir: join(dir, "data"), tokens: [], repos: {}, sources: {} }));
+    const svc = new Service(await loadConfig(cfgPath), () => {}, new RunsDb(":memory:"), new ConfigStore(cfgPath));
+    try {
+      const body = { type: "webdav", address: d.base, username: "arca", password: "dav-secret", fingerprint: c.fp };
+      await admin.createRepo(svc, { ...body, davUsername: "arca", davPassword: "dav-secret", name: "nas", password: "a long test password", create: true });
+      // the pinned fingerprint no longer matches what the server sends (a renewed certificate, or someone in between)
+      const pinned = "00".repeat(32).replace(/(..)(?!$)/g, "$1:").toUpperCase();
+      const r: any = await repoadmin.testConnection(svc, "nas", { ...body, password: "", fingerprint: pinned });
+      expect(r).toMatchObject({ reachable: false, davError: { kind: "tls", field: "certificate" }, certificate: { fingerprint: c.fp }, pinned });
+      // Add repository says the same about a changed certificate
+      expect(await admin.testStorage("", { ...body, fingerprint: pinned })).toMatchObject({ davError: { kind: "tls" }, certificate: { fingerprint: c.fp }, pinned });
+    } finally {
+      await svc.stop();
+      d.server.stop(true);
+    }
+  });
+
   test("a network failure while reading the certificate is not remembered: the next request reads it again", async () => {
     const c = await certs();
     if (!c) return;

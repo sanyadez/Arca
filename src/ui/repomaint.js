@@ -1,6 +1,6 @@
 // Repository upkeep: a new address for the same storage, its passwords, and locks left by a process that died.
 import { api, copyText, exact, h, ht, icon, modal, raw, rel, t, tn, toast, toastError } from "./lib.js";
-import { passphrase } from "./pages/repositories.js";
+import { davResult, passphrase } from "./pages/repositories.js";
 
 const short = (id) => (id ?? "").slice(0, 12);
 
@@ -95,7 +95,23 @@ export async function editConnection(repo) {
                 <label class="check" style="margin-top:8px"><input type="checkbox" id="ec-confirm" /> ${t("I know this is the storage of {name} (id {id})", { name: repo.name, id: short(r.id) })}</label></div></div>`
             : r.same
             ? h`<div class="notice ok">${icon("circle-check")}<div><b style="font-weight:500">${t("The same repository")}</b><div class="small">${t("id {id} · the password opens it", { id: short(r.id) })}</div><div class="mono small muted" style="word-break:break-all">${r.url}</div></div></div>`
+            : r.davError
+            ? davResult(r, false)
             : h`<div class="notice danger">${icon("circle-x")}<div><b style="font-weight:500">${r.reachable ? t("Not this repository") : t("Cannot connect")}</b><div class="small" style="overflow-wrap:anywhere">${r.error}</div>${r.url ? h`<div class="mono small muted" style="word-break:break-all">${r.url}</div>` : ""}</div></div>`).s;
+          // WebDAV: point at the field to fix, as Add repository does; a certificate opens its section
+          if (r.davError) {
+            const FIELD = { password: "#ec-pass", address: "#ec-addr-dav", certificate: "#ec-fp" };
+            m.querySelector(FIELD[r.davError.field])?.classList.add("error");
+            if (r.davError.field === "certificate") m.querySelector(".dav-cert").open = true;
+            const pin = box.querySelector("[data-pin]");
+            if (pin)
+              pin.onclick = () => {
+                m.querySelector("#ec-fp").value = pin.dataset.pin;
+                m.querySelector("#ec-ca").value = "";
+                m.querySelector("#ec-fp").classList.remove("error");
+                m.querySelector("#ec-test").click();
+              };
+          }
         } catch (err) {
           tested = null;
           unsure = null;

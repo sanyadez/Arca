@@ -79,6 +79,9 @@ h2.section .muted { font-size: var(--text-sm); font-weight: 400; }
 }
 .btn:hover { text-decoration: none; }
 .btn .i { width: 14px; height: 14px; }
+/* a long label (a translation) wraps inside its card instead of running out of it */
+.btn.wrap-btn { white-space: normal; height: auto; min-height: var(--control-sm, 32px); padding-top: 6px; padding-bottom: 6px; text-align: left; max-width: 100%; }
+.btn.wrap-btn .i { flex: none; }
 .btn.primary { background: var(--accent); color: var(--on-accent); }
 .btn.primary:hover { background: var(--accent-hover); }
 .btn.secondary { background: var(--surface); border-color: var(--border); }

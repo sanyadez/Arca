@@ -816,15 +816,25 @@ export function davResult(r, create) {
       ${r.inPlace ? h`<div class="small" style="margin-top:4px">${t("This server (or a proxy in front of it) refuses MOVE: files are written in place and their size is read back. A cut-off upload can leave a short file under its real name; check finds it.")}</div>` : ""}</div></div>`;
   }
   const e = r.davError ?? {};
-  const title = e.kind === "auth" ? t("Access denied") : e.kind === "full" ? t("No space on the server") : e.kind === "tls" ? t("Certificate not trusted") : e.kind === "network" ? t("Cannot connect") : e.http ? `${t("Error")}: HTTP ${e.http}` : t("Cannot connect");
   const c = r.certificate;
+  // A pinned fingerprint the server no longer matches: not an unknown certificate but a changed one.
+  const fpKey = (x) => String(x ?? "").replace(/:/g, "").toLowerCase();
+  if (e.kind === "tls" && c && r.pinned && fpKey(r.pinned) !== fpKey(c.fingerprint))
+    return h`<div class="notice danger">${icon("triangle-alert")}<div style="min-width:0"><b style="font-weight:500">${t("The certificate has changed")}</b>
+      <div class="small" style="margin-top:4px">${t("Expected if you renewed the server's certificate. If you did not, stop: someone may be between this server and the storage.")}</div>
+      <div class="card cert-card"><div class="small muted">${t("Pinned")}</div><div class="mono small" style="word-break:break-all">${r.pinned}</div>
+        <div class="small muted">${t("The server sends now")}</div><div class="mono small" style="word-break:break-all">${c.fingerprint}</div>
+        <div class="small"><span class="muted">${t("Issued to")}</span> ${c.subject || "—"} · <span class="muted">${t("by")}</span> ${c.selfSigned ? t("itself (self-signed)") : c.issuer || "—"} · <span class="muted">${t("valid until")}</span> ${c.validTo}</div>
+        <div class="muted small">${t("Compare it with the fingerprint on the server (openssl x509 -noout -fingerprint -sha256 -in cert.pem) before pinning.")}</div>
+        <div><button type="button" class="btn secondary sm wrap-btn" data-pin="${c.fingerprint}">${icon("lock")}${t("Replace the pinned fingerprint")}</button></div></div></div></div>`;
+  const title = e.kind === "auth" ? t("Access denied") : e.kind === "full" ? t("No space on the server") : e.kind === "tls" ? t("Certificate not trusted") : e.kind === "network" ? t("Cannot connect") : e.http ? `${t("Error")}: HTTP ${e.http}` : t("Cannot connect");
   return h`<div class="notice danger">${icon("circle-x")}<div style="min-width:0"><b style="font-weight:500">${title}</b>
     <div class="mono small muted" style="margin-top:4px;word-break:break-all">${e.op ? `${{ write: "PUT", read: "GET", delete: "DELETE", list: "PROPFIND" }[e.op] ?? e.op} ` : ""}${r.url ?? ""}</div>
     <div class="small" style="margin-top:4px">${davHint(e) || r.error}</div>
     ${c ? h`<div class="card cert-card"><div class="small"><span class="muted">${t("Issued to")}</span> ${c.subject || "—"} · <span class="muted">${t("by")}</span> ${c.selfSigned ? t("itself (self-signed)") : c.issuer || "—"} · <span class="muted">${t("valid until")}</span> ${c.validTo}</div>
       <div class="mono small" style="word-break:break-all">${c.fingerprint}</div>
       <div class="muted small">${t("Compare it with the fingerprint on the server (openssl x509 -noout -fingerprint -sha256 -in cert.pem) before pinning.")}</div>
-      <div><button type="button" class="btn secondary sm" data-pin="${c.fingerprint}">${icon("lock")}${t("Pin this fingerprint and test again")}</button></div></div>` : ""}</div></div>`;
+      <div><button type="button" class="btn secondary sm wrap-btn" data-pin="${c.fingerprint}">${icon("lock")}${t("Pin this fingerprint and test again")}</button></div></div>` : ""}</div></div>`;
 }
 
 /** Advice for a WebDAV error, by kind and field (the server's hint, in the reader's language). */
