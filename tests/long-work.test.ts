@@ -91,7 +91,7 @@ test("per-repository passwords (ARCA_PASSWORD_<NAME>) do not reach hooks and dum
 test("every secret the code reads from the environment is kept from commands", async () => {
   const { childEnv } = await import("../src/sources/command");
   // Read from the environment, but not secret: settings and file paths.
-  const NOT_SECRET = new Set(["TZ", "ARCA_WEBDAV_CA", "ARCA_REPO", "AWS_REGION", "ARCA_TELEGRAM_API", "ARCA_PASSWORD_FILE", "ARCA_CONFIG"]);
+  const NOT_SECRET = new Set(["TZ", "TMPDIR", "ARCA_WEBDAV_CA", "ARCA_REPO", "AWS_REGION", "ARCA_TELEGRAM_API", "ARCA_PASSWORD_FILE", "ARCA_CONFIG"]);
   const names = new Set<string>();
   for await (const f of new Bun.Glob("src/**/*.ts").scan(".")) {
     const text = await Bun.file(f).text();
