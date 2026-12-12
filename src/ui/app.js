@@ -1,7 +1,7 @@
 // Arca web UI: shell (sidebar / phone tab bar), hash router, session, theme, sign-in, connection banner.
 import { SPRITE } from "./icons.js";
 import { close as closeDropdown, watch as watchDropdowns } from "./dropdown.js";
-import { api, ApiError, bindLang, confirmLeave, h, ht, icon, langSelect, leaveGuard, unsaved, num, offlineWait, onApi, raw, setServerHost, setZone, t, tn, toast } from "./lib.js";
+import { api, ApiError, bindLang, confirmLeave, h, historyIndex, historyReplace, ht, icon, langSelect, leaveGuard, setHistoryIndex, unsaved, num, offlineWait, onApi, raw, setServerHost, setZone, t, tn, toast } from "./lib.js";
 
 const NAV = [
   { path: "", label: t("Overview"), icon: "layout-grid" },
@@ -380,17 +380,36 @@ async function start() {
 }
 
 document.body.insertAdjacentHTML("afterbegin", SPRITE);
-// Leaving a page with unsaved input asks first; Stay puts the address back without reloading the page.
+// Leaving a page with unsaved input asks first. The move is undone at once, the way it came (Back: forward again; a
+// link: back), so Stay leaves the history as it was; Leave then makes the same move. One question at a time.
 let shownHash = location.hash;
+let asking = false;
+window.addEventListener("popstate", () => {
+  // a step of the same page (the wizard): only the position changes
+  if (location.hash === shownHash && typeof history.state?.arcaIdx === "number") setHistoryIndex(history.state.arcaIdx);
+});
 window.addEventListener("hashchange", async () => {
   const target = location.hash;
-  if (target === shownHash) return;
+  if (target === shownHash) return; // also the undo below coming back
+  const to = typeof history.state?.arcaIdx === "number" ? history.state.arcaIdx : null;
   if (session && unsaved()) {
-    history.replaceState(history.state, "", shownHash || "#/");
-    if (!(await confirmLeave())) return;
+    const from = historyIndex();
+    if (to === null) history.back();
+    else history.go(from - to);
+    if (asking) return;
+    asking = true;
+    const leave = await confirmLeave();
+    asking = false;
+    if (!leave) return;
     leaveGuard.dirty = null;
-    history.pushState(null, "", target);
+    if (to === null) location.hash = target;
+    else history.go(to - from);
+    return;
   }
+  if (to === null) {
+    setHistoryIndex(historyIndex() + 1);
+    historyReplace(history.state, location.href);
+  } else setHistoryIndex(to);
   shownHash = target;
   route();
 });

@@ -1,6 +1,6 @@
 // New / edit source: a five-step wizard (Where → What → When → Keep → Review); an inbox for agents skips What and When.
 // A database / command source dumps one command's output; any source but an inbox can run Before and After commands.
-import { adminTag, api, apiStream, badge, bytes, can, clientBadge, copyText, cronText, duration, esc, h, ht, icon, leaveGuard, locale, modal, num, raw, rel, repoKind, stamp, t, tn, toast, toastError, zone, zoneTag } from "../lib.js";
+import { adminTag, api, apiStream, badge, bytes, can, clientBadge, copyText, cronText, duration, esc, h, historyPush, historyReplace, ht, icon, leaveGuard, locale, modal, num, raw, rel, repoKind, stamp, t, tn, toast, toastError, zone, zoneTag } from "../lib.js";
 
 const STEPS = [t("Where"), t("What"), t("When"), t("Keep"), t("Review")];
 const SUBTITLE = [t("Where the folder lives"), t("What to back up"), t("When to back up"), t("What to keep"), t("Check and create")];
@@ -764,23 +764,30 @@ export async function page(el, params, { session, navigate }) {
   el.addEventListener("click", onClick);
   el.addEventListener("input", onInput);
   el.addEventListener("change", onChange);
-  // Unsaved work: something typed or chosen and not yet created or saved. Leaving then asks first.
-  let touched = false;
+  // Unsaved work: what would be saved differs from what the form started with (typed, chosen, or changed with a
+  // button: − / +, presets, a removed pattern). Opening Edit and changing nothing is not unsaved.
   let finished = false;
-  for (const ev of ["input", "change"]) el.addEventListener(ev, () => (touched = true));
-  el.addEventListener("click", (e) => {
-    if (e.target.closest("[data-type],[data-run-on],[data-preset-kind]")) touched = true;
-  });
-  leaveGuard.dirty = () => !finished && (touched || st.step > 0);
-  // Back in the browser goes to the previous step, not out of the wizard: each step is its own history entry.
+  const formKey = () => {
+    const c = st.cmd;
+    return JSON.stringify([
+      st.type, st.name, st.path, st.host, st.user, st.port, st.rpath, st.forced, st.client, st.cpath, st.repo, st.exclude, (st.patternDraft ?? "").trim(),
+      schedule(), st.retention, st.maxMiB, st.maxFiles, st.types, st.description, st.runOn, st.password, st.clearPassword, st.hooks,
+      [c.preset, c.mode, c.container, c.db, c.user, c.file, c.command, c.fileName, c.timeoutVal, c.timeoutUnit, c.minVal, c.minUnit],
+    ]);
+  };
+  const initialForm = formKey();
+  leaveGuard.dirty = () => !finished && formKey() !== initialForm;
+  // Back in the browser goes to the previous step, not out of the wizard: each step is its own history entry. Any
+  // other move (a link, a page before the wizard) leaves the step alone: the router asks before leaving.
+  const wizHash = location.hash;
   const onPop = (e) => {
-    if (finished || st.step === 0) return;
-    st.step = typeof e.state?.arcaStep === "number" ? e.state.arcaStep : 0;
+    if (finished || location.hash !== wizHash || typeof e.state?.arcaStep !== "number" || e.state.arcaStep === st.step) return;
+    st.step = e.state.arcaStep;
     draw();
     window.scrollTo(0, 0);
   };
   window.addEventListener("popstate", onPop);
-  history.replaceState({ ...(history.state ?? {}), arcaStep: 0 }, "", location.href);
+  historyReplace({ ...(history.state ?? {}), arcaStep: st.step }, location.href);
 
   function canGo(i) {
     if (i >= 1 && !(st.name && where() && st.repo)) return false;
@@ -1756,7 +1763,9 @@ export async function page(el, params, { session, navigate }) {
 
   async function go(i) {
     if (!flow().includes(i) || (i > st.step && !canGo(i))) return;
-    if (i > st.step) history.pushState({ arcaStep: i }, "", location.href);
+    // forward: an entry of its own (Back returns); back with the stepper: this entry now holds that step
+    if (i > st.step) historyPush({ arcaStep: i });
+    else historyReplace({ ...(history.state ?? {}), arcaStep: i }, location.href);
     st.step = i;
     draw();
     window.scrollTo(0, 0);

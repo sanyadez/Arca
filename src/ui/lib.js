@@ -556,6 +556,26 @@ export function menu(anchor, items) {
  * would be lost; leaving the page (a link, Back, closing the tab) then asks first. The router clears it on each page.
  */
 export const leaveGuard = { dirty: null };
+/**
+ * Where we are in this tab's history: every entry the app makes carries `arcaIdx` in history.state, so leaving with
+ * unsaved input can be undone exactly (Back → forward again, a link → back) instead of rewriting an entry.
+ */
+let histIdx = typeof history.state?.arcaIdx === "number" ? history.state.arcaIdx : 0;
+if (typeof history.state?.arcaIdx !== "number") history.replaceState({ ...(history.state ?? {}), arcaIdx: histIdx }, "");
+export const historyIndex = () => histIdx;
+export function setHistoryIndex(i) {
+  histIdx = i;
+}
+/** A new history entry for the same address (a wizard step), numbered like the others. */
+export function historyPush(state) {
+  histIdx += 1;
+  history.pushState({ ...state, arcaIdx: histIdx }, "", location.href);
+}
+/** Replace this entry's address or state, keeping its number. */
+export function historyReplace(state, url) {
+  history.replaceState({ ...(state ?? {}), arcaIdx: histIdx }, "", url);
+}
+
 /** Unsaved input on the page or in an open dialog. */
 export const unsaved = () => !!leaveGuard.dirty?.() || [...document.querySelectorAll(".scrim")].some((s) => s.isDirty?.());
 

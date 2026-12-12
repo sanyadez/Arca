@@ -958,6 +958,61 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(browser.errors).toEqual([]);
   }, 60_000);
 
+  test("unsaved input is what differs from the start: Edit unchanged does not ask, − / + does; Stay keeps the step and the history", async () => {
+    await browser.viewport(1440, 900);
+    const w = (ms: number) => Bun.sleep(ms);
+    const unsaved = () => browser.eval(`import("/assets/lib.js").then((l) => l.unsaved())`);
+    const dialogs = () => browser.eval(`document.querySelectorAll(".scrim .modal").length`);
+    // C3: Edit opened and nothing changed, a folder and a dump
+    await browser.go("sources/documents-with-a-rather-long-name/edit");
+    expect(await unsaved()).toBe(false);
+    await browser.go("sources/app-dump/edit");
+    expect(await unsaved()).toBe(false);
+    // B5: a change made with buttons counts; undone, it does not
+    await browser.go("sources/documents-with-a-rather-long-name/edit");
+    await browser.eval(`document.querySelector("[data-go='3']").click()`);
+    await w(400);
+    await browser.eval(`document.querySelector("[data-inc]").click()`);
+    await w(200);
+    expect(await unsaved()).toBe(true);
+    await browser.eval(`document.querySelector("[data-dec]").click()`);
+    await w(200);
+    expect(await unsaved()).toBe(false);
+    await browser.eval(`document.querySelector("[data-inc]").click()`);
+    await w(200);
+    // C1: a menu link from step 4 asks, and Stay keeps step 4 (not step 1)
+    await browser.eval(`document.querySelector('a[href="#/runs"]').click()`);
+    await w(400);
+    expect(await dialogs()).toBe(1);
+    const stepBehind = await browser.eval(`document.querySelector(".stepper .stp.cur")?.dataset.go`);
+    await browser.eval(`document.querySelector(".scrim [data-v=__cancel]").click()`);
+    await w(400);
+    expect({ stepBehind, step: await browser.eval(`document.querySelector(".stepper .stp.cur")?.dataset.go`), hash: await browser.eval(`location.hash`) }).toEqual({ stepBehind: "3", step: "3", hash: "#/sources/documents-with-a-rather-long-name/edit" });
+    await browser.eval(`document.querySelector('a[href="#/runs"]').click()`);
+    await w(400);
+    await browser.eval(`document.querySelector(".scrim .m-foot .btn.danger").click()`);
+    await w(600);
+    expect(await browser.eval(`location.hash`)).toBe("#/runs");
+    // C2: Runs → Settings, typed; Back twice asks once; Stay keeps the history; Back → Leave goes to Runs
+    await browser.eval(`location.hash = "#/settings"`);
+    await w(800);
+    await browser.eval(`(() => { const i = document.querySelector("#set-name"); i.value = "renamed"; i.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+    await browser.eval(`history.back()`);
+    await w(300);
+    await browser.eval(`history.back()`);
+    await w(400);
+    expect(await dialogs()).toBe(1);
+    await browser.eval(`document.querySelector(".scrim [data-v=__cancel]").click()`);
+    await w(400);
+    expect(await browser.eval(`({ hash: location.hash, name: document.querySelector("#set-name")?.value, dialogs: document.querySelectorAll(".scrim .modal").length })`)).toEqual({ hash: "#/settings", name: "renamed", dialogs: 0 });
+    await browser.eval(`history.back()`);
+    await w(400);
+    await browser.eval(`document.querySelector(".scrim .m-foot .btn.danger").click()`);
+    await w(800);
+    expect(await browser.eval(`location.hash`)).toBe("#/runs");
+    expect(browser.errors).toEqual([]);
+  }, 90_000);
+
   test("a wrong or empty time keeps Next and Save off", async () => {
     await browser.viewport(1440, 900);
     await browser.go("sources/documents-with-a-rather-long-name/edit");

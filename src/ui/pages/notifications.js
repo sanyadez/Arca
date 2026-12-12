@@ -1,6 +1,6 @@
 // Settings → Notifications: channels (webhook, Telegram), which events each gets, recent deliveries; add, edit, test,
 // pause and delete a channel.
-import { shortAt, api, can, clock, copyText, exact, h, icon, locale, menu, modal, raw, rel, t, tn, toast, toastError, zone } from "../lib.js";
+import { shortAt, api, can, clock, copyText, exact, h, historyReplace, icon, locale, menu, modal, raw, rel, t, tn, toast, toastError, zone } from "../lib.js";
 
 const WEEKLY = ["0 9 * * 1", "0 18 * * 5", "0 9 * * 6", "0 20 * * 0"];
 const FULL = [70, 80, 85, 90, 95];
@@ -485,7 +485,7 @@ export async function page(el, _params, { session }) {
   await load();
   // From the Settings card's Add channel.
   if (isAdmin && new URLSearchParams(location.hash.split("?")[1] ?? "").get("add")) {
-    history.replaceState(null, "", "#/settings/notifications");
+    historyReplace(null, "#/settings/notifications");
     edit(null);
   }
 }
