@@ -38,6 +38,30 @@ export async function page(el, { name }, { session, navigate }) {
     }
   }
 
+  // arca-src on an SSH host: asked once per visit (one SSH connection), shown under Connection.
+  let srcVer = null;
+  function fillArcaSrc() {
+    const box = el.querySelector("#arca-src-box");
+    if (!box || !can(session, "admin")) return;
+    if (srcVer === null) {
+      srcVer = "loading";
+      api(`/api/sources/${encodeURIComponent(d.name)}/arca-src`)
+        .then((v) => (srcVer = v))
+        .catch(() => (srcVer = { state: "error" }))
+        .finally(() => fillArcaSrc());
+      return;
+    }
+    if (srcVer === "loading" || !srcVer.outdated) {
+      box.innerHTML = srcVer?.state === "ok" ? h`<div class="muted small" style="margin-top:8px">arca-src ${srcVer.version}</div>`.s : "";
+      return;
+    }
+    box.innerHTML = h`<div class="notice warn" style="margin-top:12px">${icon("triangle-alert")}<div class="stack" style="gap:8px;min-width:0">
+      <b style="font-weight:500">${srcVer.version ? t("arca-src {v} on {host}: update it to {current}", { v: srcVer.version, host: srcVer.host, current: srcVer.current }) : t("arca-src on {host} is too old: update it to {current}", { host: srcVer.host, current: srcVer.current })}</b>
+      <span class="small">${t("Backups keep working. The new version also stops a dump in a container when its backup is cancelled or the connection drops. Run this on {host}:", { host: srcVer.host })}</span>
+      <div class="code wrap" style="padding-right:56px;background:var(--surface)">${srcVer.install}<button type="button" class="btn ghost sm icon copy" data-copy="${srcVer.install}" aria-label="${t("Copy")}">${icon("copy")}</button></div></div></div>`.s;
+    box.querySelector("[data-copy]").onclick = (e) => copyText(e.currentTarget.dataset.copy);
+  }
+
   function draw() {
     const snaps = d.snapshots; // newest first
     el.innerHTML = h`
@@ -97,7 +121,7 @@ export async function page(el, { name }, { session, navigate }) {
             <dt>${t("Forced command")}</dt><dd>${d.ssh.forced ? h`<span class="badge ok"><span class="dot"></span>${t("On")}</span>` : h`<span class="muted">${t("Off")}</span>`}</dd>
             <dt>${t("Key")}</dt><dd class="small">${d.ssh.fingerprint ? h`<span class="fp"><span class="mono ellipsis" title="${d.ssh.fingerprint}">${d.ssh.fingerprint}</span><button type="button" class="btn ghost icon sm" data-copy-fp="${d.ssh.fingerprint}" aria-label="${t("Copy")}">${icon("copy")}</button></span>` : ""}<div class="muted">${d.ssh.identity ? t("own key file") : t("the server user's key")}</div></dd>
             <dt>${t("Last connected")}</dt><dd class="mono">${d.ssh.lastConnected ? when(d.ssh.lastConnected) : "—"}</dd>
-          </dl>${d.ssh.forced ? "" : h`<p class="muted small" style="margin:12px 0 0">${ht("Without a forced command the key can run anything on the source. {link}.", { link: h`<a href="https://github.com/sanyadez/Arca/blob/main/docs/ssh-sources.md" target="_blank" rel="noopener">${t("How to limit it")}</a>` })}</p>`}</div>` : ""}
+          </dl>${d.ssh.forced ? h`<div id="arca-src-box"></div>` : ""}${d.ssh.forced ? "" : h`<p class="muted small" style="margin:12px 0 0">${ht("Without a forced command the key can run anything on the source. {link}.", { link: h`<a href="https://github.com/sanyadez/Arca/blob/main/docs/ssh-sources.md" target="_blank" rel="noopener">${t("How to limit it")}</a>` })}</p>`}</div>` : ""}
         </div>
       </div>`.s;
 
@@ -106,6 +130,7 @@ export async function page(el, { name }, { session, navigate }) {
       if (tab === "runs" && !runs) loadRuns();
       draw();
     }));
+    fillArcaSrc();
     el.querySelector("#copy-path").onclick = () => copyText(d.path);
     el.querySelector("#copy-cmd")?.addEventListener("click", () => copyText(d.command.text));
     el.querySelector("#backup").onclick = backupNow;

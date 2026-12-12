@@ -83,6 +83,20 @@ export async function connect(svc: Service, b: any, origin: string) {
 }
 
 /**
+ * arca-src on the host of an SSH source with the forced command: its version, and the one this server ships (an older
+ * one still works within ARCA_SRC_MIN, but the page asks to update it). `state: "none"` for other sources.
+ */
+export async function sourceArcaSrc(svc: Service, name: string, origin: string, sshCommand?: string[]) {
+  const s = svc.cfg.sources[name];
+  if (!s) throw new HttpError(404, `No source named ${name}`);
+  const place = hookPlace(s.path);
+  if (place.kind !== "ssh" || !s.ssh?.forced) return { state: "none" as const };
+  const v = await (runnerFor(place, await withIdentity(svc, { ...s.ssh, sshCommand }, name)) as SshRunner).version();
+  const outdated = v.state === "old" || (v.state === "ok" && Number(v.version) < Number(arcaSrc.version));
+  return { ...v, host: place.host, current: arcaSrc.version, outdated, install: installCommand(origin) };
+}
+
+/**
  * The test as a stream of JSON lines for the wizard: `{"progress":{"bytes":…,"seconds":…}}` about twice a second,
  * then `{"done":<what test returns>}` or `{"error":"…"}`. Closing the stream (Cancel) stops the command, on a
  * client too: its next progress report is told to stop.

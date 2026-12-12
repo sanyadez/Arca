@@ -311,6 +311,26 @@ describe("backup runs", () => {
   });
   afterAll(() => svc.stop());
 
+  test("an SSH source's page learns that its arca-src is older than this server's and how to update it", async () => {
+    const bin = join(dir, "fake-bin");
+    await mkdir(bin, { recursive: true });
+    const fake = (v: string) => writeFile(join(bin, "ssh"), `#!/bin/sh\necho "arca-src ${v} list read dump run check containers defaults"\n`).then(() => chmod(join(bin, "ssh"), 0o755));
+    const { sourceArcaSrc } = await import("../src/server/commands");
+    const ask = () => sourceArcaSrc(svc, "remote", "http://arca.test", [join(bin, "ssh")]);
+    svc.cfg.sources.remote = { path: "ssh://arca-src@h/srv", repo: "main", ssh: { forced: true, identity: join(dir, "no-key") } } as any;
+    try {
+      await fake("3");
+      const old = await ask();
+      expect(old).toMatchObject({ state: "ok", version: "3", current: "4", outdated: true, host: "h", install: expect.stringContaining("arca-src") });
+      await fake("4");
+      expect(await ask()).toMatchObject({ state: "ok", version: "4", outdated: false });
+      expect(await j(await call("GET", "/api/sources/testdata-none/arca-src"))).toMatchObject({ error: expect.any(String) });
+      expect((await call("GET", "/api/sources/remote/arca-src", undefined, "no-such-token")).status).toBe(401);
+    } finally {
+      delete svc.cfg.sources.remote;
+    }
+  });
+
   const snapshotFile = async (snapshot: string, file: string) => {
     const repo = await svc.repo("main");
     const snap = (await svc.snapshots("main")).find((x) => x.id === snapshot)!;

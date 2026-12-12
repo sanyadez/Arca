@@ -49,7 +49,8 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 - Cancelling a dump in a Docker container stops the dump inside the container: it runs under a small wrapper that
   keeps its pid in a per-run file there, and a cancel stops exactly that process and its children, nothing by name.
   `arca-src` 4 does the same when the SSH connection goes; version 3 still works but leaves such a dump running.
-  Reinstall `arca-src` on SSH hosts that dump from containers.
+  Reinstall `arca-src` on SSH hosts that dump from containers; the page of an SSH source whose `arca-src` is older
+  says so and gives the command.
 - A cancelled dump backup ends only after the dump has stopped, so stopping the server or a client does not exit
   before it.
 - The source wizard warns when a client's repository already holds other sources: the repository password the client

@@ -112,6 +112,7 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
   ["GET", "/api/recovery", "read", async (s) => admin.recoveryInfo(s)],
   ["PUT", "/api/recovery", "admin", async (s, _p, r) => admin.setRecoveryState(s, await jsonBody(r))],
   ["GET", "/api/sources/:name", "read", async (s, p) => s.sourceDetail(p.name!)],
+  ["GET", "/api/sources/:name/arca-src", "admin", async (s, p, r) => commands.sourceArcaSrc(s, p.name!, publicOrigin(r))],
   [
     "GET",
     "/api/sources/:name/uploads",
