@@ -1,4 +1,23 @@
+import { accessSync, constants, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import type { ListedNode } from "./core/tree";
+
+/**
+ * Where to stage large temporary files: TMPDIR if set, else /var/tmp (on disk). /tmp is a tmpfs on Debian 13 and
+ * many small machines, so packs staged there would take memory.
+ */
+export function scratchDir(): string {
+  if (process.env.TMPDIR) return process.env.TMPDIR;
+  try {
+    if (statSync("/var/tmp").isDirectory()) {
+      accessSync("/var/tmp", constants.W_OK);
+      return "/var/tmp";
+    }
+  } catch {
+    // not there or not writable: the system default
+  }
+  return tmpdir();
+}
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;

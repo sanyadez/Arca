@@ -7,7 +7,7 @@
  * The server may allow SFTP only (ForceCommand internal-sftp, chroot) — nothing else is needed.
  */
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { scratchDir } from "../util";
 import { join, posix } from "node:path";
 import { randomBytes } from "node:crypto";
 import { type Backend, type FileInfo, NotFoundError, checkPath } from "./types";
@@ -117,7 +117,8 @@ export class SftpBackend implements Backend {
   }
 
   private async withTmp<T>(fn: (dir: string) => Promise<T>): Promise<T> {
-    const d = await mkdtemp(join(tmpdir(), "arca-sftp-"));
+    // a whole pack is staged here: on disk, not in a /tmp held in memory
+    const d = await mkdtemp(join(scratchDir(), "arca-sftp-"));
     try {
       return await fn(d);
     } finally {

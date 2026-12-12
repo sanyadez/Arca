@@ -180,3 +180,17 @@ describe("backup → restore", () => {
     expect(r.errors.map((e) => e.path)).toEqual(["hello.txt"]);
   });
 });
+
+test("large temporary files go to TMPDIR or /var/tmp, not to a /tmp that may live in memory", async () => {
+  const { scratchDir } = await import("../src/util");
+  const saved = process.env.TMPDIR;
+  try {
+    process.env.TMPDIR = "/some/where";
+    expect(scratchDir()).toBe("/some/where");
+    delete process.env.TMPDIR;
+    expect(scratchDir()).not.toBe("/tmp");
+  } finally {
+    if (saved === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = saved;
+  }
+});
