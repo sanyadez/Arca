@@ -97,6 +97,8 @@ export interface KeyFile {
   v: 1;
   created: string;
   host?: string;
+  /** A name for the password ("admin-key", "offsite-key"): plaintext, only to tell keys apart. */
+  label?: string;
   kdf: "scrypt";
   N: number;
   r: number;
@@ -111,6 +113,7 @@ export async function wrapMasterKey(
   password: string,
   kdf: KdfParams = DEFAULT_KDF,
   host?: string,
+  label?: string,
 ): Promise<KeyFile> {
   const salt = randomBytes(32);
   const kek = await deriveKek(password, salt, kdf);
@@ -121,6 +124,7 @@ export async function wrapMasterKey(
     v: 1,
     created: new Date().toISOString(),
     host,
+    ...(label ? { label } : {}),
     kdf: "scrypt",
     ...kdf,
     salt: b64(salt),

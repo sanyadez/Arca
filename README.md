@@ -54,6 +54,12 @@ server. The format is documented in [FORMAT.md](FORMAT.md), so the data can be r
 [docs/disaster-recovery.md](docs/disaster-recovery.md). A scheduled [restore test](docs/restore-test.md) restores a
 sample of files and compares them with the snapshot, so a broken repository shows up before you need it.
 
+**The storage moved, or its keys changed. Do I start over?**
+No. In the web UI, the repository's ⋯ menu › Edit connection takes the new S3 endpoint and keys, SFTP host and port or
+folder. Arca saves them only after it finds the same repository there (by its id) and its password opens it, so
+snapshots, sources and schedules carry on. The same menu lists the repository's passwords (add one, remove one, never
+the last) and removes a lock left by a process that crashed.
+
 **Is there a web UI?**
 Yes, served by the same binary at the server's address (port 7350 by default). Sign in with a token; the
 browser then keeps a session cookie. It shows what needs attention, live progress of running backups, the

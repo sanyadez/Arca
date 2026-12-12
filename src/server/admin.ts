@@ -42,7 +42,7 @@ import { CHANNEL_NAME, checkRestoreTest } from "./config";
 const NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 const SCOPES = ["read", "backup", "restore", "admin", "client", "inbox"] as const;
 
-function store(svc: Service) {
+export function store(svc: Service) {
   if (!svc.configStore) throw new HttpError(409, "This server was started without a config file, so it cannot change it");
   return svc.configStore;
 }
@@ -53,7 +53,7 @@ function checkName(kind: string, name: unknown): string {
 }
 
 /** Turn a config error into a 400 with the message the form can show. */
-async function save(svc: Service, change: (raw: any) => void | Promise<void>): Promise<Config> {
+export async function save(svc: Service, change: (raw: any) => void | Promise<void>): Promise<Config> {
   try {
     const cfg = await store(svc).update(change);
     svc.applyConfig(cfg);
@@ -229,7 +229,7 @@ export async function deleteSource(svc: Service, name: string) {
 // ── repositories ──
 
 /** S3 settings from a request body: { endpoint, bucket, prefix?, region?, pathStyle?, accessKeyId, secretAccessKey }. */
-function s3FromBody(b: any) {
+export function s3FromBody(b: any) {
   const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   const endpoint = str(b.endpoint);
   const bucket = str(b.bucket);

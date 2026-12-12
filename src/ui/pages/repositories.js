@@ -2,6 +2,7 @@
 import { adminTag, api, badge, bytes, can, copyText, cronText, duration, h, ht, icon, menu, modal, num, raw, rel, runDuration, shortAt, t, tn, toast, toastError, when, loadFailed } from "../lib.js";
 import { listOpenIn } from "../dropdown.js";
 import { checkMode, forgetUnreadable, PROBLEM, reasonText, short, who } from "../integrity.js";
+import { editConnection, passwordsDialog, unlockDialog } from "../repomaint.js";
 import { restoreTestFailed, restoreTestRow, restoreTestSettings, startRestoreTest } from "../restoretest.js";
 
 export async function page(el, _params, { session, navigate }) {
@@ -349,12 +350,16 @@ export async function page(el, _params, { session, navigate }) {
   function repoMenu(anchor, name) {
     const r = data.repos.find((x) => x.name === name);
     const s3 = /^s3(\+https?)?:\/\//.test(r.url);
+    const adm = (item) => [isAdmin ? item : { ...item, onClick: undefined, disabled: true, disabledTag: "admin" }];
     menu(anchor, [
       { label: t("Restore test settings…"), icon: "sliders-horizontal", disabled: !isAdmin, disabledTag: isAdmin ? undefined : "admin", onClick: () => rtSettings(name) },
       ...(s3 && isAdmin ? [{ label: t("Set soft limit…"), icon: "gauge", onClick: () => softLimitDialog(r) }] : []),
+      ...adm({ label: t("Edit connection…"), icon: "pencil", onClick: () => editConnection(r).then((ok) => ok && load()) }),
+      ...adm({ label: t("Passwords"), icon: "key-round", onClick: () => passwordsDialog(r) }),
+      ...adm({ label: t("Unlock…"), icon: "lock-open", onClick: () => unlockDialog(r) }),
       { label: t("Copy address"), icon: "copy", onClick: () => copyText(r.url) },
       { label: t("Snapshots"), icon: "camera", onClick: () => navigate(`snapshots?repo=${encodeURIComponent(name)}`) },
-      ...(isAdmin ? ["-", { label: t("Forget this repository…"), icon: "x", danger: true, onClick: () => removeRepo(name) }] : []),
+      ...(isAdmin ? ["-", { label: t("Forget this repository…"), icon: "trash-2", danger: true, onClick: () => removeRepo(name) }] : []),
     ]);
   }
 

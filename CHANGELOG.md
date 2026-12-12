@@ -23,6 +23,15 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
   of "Connection closed". New: [docs/disaster-recovery.md](docs/disaster-recovery.md), restoring with only the
   password and the storage access.
 
+- Repository ⋯ menu: Edit connection changes the S3 endpoint and keys, the SFTP host, port or path, or the folder of a
+  repository without losing its snapshots. A test reads the repository id at the new address and opens it with the
+  password; Save stays off until that test passes for the values in the form, and another repository, an empty bucket
+  or one the password does not open are refused. Passwords lists the repository's passwords with name, date and host,
+  adds one (a generated passphrase, shown once) and removes one, but never the last one or the one the server opens it
+  with. Unlock lists the locks with who holds them and since when, marks stale ones, and removes one after a warning.
+  API: `/api/repos/<repo>/connection` (GET, PUT, POST `/test`), `/keys` (GET, POST, DELETE `/<id>`), `/locks` (GET,
+  DELETE `/<id>`), admin only. A key file may carry an optional `label` (FORMAT.md).
+
 - Web UI fixes from a second audit: an inbox with no uploads opens again (it stayed a skeleton), and a page whose own
   code fails now says so instead of waiting forever. A click outside an open list only closes the list: it no longer
   closes the dialog under it or opens the row under it. Tab from a list's search field goes on to the next field, and

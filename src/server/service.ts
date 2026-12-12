@@ -4,6 +4,7 @@
  */
 import { mkdir, readFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import type { KdfParams } from "../core/crypto";
 import { Repository, type Snapshot } from "../core/repo";
 import { backup } from "../core/backup";
 import { restore } from "../core/restore";
@@ -37,6 +38,8 @@ type Log = (msg: string) => void;
 
 export class Service {
   readonly db: RunsDb;
+  /** Key derivation for new passwords (tests set a fast one); undefined: the default. */
+  kdf: KdfParams | undefined;
   private repos = new Map<string, Promise<Repository>>();
   private queues = new Map<string, Promise<unknown>>();
   private active = new Map<number, LiveRun>();
@@ -64,7 +67,7 @@ export class Service {
     for (const [name, p] of this.repos) {
       const a = this.cfg.repos[name];
       const b = next.repos[name];
-      if (!b || a?.url !== b.url || a?.passwordFile !== b.passwordFile) {
+      if (!b || a?.url !== b.url || a?.passwordFile !== b.passwordFile || JSON.stringify(a?.s3 ?? null) !== JSON.stringify(b.s3 ?? null)) {
         this.repos.delete(name);
         void p.then((r) => r.close()).catch(() => {});
       }
@@ -84,11 +87,21 @@ export class Service {
     if (!rc) throw new HttpError(404, `Unknown repository: ${name}`);
     let p = this.repos.get(name);
     if (!p) {
-      p = (async () => Repository.open(await repoBackend(rc), await repoPassword(name, rc)))();
+      p = (async () => {
+        const repo = await Repository.open(await repoBackend(rc), await repoPassword(name, rc));
+        // Remembered so that a new address can be checked against it even when the old one is gone.
+        if (this.db.getValue<string>(`repo-id:${name}`) !== repo.id) this.db.setValue(`repo-id:${name}`, repo.id);
+        return repo;
+      })();
       p.catch(() => this.repos.delete(name));
       this.repos.set(name, p);
     }
     return p;
+  }
+
+  /** Runs (live or queued) on a repository right now. */
+  busy(repo: string) {
+    return [...this.active.values()].filter((a) => a.repo === repo).map((a) => a.summary());
   }
 
   /** Serialised per repository: two jobs never run against the same storage at once. */

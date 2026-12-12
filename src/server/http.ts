@@ -6,6 +6,7 @@ import type { TokenConf } from "./config";
 import { CSRF_HEADER, clearCookie, resolveCaller, startSession, tokenFromSecret } from "./auth";
 import { serveUi } from "./ui";
 import * as admin from "./admin";
+import * as repoadmin from "./repoadmin";
 import * as commands from "./commands";
 import { allowed, handleMcp, ownerFilter, publicOrigin } from "./mcp";
 import { HttpError, type Service } from "./service";
@@ -54,6 +55,14 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
   ["PUT", "/api/repos/:name", "admin", async (s, p, r) => admin.updateRepo(s, p.name!, await jsonBody(r))],
   ["DELETE", "/api/repos/:name", "admin", async (s, p) => admin.removeRepo(s, p.name!)],
   ["POST", "/api/repos/:name/prune-preview", "admin", async (s, p) => admin.prunePreview(s, p.name!)],
+  ["GET", "/api/repos/:name/connection", "admin", async (s, p) => repoadmin.repoConnection(s, p.name!)],
+  ["POST", "/api/repos/:name/connection/test", "admin", async (s, p, r) => repoadmin.testConnection(s, p.name!, await jsonBody(r))],
+  ["PUT", "/api/repos/:name/connection", "admin", async (s, p, r) => repoadmin.updateConnection(s, p.name!, await jsonBody(r))],
+  ["GET", "/api/repos/:name/keys", "admin", async (s, p) => repoadmin.listKeys(s, p.name!)],
+  ["POST", "/api/repos/:name/keys", "admin", async (s, p, r) => repoadmin.addKey(s, p.name!, await jsonBody(r))],
+  ["DELETE", "/api/repos/:name/keys/:id", "admin", async (s, p) => repoadmin.removeKey(s, p.name!, p.id!)],
+  ["GET", "/api/repos/:name/locks", "admin", async (s, p) => repoadmin.locks(s, p.name!)],
+  ["DELETE", "/api/repos/:name/locks/:id", "admin", async (s, p) => repoadmin.unlock(s, p.name!, p.id!)],
   ["GET", "/api/tokens", "admin", async (s) => admin.listTokens(s)],
   ["POST", "/api/tokens", "admin", async (s, _p, r) => admin.createToken(s, await jsonBody(r))],
   ["DELETE", "/api/tokens/:name", "admin", async (s, p) => admin.revokeToken(s, p.name!)],

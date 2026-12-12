@@ -10,7 +10,7 @@ import type { Repository } from "./repo";
 export const STALE_MS = 30 * 60 * 1000;
 const REFRESH_MS = 5 * 60 * 1000;
 
-interface LockInfo {
+export interface LockInfo {
   time: string;
   exclusive: boolean;
   host: string;
@@ -72,6 +72,35 @@ export class Lock {
     clearInterval(this.timer);
     await this.repo.backend.delete(this.path).catch(() => {});
   }
+}
+
+export interface LockEntry extends LockInfo {
+  /** locks/<id> */
+  id: string;
+  /** Older than STALE_MS: its process stopped refreshing it. */
+  stale: boolean;
+}
+
+/** The locks in the repository, oldest first. A lock file that cannot be read is listed with what is known. */
+export async function listLocks(repo: Repository): Promise<LockEntry[]> {
+  const out: LockEntry[] = [];
+  for (const f of await repo.backend.list("locks")) {
+    const id = f.name.slice("locks/".length);
+    try {
+      const l = await repo.getSealed<LockInfo>(f.name);
+      out.push({ ...l, id, stale: Date.now() - Date.parse(l.time) > STALE_MS });
+    } catch {
+      // vanished meanwhile, or not ours to read: shown so it can still be removed
+      out.push({ id, time: "", exclusive: false, host: "", pid: 0, what: "unreadable lock file", stale: true });
+    }
+  }
+  return out.sort((a, b) => a.time.localeCompare(b.time));
+}
+
+/** Remove one lock file. */
+export async function removeLock(repo: Repository, id: string) {
+  if (!/^[0-9a-f]{8,64}$/.test(id)) throw new Error(`Invalid lock id: ${id}`);
+  await repo.backend.delete(`locks/${id}`);
 }
 
 export async function withLock<T>(repo: Repository, exclusive: boolean, what: string, fn: () => Promise<T>): Promise<T> {

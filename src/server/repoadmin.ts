@@ -1,0 +1,164 @@
+/**
+ * Repository upkeep from the web UI: a new address or keys for the same storage, the passwords (key files) of a
+ * repository, and locks left by a process that died.
+ */
+import { readFile, rm } from "node:fs/promises";
+import { hostname } from "node:os";
+import { openBackend, isS3Url } from "../backends";
+import { parseS3Url } from "../backends/s3";
+import { NotFoundError } from "../backends/types";
+import { listLocks, removeLock } from "../core/lock";
+import { Repository } from "../core/repo";
+import { s3FromBody, save, store } from "./admin";
+import { repoPassword, type RepoConf } from "./config";
+import { HttpError, type Service } from "./service";
+
+const conf = (svc: Service, name: string): RepoConf => {
+  const r = svc.cfg.repos[name];
+  if (!r) throw new HttpError(404, `Unknown repository: ${name}`);
+  return r;
+};
+
+async function s3Keys(r: RepoConf): Promise<{ accessKeyId?: string; secretAccessKey?: string }> {
+  return r.s3?.keysFile ? JSON.parse(await readFile(r.s3.keysFile, "utf8")) : {};
+}
+
+/** The address of a repository as the form edits it; the secret key never leaves the server. */
+export async function repoConnection(svc: Service, name: string) {
+  const r = conf(svc, name);
+  if (isS3Url(r.url)) {
+    const l = parseS3Url(r.url);
+    const k = await s3Keys(r).catch(() => ({}) as { accessKeyId?: string });
+    return { type: "s3", url: r.url, endpoint: l.endpoint, bucket: l.bucket, prefix: l.prefix, region: r.s3?.region ?? "", pathStyle: !!r.s3?.pathStyle, accessKeyId: k.accessKeyId ?? "", secretSet: !!(k as any).secretAccessKey };
+  }
+  if (r.url.startsWith("sftp://")) {
+    const u = new URL(r.url);
+    return { type: "sftp", url: r.url, user: decodeURIComponent(u.username), host: u.hostname, port: u.port ? Number(u.port) : null, path: decodeURIComponent(u.pathname) };
+  }
+  return { type: "local", url: r.url, path: r.url };
+}
+
+/** The new address from a form: S3 fields (a blank secret keeps the saved one) or a URL. */
+async function target(svc: Service, name: string, b: any) {
+  const r = conf(svc, name);
+  if (b?.type === "s3") {
+    const old = await s3Keys(r).catch(() => ({}) as { accessKeyId?: string; secretAccessKey?: string });
+    const keys = { accessKeyId: String(b.accessKeyId ?? "").trim() || old.accessKeyId, secretAccessKey: String(b.secretAccessKey ?? "").trim() || old.secretAccessKey };
+    if (keys.accessKeyId !== old.accessKeyId && !String(b.secretAccessKey ?? "").trim()) throw new HttpError(400, "A new access key needs its secret key too");
+    const s3 = s3FromBody({ ...b, ...keys });
+    return { url: s3.url, s3, backend: s3.backend() };
+  }
+  const url = typeof b?.url === "string" ? b.url.trim() : "";
+  if (!url) throw new HttpError(400, "url is required");
+  if (isS3Url(url)) throw new HttpError(400, "An S3 address takes its keys: send type s3 with the fields");
+  try {
+    return { url, s3: null, backend: openBackend(url) };
+  } catch (e: any) {
+    throw new HttpError(400, e.message);
+  }
+}
+
+/**
+ * Is the new address the same repository? Its `config` id must be the one this server knows, and the password must
+ * open it. A copy of the repository (a mirrored bucket) has the same id and counts as the same.
+ */
+export async function testConnection(svc: Service, name: string, b: any) {
+  const r = conf(svc, name);
+  const known = svc.db.getValue<string>(`repo-id:${name}`) ?? null;
+  const t = await target(svc, name, b);
+  try {
+    let id: string;
+    try {
+      id = (JSON.parse(new TextDecoder().decode(await t.backend.get("config"))) as { id: string }).id;
+    } catch (e: any) {
+      if (e instanceof NotFoundError) return { reachable: true, url: t.url, same: false, id: null, expected: known, error: "There is no Arca repository at this address" };
+      return { reachable: false, url: t.url, same: false, id: null, expected: known, error: e?.message ?? String(e) };
+    }
+    if (known && id !== known)
+      return { reachable: true, url: t.url, same: false, id, expected: known, error: `This is another repository (id ${id.slice(0, 12)}, expected ${known.slice(0, 12)})` };
+    try {
+      const repo = await Repository.open(t.backend, await repoPassword(name, r));
+      await repo.close().catch(() => {});
+    } catch (e: any) {
+      return { reachable: true, url: t.url, same: false, id, expected: known, error: `The password of ${name} does not open it: ${e.message}` };
+    }
+    return { reachable: true, url: t.url, same: true, id, expected: known ?? id, error: null };
+  } finally {
+    await t.backend.close().catch(() => {});
+  }
+}
+
+/** Save a new address (and keys) for the same repository. Snapshots, schedules and sources stay as they are. */
+export async function updateConnection(svc: Service, name: string, b: any) {
+  const r = conf(svc, name);
+  const busy = svc.busy(name);
+  if (busy.length) throw new HttpError(409, `${name} is in use (${busy.map((x: any) => `${x.kind} #${x.id}`).join(", ")}): wait until it finishes`);
+  const test = await testConnection(svc, name, b);
+  if (!test.same) throw new HttpError(409, test.error ?? "Not the same repository");
+  const t = await target(svc, name, b);
+  await t.backend.close().catch(() => {});
+  const oldKeys = r.s3?.keysFile;
+  // New keys go to a new file, so a failed save leaves the old one in place.
+  const keysFile = t.s3 ? await store(svc).writeSecret(`${name}.s3-${Date.now().toString(36)}.json`, JSON.stringify(t.s3.keys)) : undefined;
+  try {
+    await save(svc, (raw) => {
+      const x = raw.repos[name];
+      x.url = t.url;
+      if (t.s3) x.s3 = { ...(t.s3.region ? { region: t.s3.region } : {}), pathStyle: t.s3.pathStyle, keysFile };
+      else delete x.s3;
+    });
+  } catch (e) {
+    if (keysFile) await rm(keysFile, { force: true });
+    throw e;
+  }
+  if (oldKeys && oldKeys !== keysFile) await rm(oldKeys, { force: true }).catch(() => {});
+  svc.db.setValue(`repo-id:${name}`, test.id);
+  await svc.computeRepoStats(name).catch(() => {});
+  return { name, url: t.url, id: test.id };
+}
+
+// ── passwords ──
+
+export async function listKeys(svc: Service, name: string) {
+  const repo = await svc.repo(name);
+  return { keys: await repo.listKeys() };
+}
+
+export async function addKey(svc: Service, name: string, b: any) {
+  if (typeof b?.password !== "string" || b.password.length < 8) throw new HttpError(400, "The password must have at least 8 characters");
+  const label = typeof b.label === "string" ? b.label.trim().slice(0, 64) : "";
+  if (label && !/^[\w .@-]+$/.test(label)) throw new HttpError(400, "Name: letters, digits, space, . @ _ -");
+  const repo = await svc.repo(name);
+  const id = await repo.addKey(b.password, svc.kdf, label || undefined);
+  return { id, keys: await repo.listKeys() };
+}
+
+export async function removeKey(svc: Service, name: string, id: string) {
+  const repo = await svc.repo(name);
+  try {
+    await repo.removeKey(id);
+  } catch (e: any) {
+    if (e instanceof NotFoundError) throw new HttpError(404, `No such password: ${id.slice(0, 12)}`);
+    throw new HttpError(409, e.message);
+  }
+  return { removed: id, keys: await repo.listKeys() };
+}
+
+// ── locks ──
+
+const ours = (l: { host: string; pid: number }) => l.host === hostname() && l.pid === process.pid;
+
+export async function locks(svc: Service, name: string) {
+  const repo = await svc.repo(name);
+  return { locks: (await listLocks(repo)).map((l) => ({ ...l, ours: ours(l) })), staleAfterMin: 30 };
+}
+
+/** Remove a lock. Not one this server holds for a job that is running: that job would lose its protection. */
+export async function unlock(svc: Service, name: string, id: string) {
+  const repo = await svc.repo(name);
+  const l = (await listLocks(repo)).find((x) => x.id === id);
+  if (!l) throw new HttpError(404, "No such lock (it may have been released meanwhile)");
+  if (ours(l) && svc.busy(name).length) throw new HttpError(409, `This server holds the lock for a running ${l.what}: cancel the run instead`);
+  await removeLock(repo, id);
+  return { removed: id, lock: l };
+}

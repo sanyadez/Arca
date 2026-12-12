@@ -1100,3 +1100,13 @@ table.t tr.click:focus-visible td { background: var(--surface-2); }
 .rt-fail .grow { min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .run-main .notice .mono, #banner .notice .mono { overflow-wrap: anywhere; min-width: 0; }
 td.wrap-any { overflow-wrap: anywhere; }
+
+/* repository passwords and locks */
+.pw-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.pw-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; min-width: 0; }
+.pw-row + .pw-row { border-top: 1px solid var(--border); }
+.pw-row > .i { color: var(--text-muted); flex-shrink: 0; }
+.pw-row .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pw-add { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--border); }
+.f-row.ec-sftp { grid-template-columns: 1fr 2fr 90px; }
+@media (max-width: 560px) { .f-row.ec-sftp { grid-template-columns: 1fr; } }

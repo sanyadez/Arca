@@ -146,6 +146,8 @@ export class Repository {
   private packCache = new Map<string, Uint8Array>();
   /** How many packs to keep in memory for storages without ranged reads. */
   packCacheSize = 4;
+  /** The key file the password opened (keys/<keyId>). */
+  keyId = "";
 
   private constructor(
     readonly backend: Backend,
@@ -178,7 +180,9 @@ export class Repository {
     const kb = toJson(kf);
     await backend.put(`keys/${sha256Hex(kb)}`, kb);
     await backend.put("config", toJson(config));
-    return new Repository(backend, config, mk);
+    const repo = new Repository(backend, config, mk);
+    repo.keyId = sha256Hex(kb);
+    return repo;
   }
 
   static async open(backend: Backend, password: string): Promise<Repository> {
@@ -196,6 +200,7 @@ export class Repository {
       try {
         const mk = await unwrapMasterKey(kf, config.id, password);
         const repo = new Repository(backend, config, mk);
+        repo.keyId = k.name.slice("keys/".length);
         await repo.loadIndex();
         return repo;
       } catch (e) {
@@ -206,11 +211,31 @@ export class Repository {
   }
 
   /** Add another password for the same master key. */
-  async addKey(password: string, kdf?: KdfParams): Promise<string> {
-    const kb = toJson(await wrapMasterKey(this.key, this.id, password, kdf, hostname()));
+  async addKey(password: string, kdf?: KdfParams, label?: string): Promise<string> {
+    const kb = toJson(await wrapMasterKey(this.key, this.id, password, kdf, hostname(), label));
     const id = sha256Hex(kb);
     await this.backend.put(`keys/${id}`, kb);
     return id;
+  }
+
+  /** The passwords of the repository: one key file each (who made it and when; nothing secret). */
+  async listKeys(): Promise<{ id: string; created: string; host: string | null; label: string | null; current: boolean }[]> {
+    const out = [];
+    for (const f of await this.backend.list("keys")) {
+      const id = f.name.slice("keys/".length);
+      const kf = fromJson<KeyFile>(await this.backend.get(f.name));
+      out.push({ id, created: kf.created, host: kf.host ?? null, label: kf.label ?? null, current: id === this.keyId });
+    }
+    return out.sort((a, b) => a.created.localeCompare(b.created));
+  }
+
+  /** Remove a password. Never the last one, nor the one this process opened the repository with. */
+  async removeKey(id: string): Promise<void> {
+    const keys = await this.listKeys();
+    if (!keys.some((k) => k.id === id)) throw new NotFoundError(`keys/${id}`);
+    if (keys.length <= 1) throw new Error("This is the only password of the repository: add another one first");
+    if (id === this.keyId) throw new Error("This is the password this server opens the repository with: it cannot be removed here");
+    await this.backend.delete(`keys/${id}`);
   }
 
   // ── encrypted files (index, snapshots) ──

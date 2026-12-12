@@ -22,7 +22,8 @@ then `locks/` is listed again to see whether another process entered at the same
 
 ## Keys
 
-`KeyFile = {v:1, created, host, kdf:"scrypt", N, r, p, salt(base64), data(base64)}`.
+`KeyFile = {v:1, created, host, label?, kdf:"scrypt", N, r, p, salt(base64), data(base64)}`; `label` is an optional
+name for the password (for example "offsite-key") and is not encrypted.
 
 KEK = scrypt(password in NFC, salt, N, r, p, 32 bytes). `data` = JSON encrypted with the KEK
 `{repo, enc, mac, chunker}` (base64 keys of 32 bytes each). `repo` must match `config.id`.
