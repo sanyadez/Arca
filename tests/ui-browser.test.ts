@@ -1370,6 +1370,8 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
       expect(await browser.eval(`[document.querySelector("#f-caches").checked, document.querySelector("#f-onefs").checked]`)).toEqual([false, false]);
       await browser.viewport(390, 844);
       expect(await browser.eval(`document.documentElement.scrollWidth`)).toBe(390);
+      // a long text beside it does not squeeze the switch
+      expect(await browser.eval(`[document.querySelector("#f-caches").offsetWidth, document.querySelector("#f-onefs").offsetWidth]`)).toEqual([36, 36]);
       await browser.eval(`document.querySelector("#f-onefs").click()`);
       expect(await browser.eval(`document.querySelector("#f-onefs").checked`)).toBe(true);
       await browser.eval(`document.querySelector("#f-onefs").click()`); // nothing left to save

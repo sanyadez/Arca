@@ -475,7 +475,7 @@ table.t tr.picked td { background: var(--accent-soft); }
 .meta-line { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 6px; font-size: var(--text-md); color: var(--text-muted); }
 .meta-line .mono { color: var(--text); font-size: var(--text-sm); }
 .switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: var(--text-md); }
-.switch input { appearance: none; width: 36px; height: 20px; border-radius: 10px; background: var(--border-strong); position: relative; cursor: pointer; margin: 0; transition: background .15s; }
+.switch input { appearance: none; flex: none; width: 36px; height: 20px; border-radius: 10px; background: var(--border-strong); position: relative; cursor: pointer; margin: 0; transition: background .15s; }
 .switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .15s; }
 .switch input:checked { background: var(--accent); }
 .switch input:checked::after { left: 18px; }
