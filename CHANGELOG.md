@@ -5,6 +5,32 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ## Unreleased
 
+### Web UI audit fixes
+
+- Copy works over plain http too: a hidden field inside the open dialog, and if the browser still refuses, the text
+  is selected with "press Ctrl+C". No Copy button stays silent.
+- Settings › listen address: the server checks that it can listen there (an address of this machine, a free port, or
+  the current one) before saving; the change is confirmed first, with a warning for loopback. Reload from disk warns
+  the same way. Starting on an address that cannot be used is still an error.
+- After a lost connection comes back, pages with forms and open dialogs are not redrawn.
+- The `authorized_keys` line: Copy only takes the full line from the server, and the text says whether to replace a
+  line or add one.
+- Leaving Settings or the source wizard, or closing Add repository / Edit connection with unsaved input asks first;
+  Back in the wizard goes to the previous step. Settings: Save works again after a refused save; a session length not
+  in the list is kept.
+- WebDAV: a changed certificate shows the pinned and the new fingerprint with a Replace button, in Add repository and
+  Edit connection; a fingerprint that is not 64 hex digits is pointed out at its field. Add repository keeps a refusal
+  in the dialog next to its field, drops a test result once the settings change, and says "No Arca repository here"
+  for Connect existing on a folder without one.
+- Edit connection: the saved WebDAV password is not reused when the same host moves to plain http or the pinned
+  certificate is removed. A new address clears the repository's "saved" mark in the recovery kit.
+- Source wizard: a typed exclude pattern is never lost; a name the server would refuse and an invalid cron block Next
+  with the reason; Review names a folder Arca could not read and Create asks first; Create cannot be sent twice. On a
+  phone the footer sits above the bottom menu. A WebDAV repository is labelled WebDAV; a client dump password gives
+  the single line to add when `dumpPasswords` is already in client.json.
+- Snapshots: the file search applies the Host, Tag and Date range filters. Compare with two dump snapshots shows size,
+  lines and time side by side.
+
 ### Review fixes (secrets, locks, owners, cancel)
 
 - Hooks and dumps no longer see per-repository passwords (`ARCA_PASSWORD_<NAME>`); a test checks every secret the
