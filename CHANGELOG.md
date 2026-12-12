@@ -3,7 +3,35 @@
 Versions follow [semver](https://semver.org/). While on 0.x, the storage format and the API may change;
 a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
-## Unreleased
+## 0.1.0-beta.5 — 2026-12-12
+
+### Review fixes (integrity, access, secrets, paths, long work)
+
+- Prune reads the index again under its lock (an index read earlier may miss another process's prune) and refuses
+  when a blob a snapshot uses is not in the index: an index file left out of a listing, or entries dropped by a
+  repair, no longer turn into deleted packs. Repacking stops if a pack does not yield every blob the index places
+  there. Backups also read the index under the lock.
+- `repair-index` drops a pack's entries only when asking for the pack says it is gone, not because one listing
+  left it out.
+- A lock that cannot be read (the storage failed, or the file is cut short) makes the repository busy instead of
+  being ignored; a lock refresh still on its way no longer writes the lock back after release.
+- Restore stays inside its target: no mode or time is set through a symbolic link, unknown node types are refused,
+  a target that is a link or runs through one (left by an earlier restore) is refused; the tar download leaves out a
+  second entry of the same name and unknown types.
+- Clients: the storage proxy opens what a client writes and takes only a snapshot of the job's own source, not dated
+  in the future, and only shared locks dated now; a client deletes only locks its job wrote. A stolen client token
+  can no longer hide another source's snapshots from retention or hold the repository with an everlasting lock.
+- Cancel and timeouts stop a command's whole process group (a shell pipeline too), a dump that prints nothing yet
+  and a before hook at once. After hooks still run to their end (they often restart what the before hook stopped).
+- Hooks and dumps on the server no longer inherit storage keys from its environment (`AWS_*` keys,
+  `ARCA_WEBDAV_*`, `ARCA_PASSWORD`).
+- The SSH socket folder in /tmp must belong to the server's user and is closed to others; closing a source's SSH
+  connection lets other jobs' sessions on the same host finish (`ssh -O stop`).
+- `arca client list` no longer marks the server's running jobs as interrupted.
+- Webhooks do not follow redirects (headers such as an API key stay with the configured address).
+- An inbox-only token no longer sees the server's version, paths and address in `GET /api/session`.
+
+### New
 
 - WebDAV storage (Nextcloud, ownCloud, NAS servers, Apache, rclone; docs/webdav.md): `webdav://host/path`
   (`webdav+http://` for plain HTTP). The login lives in a file of its own (`webdav.keysFile`, mode 600), never in the
