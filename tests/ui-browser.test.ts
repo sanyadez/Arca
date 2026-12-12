@@ -573,6 +573,39 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(browser.errors).toEqual([]);
   }, 60_000);
 
+  test("Settings: after a refused save Save works again once fixed; a session length not in the list is kept", async () => {
+    const saved = svc.cfg;
+    svc.applyConfig({ ...saved, sessionDays: 14 });
+    try {
+      await browser.viewport(1280, 900);
+      await browser.go("settings");
+      const r = await browser.eval(`(async () => {
+        const w = (ms) => new Promise((r) => setTimeout(r, ms));
+        const q = (s) => document.querySelector(s);
+        const days = q("#set-days").value;
+        const name = q("#set-name");
+        name.value = "renamed";
+        name.dispatchEvent(new Event("input", { bubbles: true }));
+        const what = q("#save-what").textContent;
+        const i = q("#set-listen");
+        i.value = "0.0.0.0:99999";
+        i.dispatchEvent(new Event("input", { bubbles: true }));
+        q("#save").click();
+        await w(500);
+        const err = q("#listen-err").hidden ? null : q("#listen-err").textContent;
+        return { days, what, err, saveOn: !q("#save").disabled };
+      })()`);
+      expect(r.days).toBe("14");
+      expect(r.what).toContain("1 unsaved change");
+      expect(r.err).toContain("1 to 65535");
+      expect(r.saveOn).toBe(true);
+      expect(browser.errors).toEqual([]);
+    } finally {
+      svc.applyConfig(saved);
+      await browser.go("sources"); // leave without the guard: a fresh load
+    }
+  }, 60_000);
+
   test("a run whose After command failed offers to run it again", async () => {
     await browser.viewport(1440, 900);
     await browser.go(`runs/${hookRun}`);

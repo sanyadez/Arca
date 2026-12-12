@@ -33,7 +33,7 @@ export async function page(el, _params, { session }) {
           ${row(t("Theme"), t("Applies to this browser"), h`<div class="seg wide" id="theme">${[["light", "sun", t("Light")], ["dark", "moon", t("Dark")], ["system", "monitor", t("System")]].map(([v, i, l]) => h`<button type="button" data-t="${v}" class="${theme === v ? "on" : ""}">${icon(i)}${l}</button>`)}</div>`)}
           ${row(t("Language"), t("Applies to this browser; the page reloads"), langField("lang-set"))}
           ${row(h`${t("Session length")}${saved ? h`<span class="tag edited" data-edited="sessionDays" hidden>${t("Edited")}</span>` : ""}`, t("With “Keep me signed in”; otherwise a sign-in ends after 12 hours of inactivity"), saved
-            ? h`<select class="input" id="set-days" aria-label="${t("Session length")}">${[1, 7, 30, 90, 365].map((d) => h`<option value="${d}" ${d === form.sessionDays ? raw("selected") : ""}>${tn("{n} day", "{n} days", d)}</option>`)}</select>`
+            ? h`<select class="input" id="set-days" aria-label="${t("Session length")}">${[...new Set([1, 7, 30, 90, 365, form.sessionDays])].sort((a, b) => a - b).map((d) => h`<option value="${d}" ${d === form.sessionDays ? raw("selected") : ""}>${tn("{n} day", "{n} days", d)}</option>`)}</select>`
             : h`<span class="muted">${t("Set by an admin")}</span>`)}
           ${row(t("All sessions"), t("Ends every web session of your token, including this one. API tokens keep working."), h`<button class="btn secondary" id="out-all">${icon("log-out")}${t("Sign out everywhere")}</button>`)}
         </div>
