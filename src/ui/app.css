@@ -226,7 +226,7 @@ textarea.input:focus { padding: 7px 11px; }
 .input-wrap .btn { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); }
 .check { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-md); cursor: pointer; }
 .check input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; flex-shrink: 0; }
-.err-text[hidden] { display: none; }
+.err-text[hidden], .btn[hidden] { display: none; }
 .err-text { display: flex; gap: 6px; align-items: flex-start; font-size: var(--text-xs); color: var(--danger); }
 
 /* notices */
@@ -1024,7 +1024,7 @@ table.t tr.click:focus-visible td { background: var(--surface-2); }
 .link-btn { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .input-wrap .suffix.icon-btn { pointer-events: auto; background: none; border: 0; padding: 4px; cursor: pointer; color: var(--text-muted); display: grid; place-items: center; }
 .code.wrap { white-space: pre-wrap; word-break: normal; overflow-wrap: anywhere; }
-.code.pre { margin: 6px 0 0; max-height: 240px; overflow: auto; white-space: pre; }
+.code.pre { margin: 6px 0 0; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .test-box { display: flex; gap: 10px; align-items: flex-start; padding: 14px; background: var(--surface-2); border-radius: var(--radius-md); font-size: var(--text-sm); }
 .test-box .i { margin-top: 2px; color: var(--text-muted); }
 .test-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
@@ -1256,3 +1256,8 @@ div.rt-list.show-phone:not(.card) { margin-top: 16px; border: 1px solid var(--bo
   .ph-lastrun.show-phone { display: flex; }
   .page-head .actions .ph-wide { flex: 1; justify-content: center; }
 }
+/* Run page: what happened after the snapshot */
+.after-row { display: flex; gap: 12px; align-items: flex-start; margin-top: 14px; }
+.after-row .stage-ic { flex: none; }
+.counters .grp.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 767px) { .counters .grp.four { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; } }

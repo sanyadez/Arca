@@ -1,13 +1,15 @@
 // One run: live progress with stages, counters and log (SSE), or the result with per-file errors.
-import { zoneTag, api, badge, bytes, can, clock, dayTime, copyText, duration, h, ht, icon, num, raw, runDuration, t, tn, toast, toastError, trigger } from "../lib.js";
+import { zoneTag, api, badge, bytes, can, clock, cronText, dayTime, copyText, duration, h, ht, icon, num, raw, runDuration, t, tn, toast, toastError, trigger } from "../lib.js";
 import { restoreTestBanner, restoreTestMain, restoreTestProblems, restoreTestProves, startRestoreTest } from "../restoretest.js";
 
 const KIND_LABEL = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), "restore-test": t("Restore test") };
 
-export async function page(el, { id }, { session }) {
+export async function page(el, { id }, { session, navigate }) {
   const run = await api(`/api/runs/${id}`);
   const sources = await api("/api/sources").catch(() => []);
   const src = run.source ? sources.find((s) => s.name === run.source) : null;
+  // For "What happened after": when the repository prunes the space retention freed.
+  const repoInfo = run.kind === "backup" ? ((await api("/api/repos").catch(() => [])) ?? []).find((x) => x.name === run.repo) : null;
   let state = { run, status: run.status, progress: run.progress, log: run.log ?? [] };
   let es = null;
   let paused = false;
@@ -30,7 +32,7 @@ export async function page(el, { id }, { session }) {
           <div class="actions" style="display:flex;gap:8px"><button class="btn ghost" id="pause">${icon("pause")}${t("Pause")}</button><button class="btn ghost" id="copy">${icon("copy")}${t("Copy log")}</button></div></div>
         <div class="log" id="log" style="margin-top:12px"></div>
       </div>
-      <div class="card pad" id="details"></div>
+      <div class="stack" style="gap:16px;align-content:start"><div class="card pad" id="after" hidden></div><div class="card pad" id="details"></div></div>
     </div>`.s;
 
   const $ = (s) => el.querySelector(s);
@@ -53,7 +55,21 @@ export async function page(el, { id }, { session }) {
     const at = h`${dayTime(r.started)}${zoneTag()}`;
     $("#sub").innerHTML = h`${r.status === "queued" && state.status === "queued" ? ht("Queued {time} by {trigger}", { time: at, trigger: trigger(r.trigger) }) : ht("Started {time} by {trigger}", { time: at, trigger: trigger(r.trigger) })}${
       !live() && r.finished ? h` · ${t("took {duration}", { duration: duration(runDuration(r)) })}` : ""}`.s;
-    $("#actions").innerHTML = live() && can(session, "backup") ? h`<button class="btn secondary" id="cancel">${icon("x")}${t("Cancel run")}</button>`.s : "";
+    const again = !live() && r.kind === "backup" && src && !src.path.startsWith("inbox://");
+    $("#actions").innerHTML = live()
+      ? can(session, "backup") ? h`<button class="btn secondary" id="cancel">${icon("x")}${t("Cancel run")}</button>`.s : ""
+      : h`${r.snapshot && (r.kind === "backup" || r.kind === "upload") ? h`<a class="btn secondary" href="#/snapshots/${encodeURIComponent(r.repo)}/${r.snapshot}">${icon("camera")}${t("Open snapshot")}</a>` : ""}
+        ${again ? h`<button class="btn primary" id="again" ${can(session, "backup") ? "" : "disabled"}>${icon("play")}${t("Back up again")}</button>` : ""}`.s;
+    $("#again")?.addEventListener("click", async (e) => {
+      e.currentTarget.disabled = true;
+      try {
+        const n = await api(`/api/sources/${encodeURIComponent(r.source)}/backup`, { method: "POST" });
+        navigate(`runs/${n.runId}`);
+      } catch (err) {
+        toastError(err);
+        e.currentTarget.disabled = false;
+      }
+    });
     $("#cancel")?.addEventListener("click", async () => {
       try {
         await api(`/api/runs/${r.id}/cancel`, { method: "POST" });
@@ -78,7 +94,7 @@ export async function page(el, { id }, { session }) {
   }
 
   function statsGrid(st) {
-    return h`<div class="counters" style="grid-template-columns:1fr"><div class="grp" style="grid-template-columns:repeat(4,1fr)">
+    return h`<div class="counters" style="grid-template-columns:1fr"><div class="grp four">
       <div><div class="v">${num(st.files)}</div><div class="l">${t("files")}</div></div>
       <div><div class="v">${bytes(st.bytes)}</div><div class="l">${t("total size")}</div></div>
       <div><div class="v">${bytes(st.newBytes)}</div><div class="l">${t("new data")}</div></div>
@@ -139,9 +155,11 @@ export async function page(el, { id }, { session }) {
       ? h`<h2 class="section">${t("Files that could not be read")} <span class="muted">${errs.length}</span></h2>
         <div class="card"><div class="table-wrap"><table class="t"><thead><tr><th>${t("Path")}</th><th>${t("Error")}</th><th></th></tr></thead>
         <tbody>${errs.map((e) => h`<tr><td class="mono">${e.path || "/"}</td><td class="mono muted">${e.error}</td>
-          <td class="right">${state.run.source && e.path && can(session, "admin") ? h`<button class="btn secondary sm" data-exclude="${e.path}">${icon("plus")}${t("Add exclude")}</button>` : ""}</td></tr>`)}</tbody></table></div></div>
+          <td class="right nowrap">${state.run.source && e.path && can(session, "admin") ? h`<button class="btn secondary sm" data-exclude="${e.path}">${icon("plus")}${t("Add exclude")}</button>` : ""}
+            ${e.path ? h`<button class="btn ghost sm" data-copy-path="${e.path}">${icon("copy")}${t("Copy path")}</button>` : ""}</td></tr>`)}</tbody></table></div></div>
         <div class="notice info" style="margin-top:12px">${icon("info")}<div>${t("Files the source user cannot read are skipped, the rest of the snapshot is saved. Give read access to them or exclude them from the source.")}</div></div>`.s
       : "";
+    $("#errors").querySelectorAll("[data-copy-path]").forEach((b) => (b.onclick = () => copyText(`/${b.dataset.copyPath}`.replace(/^\/\//, "/"))));
     $("#errors").querySelectorAll("[data-exclude]").forEach((b) => (b.onclick = async () => {
       const pattern = `/${b.dataset.exclude}`;
       try {
@@ -166,21 +184,34 @@ export async function page(el, { id }, { session }) {
     if (live() && !paused) box.scrollTop = box.scrollHeight;
   }
 
+  /** After a backup: what retention removed, and when that space comes back. */
+  function drawAfter() {
+    const r = state.run;
+    const box = $("#after");
+    const forgotten = r.details?.forgotten;
+    box.hidden = live() || r.kind !== "backup" || !r.snapshot || !src?.retention;
+    if (box.hidden) return;
+    const rules = Object.entries(src.retention).map(([k, v]) => `${k} ${v}`).join(", ");
+    box.innerHTML = h`<b style="font-weight:600">${t("What happened after")}</b>
+      <div class="after-row"><span class="stage-ic ok">${icon("check")}</span><div><div>${forgotten?.length ? tn("Retention removed {n} snapshot", "Retention removed {n} snapshots", forgotten.length) : t("Retention kept every snapshot")}</div><div class="muted small">${t("Policy: keep {rules}", { rules })}</div></div></div>
+      ${forgotten?.length && repoInfo ? h`<div class="after-row"><span class="stage-ic">${icon("clock")}</span><div><div>${t("Their space is freed by the next prune")}</div><div class="muted small">${repoInfo.prune ? t("{repo} prunes: {when}", { repo: r.repo, when: cronText(repoInfo.prune) }) : t("{repo} has no prune schedule: run Prune from Repositories", { repo: r.repo })}</div></div></div>` : ""}`.s;
+  }
+
   function drawDetails() {
     const r = state.run;
+    const host = src ? (src.path.startsWith("ssh://") ? src.path.replace(/^ssh:\/\/(?:[^@/]+@)?([^/:]+).*$/, "$1") : src.path.startsWith("client://") ? src.path.replace(/^client:\/\/([^/]+).*$/, "$1") : src.path.startsWith("inbox://") ? null : t("this server")) : null;
     const rows = [
-      r.source && [t("Source"), h`<span>${r.source}</span>`],
+      r.source && [t("Source"), h`<a href="#/sources/${encodeURIComponent(r.source)}">${r.source}</a>`],
       src && [t("Path"), h`<span class="mono small" style="word-break:break-all">${src.path}</span>`],
-      [t("Repository"), h`<span>${r.repo}</span>`],
+      [t("Repository"), h`<a href="#/repositories">${r.repo}</a>`],
+      host && [t("Host"), h`<span class="mono small">${host}</span>`],
       [t("Run"), h`<span class="mono small">#${r.id}</span>`],
-      r.snapshot && [t("Snapshot"), h`<span class="mono small">${r.snapshot.slice(0, 8)}</span>`],
+      r.snapshot && [t("Snapshot"), h`<a class="mono small" href="#/snapshots/${encodeURIComponent(r.repo)}/${r.snapshot}">${r.snapshot.slice(0, 8)}</a>`],
       src?.command && [t("Command"), h`<span class="mono small" style="word-break:break-all">${src.command.text}</span>`],
       src && [t("Retention"), src.retention ? h`<span class="tag">${t("On")}</span>` : h`<span class="muted">${t("Off")}</span>`],
     ].filter(Boolean);
-    const ret = src?.retention ? Object.entries(src.retention).map(([k, v]) => `${k} ${v}`).join(", ") : "";
     $("#details").innerHTML = h`<b style="font-weight:600">${t("Details")}</b>
       <dl class="kv" style="margin-top:14px">${rows.map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl>
-      ${ret ? h`<p class="muted small" style="margin:14px 0 0">${t("After the snapshot, retention keeps: {rules}.", { rules: ret })}</p>` : ""}
       ${r.kind === "restore-test" ? restoreTestProves(r) : ""}`.s;
   }
 
@@ -278,6 +309,7 @@ export async function page(el, { id }, { session }) {
     drawMain();
     drawErrors();
     drawLog();
+    drawAfter();
     drawDetails();
   }
 
