@@ -52,6 +52,8 @@ class Browser {
       if (m.id && this.pending.has(m.id)) this.pending.get(m.id)!(m.result ?? m.error);
       if (m.method === "Runtime.exceptionThrown") this.errors.push(m.params.exceptionDetails?.exception?.description ?? m.params.exceptionDetails?.text);
       // A page that catches its own bug reports it with console.error (loadFailed): that is a failure too.
+      // A page left with unsaved input asks "Leave site?" when the next test opens another page: leave.
+      if (m.method === "Page.javascriptDialogOpening" && m.params.type === "beforeunload") this.send("Page.handleJavaScriptDialog", { accept: true });
       if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") this.errors.push(m.params.args.map((a: any) => a.description ?? a.value).join(" "));
     };
     await this.send("Page.enable");
@@ -818,6 +820,87 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     await browser.eval(`document.querySelector("[data-go='1']").click()`);
     await w(500);
     expect(await chips()).toEqual(expect.arrayContaining(["*.bak", "*.old"]));
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
+
+  test("Wizard: a bad name or cron blocks Next with the reason; an unreadable folder is named on Review; Create sends once", async () => {
+    await browser.viewport(1440, 900);
+    await browser.go("sources/new");
+    const r = await browser.eval(`(async () => {
+      const w = (ms) => new Promise((r) => setTimeout(r, ms));
+      const $ = (s) => document.querySelector(s);
+      const type = (sel, v) => { const i = $(sel); i.value = v; i.dispatchEvent(new Event("input", { bubbles: true })); };
+      const out = {};
+      type("#f-path", "/no/such/folder-x");
+      await w(200);
+      type("#f-name", "My Folder");
+      await w(100);
+      out.badName = { next: $("#next").disabled, field: $("#name-err").hidden ? "" : $("#name-err").textContent, foot: $(".wiz-foot .grow").textContent.includes("lowercase") };
+      type("#f-name", "folder-x");
+      await w(100);
+      out.goodName = { next: $("#next").disabled, err: $("#name-err").hidden };
+      $("#next").click();
+      await w(1500); // What reads the folder and fails
+      $("#next").click();
+      await w(400);
+      $('[data-sched="custom"]').click();
+      await w(300);
+      type("#f-cron", "61 99 * *");
+      out.pending = $("#next").disabled;
+      await w(900);
+      out.badCron = { next: $("#next").disabled, foot: $(".wiz-foot .grow").textContent.includes("not valid"), review: $("[data-go='4']").disabled };
+      type("#f-cron", "0 4 * * *");
+      await w(900);
+      out.goodCron = $("#next").disabled;
+      $("#next").click();
+      await w(400);
+      $("#next").click();
+      await w(600);
+      out.notice = $("#rv-unreadable")?.textContent.includes("could not read this folder") ?? false;
+      // Create asks first; a second click while it asks opens nothing more; Cancel sends nothing
+      let posts = 0;
+      const real = window.fetch;
+      window.fetch = (u, o) => {
+        if (String(u).endsWith("/api/sources") && o?.method === "POST") {
+          posts++;
+          return w(500).then(() => new Response(JSON.stringify({ error: "A source named folder-x already exists" }), { status: 409, headers: { "Content-Type": "application/json" } }));
+        }
+        return real(u, o);
+      };
+      $("#save").click();
+      await w(200);
+      $("#save").click();
+      await w(200);
+      out.asks = { dialogs: document.querySelectorAll(".scrim .modal").length, title: $(".scrim .modal")?.textContent.includes("Create folder-x anyway?") };
+      $(".scrim [data-v=__cancel]").click();
+      await w(300);
+      out.afterCancel = posts;
+      $("#save").click();
+      await w(200);
+      $(".scrim .m-foot .btn.primary").click();
+      await w(100);
+      out.busy = { disabled: $("#save").disabled, text: $("#save").textContent.trim() };
+      $("#save").click();
+      $("#save").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await w(900);
+      out.posts = posts;
+      out.after = { disabled: $("#save").disabled, text: $("#save").textContent.trim() };
+      window.fetch = real;
+      return out;
+    })()`);
+    expect(r).toEqual({
+      badName: { next: true, field: expect.stringContaining("lowercase"), foot: true },
+      goodName: { next: false, err: true },
+      pending: true,
+      badCron: { next: true, foot: true, review: true },
+      goodCron: false,
+      notice: true,
+      asks: { dialogs: 1, title: true },
+      afterCancel: 0,
+      busy: { disabled: true, text: "Creating…" },
+      posts: 1,
+      after: { disabled: false, text: "Create source" },
+    });
     expect(browser.errors).toEqual([]);
   }, 60_000);
 

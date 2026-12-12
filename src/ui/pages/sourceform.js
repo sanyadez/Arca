@@ -24,6 +24,8 @@ const DUMPS = {
   custom: { label: t("Custom command"), sub: t("Anything that prints to stdout"), icon: "terminal", image: null, pw: "" },
 };
 const NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$/;
+/** The server's rule for a source name. */
+const SOURCE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 const CONTAINER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 /** The closing line a complete dump ends with. */
 const CLOSING = { pg_dump: "-- PostgreSQL database dump complete", pg_dumpall: "-- PostgreSQL database cluster dump complete", mysql: "-- Dump completed", sqlite: "COMMIT;" };
@@ -773,15 +775,33 @@ export async function page(el, params, { session, navigate }) {
 
   function canGo(i) {
     if (i >= 1 && !(st.name && where() && st.repo)) return false;
+    if (i >= 1 && nameError()) return false;
     if (isCmd() && i >= 1 && st.runOn === "ssh" && st.conn?.arcaSrc?.state === "old" && st.connFor === sourcePath()) return false;
     if (isCmd() && i >= 2 && (specError() || !(testOk() || skipped()))) return false;
     if (i >= 2 && (hooksOld() || clientDenied())) return false;
-    if (i >= 3 && st.schedMode === "custom" && !st.cron.trim()) return false;
+    if (i >= 3 && st.schedMode === "custom" && (!st.cron.trim() || cronError() !== null)) return false;
     if (i >= 3 && st.timeBad && (st.schedMode === "daily" || st.schedMode === "weekly")) return false;
     return true;
   }
 
+  /** A new source's name the server would refuse; null when it is fine. */
+  function nameError() {
+    if (editing || !st.name || SOURCE_NAME_RE.test(st.name)) return null;
+    return t("Name: lowercase letters, digits, - and _, starting with a letter or digit, up to 63 characters");
+  }
+
+  /** A custom cron the server refused, or "" while it is being checked; null when it is valid. */
+  function cronError() {
+    if (st.schedMode !== "custom") return null;
+    if (st.cronCheck?.expr !== st.cron.trim()) return st.cronCheck?.pending ? "" : null;
+    return st.cronCheck.pending ? "" : st.cronCheck.error;
+  }
+
+  /** The folder could not be read when it was last tried. */
+  const unreadable = () => !isCmd() && !isInbox() && st.preview && !st.preview.ok && st.previewFor === sourcePath();
+
   function footSummary() {
+    if (st.step === 0 && nameError()) return h`<span style="color:var(--danger)">${nameError()}</span>`;
     if (isCmd() && st.step === 0) {
       if (!where()) return h`<span class="muted">${t("Choose where the command runs")}</span>`;
       if (st.runOn === "ssh" && st.conn?.arcaSrc?.state === "old" && st.connFor === sourcePath()) return h`<span class="mono small">${st.host}</span> · <span class="muted">${t("Database / command needs a newer arca-src there")}</span>`;
@@ -809,6 +829,8 @@ export async function page(el, params, { session, navigate }) {
       return h`${ht("{size} in {files}", { size: h`<span class="mono">~${bytes(p.size - ex)}</span>`, files: tn("{n} file", "{n} files", p.files) })}${ex ? h` · <span class="muted">${t("{size} excluded", { size: bytes(ex) })}</span>` : ""}`;
     }
     if (st.step === 2 && st.timeBad && (st.schedMode === "daily" || st.schedMode === "weekly")) return h`<span style="color:var(--danger)">${t("Set a time as HH:MM to continue")}</span>`;
+    if (st.step === 2 && cronError()) return h`<span style="color:var(--danger)">${t("This cron is not valid: {error}", { error: cronError() })}</span>`;
+    if (st.step === 2 && cronError() === "") return h`<span class="muted">${t("Checking the schedule…")}</span>`;
     if (st.step === 2) return h`${t("{schedule} to {repo}", { schedule: cronText(schedule()), repo: st.repo })}`;
     if (st.step === 3) return h`${t("{rules} · this source only", { rules: Object.keys(st.retention).length ? t("Retention") : t("Keep everything") })}`;
     // A new source can start its first backup as soon as it is saved.
@@ -820,7 +842,7 @@ export async function page(el, params, { session, navigate }) {
   function inboxFields() {
     return h`<div class="card pad stack"><h3 style="margin:0">${t("Inbox")}</h3>
       <div class="grid inbox-f">
-        <div class="field"><label for="f-name">${t("Name")}</label><input class="input big mono" id="f-name" value="${st.name}" ${editing ? raw("disabled") : ""} placeholder="agent-reports" spellcheck="false" /><span class="hint">${editing ? t("The name of a source cannot change.") : t("Agents name the inbox in inbox_put. Letters, digits and dashes.")}</span></div>
+        <div class="field"><label for="f-name">${t("Name")}</label><input class="input big mono" id="f-name" value="${st.name}" ${editing ? raw("disabled") : ""} placeholder="agent-reports" spellcheck="false" aria-describedby="name-err" /><span class="err-text" id="name-err" role="alert" hidden></span><span class="hint">${editing ? t("The name of a source cannot change.") : t("Agents name the inbox in inbox_put. Letters, digits and dashes.")}</span></div>
         <div class="field"><label for="f-repo">${t("Repository")}</label><select class="input big" id="f-repo">${repoOptions()}</select><span class="hint">${repoUse(st.repo)}</span></div>
       </div>
       <div class="grid inbox-f2">
@@ -867,7 +889,7 @@ export async function page(el, params, { session, navigate }) {
               <div style="display:grid;grid-template-columns:1fr 110px;gap:12px"><div class="field"><label for="f-user">${t("User")}</label><input class="input big mono" id="f-user" value="${st.user}" spellcheck="false" /></div>
                 <div class="field"><label for="f-port">${t("Port")}</label><input class="input big mono" id="f-port" value="${st.port}" inputmode="numeric" /></div></div>`)}
               <div class="field"><label for="f-rpath">${t("Path")}</label><input class="input big mono" id="f-rpath" value="${st.rpath}" placeholder="/var/lib/gitea" spellcheck="false" /><span class="hint mono">${where() ? sourcePath() : ""}</span></div>`}
-          <div class="field"><label for="f-name">${t("Name")}</label><input class="input big" id="f-name" value="${st.name}" ${editing ? raw("disabled") : ""} placeholder="my-folder" /><span class="hint">${editing ? t("The name of a source cannot change.") : t("Filled from the path; you can change it")}</span></div>
+          <div class="field"><label for="f-name">${t("Name")}</label><input class="input big" id="f-name" value="${st.name}" ${editing ? raw("disabled") : ""} placeholder="my-folder" aria-describedby="name-err" /><span class="err-text" id="name-err" role="alert" hidden></span><span class="hint">${editing ? t("The name of a source cannot change.") : t("Filled from the path; you can change it")}</span></div>
           <div class="field"><label for="f-repo">${t("Repository")}</label><select class="input big" id="f-repo">${repoOptions()}</select><span class="hint">${t("Where the encrypted snapshots go.")}</span></div>
           ${sharedRepoWarning()}
           ${st.type !== "ssh" ? h`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${testButton()}</div>` : ""}
@@ -905,7 +927,7 @@ export async function page(el, params, { session, navigate }) {
           ${!old && key?.arcaSrc ? h`<details class="small"><summary class="muted">${t("arca-src is not on the host yet?")}</summary><p class="muted" style="margin:8px 0">${t("Run this there: it downloads arca-src from this server and checks it.")}</p><div class="code wrap" style="padding-right:130px">${key.arcaSrc.install}<button class="btn secondary sm copy" data-copy="${key.arcaSrc.install}">${icon("copy")}${t("Copy")}</button></div></details>` : ""}` : ""}
       </div>
       <div class="card pad stack"><h3 style="margin:0">${t("Source")}</h3>
-        <div class="field"><label for="f-name">${t("Name")}</label><input class="input big" id="f-name" value="${st.name}" ${editing ? raw("disabled") : ""} placeholder="gitea-db" /><span class="hint">${editing ? t("The name of a source cannot change.") : t("Letters, digits and dashes. It cannot change later.")}</span></div>
+        <div class="field"><label for="f-name">${t("Name")}</label><input class="input big" id="f-name" value="${st.name}" ${editing ? raw("disabled") : ""} placeholder="gitea-db" aria-describedby="name-err" /><span class="err-text" id="name-err" role="alert" hidden></span><span class="hint">${editing ? t("The name of a source cannot change.") : t("Letters, digits and dashes. It cannot change later.")}</span></div>
         <div class="field"><label for="f-repo">${t("Repository")}</label><select class="input big" id="f-repo">${repoOptions()}</select><span class="hint">${repoUse(st.repo)}</span></div>
         ${sharedRepoWarning()}
       </div>
@@ -1388,6 +1410,10 @@ export async function page(el, params, { session, navigate }) {
     if (st.timeBad && (st.schedMode === "daily" || st.schedMode === "weekly"))
       return (box.innerHTML = h`<div class="err-text">${icon("triangle-alert")}<span>${t("Use HH:MM, e.g. 03:30")}</span></div>`.s);
     const r = await api(`/api/cron?expr=${encodeURIComponent(expr)}`).catch((e) => ({ valid: false, error: e.message }));
+    if (st.schedMode === "custom" && expr === st.cron.trim()) {
+      st.cronCheck = { expr, pending: false, error: r.valid ? null : r.error || t("not a valid schedule") };
+      refreshChrome();
+    }
     if (!el.contains(box)) return;
     const said = el.querySelector("#cron-said");
     if (said) said.innerHTML = r.valid ? h`<span style="color:var(--ok)">${icon("circle-check")}</span> ${cronText(expr)}`.s : "";
@@ -1512,7 +1538,8 @@ export async function page(el, params, { session, navigate }) {
     const p = st.preview?.ok && st.previewFor === sourcePath() ? st.preview : null;
     const top = p ? p.dirs.filter((d) => !d.path.includes("/")) : [];
     const kept = top.filter((d) => !isDirExcluded(d.path));
-    return h`<div class="grid" style="grid-template-columns:1fr 1fr">
+    return h`${unreadable() ? h`<div class="notice danger" id="rv-unreadable" style="margin-bottom:16px">${icon("triangle-alert")}<div class="grow">${t("Arca could not read this folder: {error}", { error: st.preview.error })}<div class="muted small">${t("Backups of it will fail until it can be read. Check the path on What.")}</div></div><button type="button" class="btn secondary sm" data-go="1">${icon("arrow-left")}${t("Back to What")}</button></div>` : ""}
+    <div class="grid" style="grid-template-columns:1fr 1fr">
       ${card(t("Where"), 0, [[t("Name"), h`<b>${st.name}</b>`], [t("Path"), h`<span class="mono small">${sourcePath()}</span>`], ...(st.type === "ssh" ? [[t("Forced command"), st.forced ? h`<span class="tag">${t("On")}</span> <span class="muted small">${t("This key can only run Arca.")}</span>` : t("Off")]] : [])])}
       ${card(t("What"), 1, [
         ...(p ? [[t("Folders"), h`${t("{n} of {total}", { n: kept.length, total: top.length })}${kept.length && kept.length < top.length ? h`: <span class="mono small">${kept.map((d) => d.path).join(", ")}</span>` : ""}`], [t("Size"), h`<span class="mono">~${bytes(p.size - excludedSize())}</span>`]] : []),
@@ -1665,6 +1692,7 @@ export async function page(el, params, { session, navigate }) {
         el.querySelector('[data-sched="custom"]').checked = true;
         el.querySelectorAll(".sched-card .sched-time, .sched-card .sched-inline").forEach((x) => x.remove());
       }
+      st.cronCheck = { expr: st.cron.trim(), pending: true };
       clearTimeout(cronTimer);
       cronTimer = setTimeout(loadNextRuns, 300);
       refreshChrome();
@@ -1688,6 +1716,15 @@ export async function page(el, params, { session, navigate }) {
 
   /** Update the footer and the stepper without redrawing the form (keeps focus while typing). */
   function refreshChrome() {
+    const nameIn = el.querySelector("#f-name");
+    const nameErr = el.querySelector("#name-err");
+    if (nameIn && nameErr) {
+      const err = nameError();
+      nameIn.classList.toggle("error", !!err);
+      err ? nameIn.setAttribute("aria-invalid", "true") : nameIn.removeAttribute("aria-invalid");
+      nameErr.hidden = !err;
+      nameErr.textContent = err ?? "";
+    }
     const foot = el.querySelector(".wiz-foot .grow");
     if (foot) foot.innerHTML = footSummary().s;
     const next = el.querySelector("#next");
@@ -1723,8 +1760,37 @@ export async function page(el, params, { session, navigate }) {
     }
   }
 
+  let saving = false;
+  /** Create / Save: off while the request runs, so a second click cannot send it twice. */
   async function saveSource() {
-    if (isInbox()) return saveInbox();
+    if (saving) return;
+    saving = true; // also while the question below is open
+    const btn = el.querySelector("#save");
+    const label = btn?.innerHTML;
+    if (unreadable()) {
+      const ok = await modal({
+        title: editing ? t("Save {name} anyway?", { name: st.name }) : t("Create {name} anyway?", { name: st.name }),
+        body: h`<p style="margin:0">${t("Arca could not read {path}: {error}", { path: sourcePath(), error: st.preview.error })}</p><p class="muted" style="margin:8px 0 0">${t("Backups of it will fail until it can be read.")}</p>`,
+        actions: [{ label: editing ? t("Save anyway") : t("Create anyway"), kind: "primary", value: true }],
+      });
+      if (!ok) return void (saving = false);
+    }
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = h`${icon("loader-circle", "spin")}${editing ? t("Saving…") : t("Creating…")}`.s;
+    }
+    try {
+      await (isInbox() ? saveInbox() : saveFolder());
+    } finally {
+      saving = false;
+      if (btn && !finished && el.contains(btn)) {
+        btn.innerHTML = label;
+        btn.disabled = !canGo(last());
+      }
+    }
+  }
+
+  async function saveFolder() {
     const body = {
       name: st.name,
       path: sourcePath(),
