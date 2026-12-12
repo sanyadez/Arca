@@ -786,6 +786,41 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect({ ...open, redrawnAfterClose: !after }).toEqual({ panel: true, trigger: true, redrawnAfterClose: true });
   }, 60_000);
 
+  test("Wizard › What: a typed pattern is added on leaving the field, a tree click or Next, never lost", async () => {
+    await browser.viewport(1440, 900);
+    await browser.go("sources/documents-with-a-rather-long-name/edit");
+    const w = (ms: number) => Bun.sleep(ms);
+    await browser.eval(`document.querySelector("[data-go='1']").click()`);
+    await w(800);
+    const box = async (sel: string) => JSON.parse(await browser.eval(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`));
+    const typeIn = async (text: string) => {
+      const b = await box("#f-pattern");
+      await browser.click(b.x, b.y);
+      await browser.send("Input.insertText", { text });
+      await w(100);
+    };
+    const chips = () => browser.eval(`[...document.querySelectorAll("#excl-card .tag")].map((e) => e.textContent.trim())`);
+    // typed, then a real click on a folder's checkbox: the pattern is added and the checkbox still toggles
+    await typeIn("*.bak");
+    const dir = await browser.eval(`document.querySelector("input[data-dir]")?.dataset.dir`);
+    expect(dir).toBeTruthy();
+    const c = await box(`input[data-dir="${dir}"]`);
+    await browser.click(c.x, c.y);
+    await w(300);
+    expect(await chips()).toContain("*.bak");
+    expect(await browser.eval(`document.querySelector('input[data-dir="${dir}"]').checked`)).toBe(false);
+    // typed, then Next: on the next step, and back on What the pattern is there
+    await typeIn("*.old");
+    const n = await box("#next");
+    await browser.click(n.x, n.y);
+    await w(500);
+    expect(await browser.eval(`!!document.querySelector("#f-pattern")`)).toBe(false);
+    await browser.eval(`document.querySelector("[data-go='1']").click()`);
+    await w(500);
+    expect(await chips()).toEqual(expect.arrayContaining(["*.bak", "*.old"]));
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
+
   test("a wrong or empty time keeps Next and Save off", async () => {
     await browser.viewport(1440, 900);
     await browser.go("sources/documents-with-a-rather-long-name/edit");

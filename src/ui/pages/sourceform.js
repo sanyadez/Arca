@@ -334,7 +334,59 @@ export async function page(el, params, { session, navigate }) {
 
   // ── rendering ──
 
+  /** Excludes: the patterns, the field to add one and the presets (drawn again on its own when a typed pattern is added). */
+  function excludesCard() {
+    return h`<div class="card pad stack" id="excl-card">
+        <div style="display:flex;justify-content:space-between"><h3 style="margin:0">${t("Excludes")}</h3><span class="mono small muted">${tn("{n} pattern", "{n} patterns", st.exclude.length)}</span></div>
+        <div class="chips-row">${st.exclude.map((x) => h`<span class="tag">${x}<button type="button" class="x" data-unex="${x}" aria-label="${t("Remove {pattern}", { pattern: x })}">${icon("x")}</button></span>`)}</div>
+        <div style="display:flex;gap:8px"><input class="input mono" id="f-pattern" placeholder="${t("cache/ or *.tmp")}" value="${st.patternDraft ?? ""}" /><button class="btn secondary" id="add-pattern">${icon("plus")}${t("Add pattern")}</button></div>
+        <p class="muted small" style="margin:0">${ht("Patterns are relative to the source folder. {dir} matches folders anywhere, {path} only that one, {star} matches any name.", { dir: h`<span class="mono">name/</span>`, path: h`<span class="mono">/path/</span>`, star: h`<span class="mono">*</span>` })}</p>
+        <div style="border-top:1px solid var(--border);padding-top:14px"><b>${t("Presets")}</b><div class="muted small">${t("Add the usual patterns for common clutter.")}</div>
+          <div class="grid" style="grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">${Object.entries(PRESETS).map(([k, v]) => {
+            const on = v.patterns.every((x) => st.exclude.includes(x));
+            return h`<button type="button" class="btn secondary preset ${on ? "on" : ""}" data-preset="${k}">${icon(on ? "check" : v.icon)}${v.label}</button>`;
+          })}</div></div>
+      </div>`;
+  }
+
+  /** A typed pattern goes into Excludes: on Add, Enter, leaving the field, Next or any redraw. */
+  function commitPattern() {
+    const v = (st.patternDraft ?? "").trim();
+    st.patternDraft = "";
+    if (!v || st.exclude.includes(v)) return false;
+    st.exclude.push(v);
+    return true;
+  }
+
+  function bindExcludes() {
+    const $ = (s) => el.querySelector(s);
+    el.querySelectorAll("[data-unex]").forEach((b) => (b.onclick = () => ((st.exclude = st.exclude.filter((x) => x !== b.dataset.unex)), draw())));
+    const addPattern = () => {
+      st.patternDraft = $("#f-pattern").value;
+      draw();
+      $("#f-pattern")?.focus();
+    };
+    $("#add-pattern")?.addEventListener("click", addPattern);
+    $("#f-pattern")?.addEventListener("keydown", (e) => e.key === "Enter" && addPattern());
+    $("#f-pattern")?.addEventListener("input", (e) => (st.patternDraft = e.target.value));
+    // Leaving the field adds it too; only this card is drawn again, so the click that moved focus
+    // (a tree checkbox, Next) still lands where it was aimed.
+    $("#f-pattern")?.addEventListener("change", () => {
+      const card = $("#excl-card");
+      if (!commitPattern() || !card) return;
+      card.outerHTML = String(excludesCard());
+      bindExcludes();
+    });
+    el.querySelectorAll("[data-preset]").forEach((b) => (b.onclick = () => {
+      const pats = PRESETS[b.dataset.preset].patterns;
+      const on = pats.every((x) => st.exclude.includes(x));
+      st.exclude = on ? st.exclude.filter((x) => !pats.includes(x)) : [...new Set([...st.exclude, ...pats])];
+      draw();
+    }));
+  }
+
   function draw() {
+    commitPattern(); // a pattern typed but not added is kept on any step change or tree click
     st.timeBad = false; // the time field is drawn again with the last good time
     el.innerHTML = h`<div class="wiz-root" data-wiz="${wizId}">
       <div class="crumbs"><a href="#/sources">${t("Sources")}</a>${icon("chevron-right")}${editing ? h`<a href="#/sources/${encodeURIComponent(editing)}">${editing}</a>${icon("chevron-right")}<span class="cur">${t("Edit")}</span>` : h`<span class="cur">${t("New source")}</span>`}</div>
@@ -1250,17 +1302,7 @@ export async function page(el, params, { session, navigate }) {
             <tbody>${rootRow(p, top)}${top.map((d) => dirRow(d, p, 0))}</tbody></table></div>
             <div class="list-row" style="border-top:1px solid var(--border)">${icon("info")}<span class="muted small">${t("Unchecking a folder adds it to Excludes. Files directly in the root are always included.")}</span></div>`}
       </div>
-      <div class="card pad stack">
-        <div style="display:flex;justify-content:space-between"><h3 style="margin:0">${t("Excludes")}</h3><span class="mono small muted">${tn("{n} pattern", "{n} patterns", st.exclude.length)}</span></div>
-        <div class="chips-row">${st.exclude.map((x) => h`<span class="tag">${x}<button type="button" class="x" data-unex="${x}" aria-label="${t("Remove {pattern}", { pattern: x })}">${icon("x")}</button></span>`)}</div>
-        <div style="display:flex;gap:8px"><input class="input mono" id="f-pattern" placeholder="${t("cache/ or *.tmp")}" /><button class="btn secondary" id="add-pattern">${icon("plus")}${t("Add pattern")}</button></div>
-        <p class="muted small" style="margin:0">${ht("Patterns are relative to the source folder. {dir} matches folders anywhere, {path} only that one, {star} matches any name.", { dir: h`<span class="mono">name/</span>`, path: h`<span class="mono">/path/</span>`, star: h`<span class="mono">*</span>` })}</p>
-        <div style="border-top:1px solid var(--border);padding-top:14px"><b>${t("Presets")}</b><div class="muted small">${t("Add the usual patterns for common clutter.")}</div>
-          <div class="grid" style="grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">${Object.entries(PRESETS).map(([k, v]) => {
-            const on = v.patterns.every((x) => st.exclude.includes(x));
-            return h`<button type="button" class="btn secondary preset ${on ? "on" : ""}" data-preset="${k}">${icon(on ? "check" : v.icon)}${v.label}</button>`;
-          })}</div></div>
-      </div></div>
+      ${excludesCard()}      </div></div>
       <div style="margin-top:20px">${hooksSection()}</div>`;
   }
 
@@ -1591,20 +1633,7 @@ export async function page(el, params, { session, navigate }) {
         el.querySelector(`input[data-dir="${CSS.escape(c.dataset.dir)}"]`)?.focus();
       };
     });
-    el.querySelectorAll("[data-unex]").forEach((b) => (b.onclick = () => ((st.exclude = st.exclude.filter((x) => x !== b.dataset.unex)), draw())));
-    const addPattern = () => {
-      const v = $("#f-pattern").value.trim();
-      if (v && !st.exclude.includes(v)) st.exclude.push(v);
-      draw();
-    };
-    $("#add-pattern")?.addEventListener("click", addPattern);
-    $("#f-pattern")?.addEventListener("keydown", (e) => e.key === "Enter" && addPattern());
-    el.querySelectorAll("[data-preset]").forEach((b) => (b.onclick = () => {
-      const pats = PRESETS[b.dataset.preset].patterns;
-      const on = pats.every((x) => st.exclude.includes(x));
-      st.exclude = on ? st.exclude.filter((x) => !pats.includes(x)) : [...new Set([...st.exclude, ...pats])];
-      draw();
-    }));
+    bindExcludes();
     // When
     el.querySelectorAll("[data-sched]").forEach((b) => (b.onchange = () => {
       if (b.dataset.sched === "custom") st.cron = schedule() || st.cron;
