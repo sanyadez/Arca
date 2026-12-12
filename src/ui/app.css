@@ -1261,3 +1261,13 @@ div.rt-list.show-phone:not(.card) { margin-top: 16px; border: 1px solid var(--bo
 .after-row .stage-ic { flex: none; }
 .counters .grp.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 767px) { .counters .grp.four { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; } }
+/* Repositories: card numbers, and the compact phone card and history */
+.big-v { font-size: 22px; margin-top: 2px; overflow-wrap: anywhere; }
+.ph-hist { gap: 12px; }
+.ph-hist .right { text-align: right; }
+@media (max-width: 767px) {
+  .big-v { font-size: 17px; }
+  .ph-lastcheck.show-phone { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-top: 1px solid var(--border); padding-top: 12px; font-size: var(--text-sm); }
+  .ph-grow { flex: 1; justify-content: center; }
+}
+.ph-hist .badge { min-width: 76px; }

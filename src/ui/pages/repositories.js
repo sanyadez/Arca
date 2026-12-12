@@ -40,7 +40,8 @@ export async function page(el, _params, { session, navigate }) {
       ${repos.length ? h`<div class="grid repo-grid">${repos.map((r) => repoCard(r))}${isAdmin ? h`<button type="button" class="card add-card" id="add2">${icon("plus")}<div class="grow" style="text-align:left"><b style="font-weight:500">${t("Add repository")}</b><div class="muted small">${t("Local folder, SFTP server or S3 bucket · an off-site copy protects from fire and theft")}</div></div>${icon("chevron-right")}</button>` : ""}</div>${repos.filter((r) => r.integrity && (r.integrity.errors || r.integrity.warnings)).map(checkResult)}` : h`<div class="card pad"><div class="notice info">${icon("info")}<div>${t("No repository yet. A repository is where encrypted backups live: a local disk, an SFTP server or an S3 bucket.")}</div></div></div>`}
       <div class="card" style="margin-top:24px">
         <div class="card-head"><div>${t("Maintenance history")}<div class="muted small" style="font-weight:400">${t("Latest checks, prunes and restore tests")}</div></div><a class="btn ghost" href="#/runs?kind=check">${icon("activity")}${t("View all runs")}</a></div>
-        ${history.length ? h`<div class="table-wrap"><table class="t"><thead><tr><th>${t("Status")}</th><th>${t("Operation")}</th><th>${t("Repository")}</th><th class="hide-phone">${t("Summary")}</th><th>${t("When · trigger")}</th><th class="right">${t("Duration")}</th></tr></thead>
+        ${history.length ? h`<div class="show-phone">${history.map((r) => h`<a class="list-row ph-hist" href="#/runs/${r.id}">${badge(r.status)}<span class="grow">${r.kind === "check" ? t("Check") : r.kind === "prune" ? t("Prune") : t("Restore test")} <span class="mono small muted">${r.repo}</span></span><span class="mono small muted right">${rel(r.started)}<br>${duration(runDuration(r))}</span></a>`)}</div>
+          <div class="table-wrap hide-phone"><table class="t"><thead><tr><th>${t("Status")}</th><th>${t("Operation")}</th><th>${t("Repository")}</th><th class="hide-phone">${t("Summary")}</th><th>${t("When · trigger")}</th><th class="right">${t("Duration")}</th></tr></thead>
           <tbody>${history.map((r) => h`<tr class="click" data-run="${r.id}"><td>${badge(r.status)}</td><td class="nowrap">${r.kind === "check" ? h`${t("Check")}${checkModeOf(r.summary) ? h` <span class="muted small">· ${checkModeOf(r.summary)}</span>` : ""}` : r.kind === "prune" ? t("Prune") : t("Restore test")}</td><td class="mono">${r.repo}</td>
             <td class="hide-phone muted wrap-any">${r.summary ?? ""}</td><td class="mono small nowrap">${when(r.started)} · ${r.trigger === "schedule" ? t("schedule") : r.trigger.split(":")[0]}</td><td class="num">${duration(runDuration(r))}</td></tr>`)}</tbody></table></div>`
           : h`<div class="empty-ok">${icon("info")}${t("No checks or prunes yet.")}</div>`}
@@ -127,7 +128,9 @@ export async function page(el, _params, { session, navigate }) {
         ${big(t("Stored"), st ? bytes(st.stored) : "—")}${big(t("Logical"), st ? bytes(st.protected) : "—", "hide-phone")}${big(t("Dedup"), st?.dedup ? `${st.dedup}×` : "—")}
         ${big(t("Snapshots"), st ? num(st.snapshots) : "—")}${big(t("Sources"), num(sources), "hide-phone")}${big(t("Packs"), st ? num(st.packs) : "—", "hide-phone")}
       </div>
-      <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;flex-direction:column;gap:8px;font-size:var(--text-sm)">
+      <div class="show-phone ph-lastcheck"><span class="muted">${t("Last check")}</span><span style="flex:1"></span>${r.lastCheck ? h`${badge(r.lastCheck.status)}<span class="mono small">${rel(r.lastCheck.finished)}</span>` : h`<span class="muted small">${t("never ran")}</span>`}
+        ${paused ? h`<div class="warn-text small" style="flex-basis:100%;display:flex;gap:4px;align-items:center">${icon("pause")}${r.damage ? t("Prune is paused until a clean Read all check") : t("Prune is paused until a clean check")}</div>` : ""}</div>
+      <div class="hide-phone" style="border-top:1px solid var(--border);padding-top:14px;display:flex;flex-direction:column;gap:8px;font-size:var(--text-sm)">
         <div class="rrow">${icon("shield")}<b class="rl">${t("Check")}</b><span class="mono small">${cronText(r.schedules?.check)}</span>${r.schedules?.check ? h`<span class="muted small">· ${checkMode(r.schedules.checkReadData)}</span>` : ""}
           ${r.lastCheck ? h`<span class="muted small">· ${ht("last {when}", { when: when(r.lastCheck.finished) })}</span> ${badge(r.lastCheck.status)}` : h`<span class="muted small">· ${t("never ran")}</span>`}</div>
         <div class="rrow">${icon("scissors")}<b class="rl">${t("Prune")}</b><span class="mono small">${cronText(r.schedules?.prune)}</span>${r.schedules?.nextPrune && !paused ? h`<span class="muted small">· ${t("next {when}", { when: rel(r.schedules.nextPrune) })}</span>` : ""}
@@ -136,9 +139,9 @@ export async function page(el, _params, { session, navigate }) {
       </div>
       ${restoreTestFailed(r)}
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <button class="btn secondary" data-check="${r.name}" ${can(session, "backup") ? "" : "disabled"}>${icon("shield-check")}${t("Check now")}${icon("chevron-down")}</button>
-        <button class="btn secondary ${paused ? "paused" : ""}" data-prune="${r.name}" ${isAdmin && !paused ? "" : "disabled"} title="${paused ? (r.damage ? t("Prune is paused until a clean Read all check") : t("Prune is paused until a clean check")) : ""}">${icon("scissors")}${t("Prune now")}</button>${isAdmin ? "" : adminTag()}
-        <span style="flex:1"></span><button class="btn secondary icon" data-more="${r.name}" aria-label="${t("More")}">${icon("ellipsis")}</button>
+        <button class="btn secondary ph-grow" data-check="${r.name}" ${can(session, "backup") ? "" : "disabled"}>${icon("shield-check")}${t("Check now")}${icon("chevron-down")}</button>
+        <button class="btn secondary hide-phone ${paused ? "paused" : ""}" data-prune="${r.name}" ${isAdmin && !paused ? "" : "disabled"} title="${paused ? (r.damage ? t("Prune is paused until a clean Read all check") : t("Prune is paused until a clean check")) : ""}">${icon("scissors")}${t("Prune now")}</button>${isAdmin ? "" : adminTag()}
+        <span class="hide-phone" style="flex:1"></span><button class="btn secondary icon" data-more="${r.name}" aria-label="${t("More")}">${icon("ellipsis")}</button>
       </div>
     </div>`;
   }
@@ -335,7 +338,7 @@ export async function page(el, _params, { session, navigate }) {
     return true;
   }
 
-  const big = (l, v, cls = "") => h`<div class="${cls}"><div class="muted small">${l}</div><div class="mono" style="font-size:22px;margin-top:2px">${v}</div></div>`;
+  const big = (l, v, cls = "") => h`<div class="${cls}"><div class="muted small">${l}</div><div class="mono big-v">${v}</div></div>`;
 
   function checkMenu(anchor, name) {
     const st = data.repos.find((r) => r.name === name)?.stats;
@@ -380,7 +383,10 @@ export async function page(el, _params, { session, navigate }) {
     const r = data.repos.find((x) => x.name === name);
     const s3 = /^s3(\+https?)?:\/\//.test(r.url);
     const adm = (item) => [isAdmin ? item : { ...item, onClick: undefined, disabled: true, disabledTag: "admin" }];
+    const paused = !!r.integrity?.prunePaused || !!r.prunePause;
     menu(anchor, [
+      // On a phone the card has room for Check now only: Prune now moves here.
+      ...(matchMedia("(max-width: 767px)").matches ? adm({ label: t("Prune now"), icon: "scissors", disabled: paused, onClick: () => pruneDialog(name) }) : []),
       ...adm({ label: t("Test restore now"), icon: "archive-restore", onClick: () => startRestoreTest(name).then((x) => x && navigate(`runs/${x.runId}`)) }),
       { label: t("Restore test settings…"), icon: "sliders-horizontal", disabled: !isAdmin, disabledTag: isAdmin ? undefined : "admin", onClick: () => rtSettings(name) },
       ...(s3 && isAdmin ? [{ label: t("Set soft limit…"), icon: "gauge", onClick: () => softLimitDialog(r) }] : []),
