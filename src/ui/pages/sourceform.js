@@ -828,7 +828,7 @@ export async function page(el, params, { session, navigate }) {
       return h`${ht("{size} in {files}", { size: h`<span class="mono">~${bytes(p.size - ex)}</span>`, files: tn("{n} file", "{n} files", p.files) })}${ex ? h` · <span class="muted">${t("{size} excluded", { size: bytes(ex) })}</span>` : ""}`;
     }
     if (st.step === 2 && st.timeBad && (st.schedMode === "daily" || st.schedMode === "weekly")) return h`<span style="color:var(--danger)">${t("Set a time as HH:MM to continue")}</span>`;
-    if (st.step === 2 && cronError()) return h`<span style="color:var(--danger)">${t("This cron is not valid: {error}", { error: cronError() })}</span>`;
+    if (st.step === 2 && cronError()) return h`<span style="color:var(--danger)">${t("This cron is not valid")}</span>`;
     if (st.step === 2 && cronError() === "") return h`<span class="muted">${t("Checking the schedule…")}</span>`;
     if (st.step === 2) return h`${t("{schedule} to {repo}", { schedule: cronText(schedule()), repo: st.repo })}`;
     if (st.step === 3) return h`${t("{rules} · this source only", { rules: Object.keys(st.retention).length ? t("Retention") : t("Keep everything") })}`;

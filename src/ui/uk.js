@@ -1160,7 +1160,7 @@ export const UK = {
   "Checking the schedule…": "Перевіряємо розклад…",
   "not a valid schedule": "розклад неправильний",
   "Name: lowercase letters, digits, - and _, starting with a letter or digit, up to 63 characters": "Назва: малі латинські літери, цифри, - і _, на початку літера чи цифра, до 63 символів",
-  "This cron is not valid: {error}": "Цей cron неправильний: {error}",
+  "This cron is not valid": "Цей cron неправильний",
   "Arca could not read this folder: {error}": "Arca не змогла прочитати цю теку: {error}",
   "Backups of it will fail until it can be read. Check the path on What.": "Її бекапи не вдаватимуться, доки її не вдасться прочитати. Перевірте шлях на кроці «Що».",
   "Save {name} anyway?": "Однаково зберегти {name}?",
