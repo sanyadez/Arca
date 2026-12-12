@@ -228,12 +228,12 @@ const formOf = (st) => ({ name: st.name ?? "", timeZone: st.timeZone ?? st.timeZ
 function heartbeatCard(hb, form) {
   return h`<div class="card">
     <div class="card-head"><span style="display:flex;gap:8px;align-items:center">${icon("activity")}${t("Heartbeat")}</span>${hb ? "" : h`<span class="badge never">${t("Off")}</span>`}</div>
-    <div class="muted small" style="padding:0 24px 16px">${t("A dead server cannot send an alert. Arca calls this address while its scheduler works; when the calls stop, the service behind it (Healthchecks.io, an Uptime Kuma push monitor) tells you.")}</div>
+    <div class="set-row muted small" style="display:block">${t("A dead server cannot send an alert. Arca calls this address while its scheduler works; when the calls stop, the service behind it (Healthchecks.io, an Uptime Kuma push monitor) tells you.")}</div>
     ${row(h`${t("Address")}<span class="tag edited" data-edited="hbUrl" hidden>${t("Edited")}</span>`, t("Called with GET. Kept like a password: never shown again"), h`<input class="input mono" id="hb-url" spellcheck="false" autocomplete="off" aria-label="${t("Heartbeat address")}" aria-describedby="hb-err" placeholder="${hb ? (hb.address ?? t("the file with the address cannot be read")) : "https://hc-ping.com/…"}"><div class="err-text" id="hb-err" role="alert" hidden></div>
       ${hb ? h`<div class="hint">${t("Saved. Type to replace.")}</div><label class="check small" style="margin-top:8px"><input type="checkbox" id="hb-off"> ${t("Turn off (remove the saved address)")}</label>` : ""}`)}
     ${row(h`${t("Interval")}<span class="tag edited" data-edited="hbEvery" hidden>${t("Edited")}</span>`, t("Set the same period in the service, with some grace"), h`<select class="input" id="hb-every" aria-label="${t("Heartbeat interval")}">${[...new Set([1, 5, 10, 15, 30, 60, form.hbEvery])].sort((a, b) => a - b).map((n) => h`<option value="${n}" ${n === form.hbEvery ? raw("selected") : ""}>${n === 60 ? t("Every hour") : n === 1 ? t("Every minute") : tn("Every {n} minutes", "Every {n} minutes", n)}</option>`)}</select>`)}
     ${row(h`${t("Condition")}<span class="tag edited" data-edited="hbHealthy" hidden>${t("Edited")}</span>`, t("The service then also tells you when a backup keeps failing"), h`<label class="switch"><input type="checkbox" id="hb-healthy" ${form.hbHealthy ? raw("checked") : ""}>${t("Only while no source is failing")}</label>`)}
-    <div class="set-row"><div id="hb-state" class="small" role="status">${hb ? beatLine(hb.last, hb) : ""}</div><div><button type="button" class="btn secondary" id="hb-test">${icon("send")}${t("Test")}</button></div></div>
+    <div class="set-row"><div id="hb-state" class="small" role="status">${hb ? beatLine(hb.last, hb) : ""}</div><div><button type="button" class="btn secondary" id="hb-test">${icon("send")}${t("Send test")}</button></div></div>
   </div>`;
 }
 

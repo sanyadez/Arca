@@ -904,6 +904,7 @@ table.t tr.click:focus-visible td { background: var(--surface-2); }
 @media (max-width: 767px) {
   /* a phone has no room for two columns: the label goes above its value */
   .set-row { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 14px 16px; }
+  #hb-state:empty { display: none; }
   .seg.wide button { height: 44px; }
   .sel { height: 44px; }
 }
