@@ -135,7 +135,7 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
     "read",
     async (s, _p, r, w, u) => {
       const q = (k: string) => u.searchParams.get(k) || undefined;
-      return s.searchFiles(q("q") ?? "", { repo: q("repo"), source: q("source"), snapshot: q("snapshot"), owner: ownerFilter(w), limit: Number(q("limit") ?? 200) }, r.signal);
+      return s.searchFiles(q("q") ?? "", { repo: q("repo"), source: q("source"), snapshot: q("snapshot"), host: q("host"), tag: q("tag"), since: Number(q("since") ?? 0) || undefined, owner: ownerFilter(w), limit: Number(q("limit") ?? 200) }, r.signal);
     },
   ],
   ["GET", "/api/repos/:name/snapshots/:id", "read", async (s, p) => s.snapshotInfo(p.name!, p.id!)],

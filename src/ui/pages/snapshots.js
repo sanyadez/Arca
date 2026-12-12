@@ -89,6 +89,8 @@ export async function page(el, _params, { session, navigate }) {
         days = DAY_PAGE;
         phoneChips(); // the lists stay: redrawing them would take the focus from the one just used
         draw();
+        const q = el.querySelector("#find").value.trim();
+        if (q.length >= 2) search(q); // the results follow the filters
       };
     let timer;
     el.querySelector("#find").addEventListener("input", (e) => {
@@ -137,10 +139,15 @@ export async function page(el, _params, { session, navigate }) {
     const p = new URLSearchParams({ q });
     if (f.source) p.set("source", f.source);
     if (f.repo) p.set("repo", f.repo);
+    // the same snapshots the list shows: host, tag and date range apply too
+    if (f.host) p.set("host", f.host);
+    if (f.tag) p.set("tag", f.tag);
+    if (f.range) p.set("since", String(Date.now() - Number(f.range) * 86400_000));
     try {
       const r = await api(`/api/search?${p}`, { signal: searchCtl.signal });
       box.innerHTML = h`<div class="card hits" style="margin-bottom:16px">
         <div class="card-head"><span>${t("Files matching “{q}”", { q })}</span><span class="muted small" style="font-weight:400">${t("{count} found · newest first", { count: `${num(r.hits.length)}${r.truncated ? "+" : ""}` })}</span></div>
+        ${f.status ? h`<div class="list-row muted small">${icon("info")}<span>${t("The Status filter does not apply to this search.")}</span></div>` : ""}
         ${r.hits.length ? r.hits.map((x) => h`<a class="list-row" href="#/snapshots/${x.repo}/${x.snapshot}?path=${encodeURIComponent(parentOf(x.path))}">
             ${icon(x.type === "dir" ? "folder" : "file")}<span class="grow mono small">${x.path}</span>
             <span class="muted small hide-phone">${x.source} · ${x.snapshot.slice(0, 8)} · ${stamp(Date.parse(x.time))}${x.alsoIn ? ` · ${t("also in {n} older", { n: x.alsoIn })}` : ""}</span>

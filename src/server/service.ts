@@ -819,7 +819,7 @@ export class Service {
     return { snapshot: id, path, total: tree.nodes.length, offset, items, comparedWith, ...(removed ? { removed: offset ? [] : removed } : {}) };
   }
 
-  async searchFiles(q: string, f: { repo?: string; source?: string; snapshot?: string; owner?: string; limit?: number }, signal?: AbortSignal) {
+  async searchFiles(q: string, f: { repo?: string; source?: string; snapshot?: string; owner?: string; host?: string; tag?: string; since?: number; limit?: number }, signal?: AbortSignal) {
     if (q.trim().length < 2) throw new HttpError(400, "Type at least 2 characters to search");
     const names = f.repo ? [f.repo] : Object.keys(this.cfg.repos);
     const hits: (Awaited<ReturnType<typeof searchSnapshots>>["hits"][number] & { repo: string })[] = [];
@@ -827,7 +827,15 @@ export class Service {
     for (const name of names) {
       const repo = await this.repo(name);
       let snaps = await repo.listSnapshots();
-      snaps = snaps.filter((x) => (!f.source || x.snapshot.source === f.source) && (!f.owner || x.snapshot.owner === f.owner) && (!f.snapshot || x.id.startsWith(f.snapshot)));
+      snaps = snaps.filter(
+        (x) =>
+          (!f.source || x.snapshot.source === f.source) &&
+          (!f.owner || x.snapshot.owner === f.owner) &&
+          (!f.snapshot || x.id.startsWith(f.snapshot)) &&
+          (!f.host || x.snapshot.host === f.host) &&
+          (!f.tag || (x.snapshot.tags ?? []).includes(f.tag)) &&
+          (!f.since || Date.parse(x.snapshot.time) >= f.since),
+      );
       const r = await searchSnapshots(repo, snaps, q.trim(), (f.limit ?? 200) - hits.length, signal);
       hits.push(...r.hits.map((h) => ({ ...h, repo: name })));
       if (r.truncated || hits.length >= (f.limit ?? 200)) {

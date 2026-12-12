@@ -204,6 +204,12 @@ describe("snapshots, browser, search, restore", () => {
     const found = await j(await req("GET", "/api/search?q=brand-new", { token: READER }));
     expect(found.hits.map((h: any) => h.path)).toEqual(["docs/brand-new.txt"]);
     expect((await req("GET", "/api/search?q=x", { token: READER })).status).toBe(400);
+    // the Snapshots filters apply to the search too: host, tag, date range
+    const count = async (qs: string) => (await j(await req("GET", `/api/search?q=brand-new&${qs}`, { token: READER }))).hits.length;
+    expect(await count("host=no-such-host")).toBe(0);
+    expect(await count("tag=no-such-tag")).toBe(0);
+    expect(await count(`since=${Date.now() + 60_000}`)).toBe(0);
+    expect(await count(`since=${Date.now() - 3600_000}`)).toBe(1);
 
     const r = await j(
       await req("POST", `/api/repos/main/snapshots/${latest.id}/restore?wait=1`, {
