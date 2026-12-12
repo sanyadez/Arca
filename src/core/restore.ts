@@ -1,5 +1,5 @@
 /** Restore a snapshot (or part of it) into a new directory. Never writes over existing files. */
-import { chmod, lchown, lutimes, mkdir, open, readdir, stat, symlink, utimes } from "node:fs/promises";
+import { chmod, lchown, lstat, lutimes, mkdir, open, readdir, stat, symlink, utimes } from "node:fs/promises";
 import { join, posix, resolve } from "node:path";
 import type { Repository } from "./repo";
 import { type TreeNode, checkName, findNode, loadTree, splitPath } from "./tree";
@@ -33,7 +33,8 @@ export interface RestoreResult {
 
 export async function restore(repo: Repository, rootTree: string, target: string, o: RestoreOptions = {}): Promise<RestoreResult> {
   target = resolve(target);
-  const s = await stat(target).catch(() => null);
+  const s = await lstat(target).catch(() => null);
+  if (s?.isSymbolicLink()) throw new Error(`Target is a symbolic link: ${target}`);
   if (s && !s.isDirectory()) throw new Error(`Target exists and is not a directory: ${target}`);
   if (s && (await readdir(target)).length > 0) throw new Error(`Target directory is not empty: ${target}`);
   await mkdir(target, { recursive: true });
@@ -47,6 +48,8 @@ export async function restore(repo: Repository, rootTree: string, target: string
       await lutimes(abs, n.mtime / 1000, n.mtime / 1000).catch(() => {});
       return;
     }
+    // chmod and utimes follow links: never through one (a hostile tree can name a link and a file alike).
+    if ((await lstat(abs)).isSymbolicLink()) throw new Error("refusing to set the mode through a symbolic link");
     await chmod(abs, n.mode);
     await utimes(abs, n.mtime / 1000, n.mtime / 1000);
   };
@@ -91,6 +94,8 @@ export async function restore(repo: Repository, rootTree: string, target: string
         await writeFile(abs, n, rel);
       } else if (n.type === "symlink") {
         await symlink(n.target!, abs);
+      } else {
+        throw new Error(`unknown node type ${JSON.stringify(n.type)}`);
       }
       await meta(abs, n);
     } catch (e: any) {

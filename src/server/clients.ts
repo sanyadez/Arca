@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import type { Backend } from "../backends";
 import { NotFoundError } from "../backends/types";
 import type { FolderSummary } from "../core/source";
+import type { Repository } from "../core/repo";
 import { parseClientUrl } from "../sources";
 import { repoBackend, repoPassword, type Config } from "./config";
 import { HttpError, type JobControl } from "./service";
@@ -84,6 +85,10 @@ interface PendingRequest {
 interface Pending {
   client: string;
   job: ClientJob;
+  /** Opens what the client writes, to check it before it is stored. */
+  repo?: Repository;
+  /** Locks this job wrote: the only ones it may delete. */
+  locks: Set<string>;
   ctl: JobControl;
   picked: boolean;
   last: number;
@@ -108,6 +113,8 @@ type Meta = { at: number; version?: string; host?: string };
 /** Storage files a client may write: the name is the sha256 of the contents. */
 const CONTENT_FILE = /^(?:data\/[0-9a-f]{2}\/|index\/|snapshots\/)([0-9a-f]{64})$/;
 const LOCK_FILE = /^locks\/[0-9a-f]{32}$/;
+/** How far a client's clock may be from the server's for a lock or a snapshot time. */
+const SKEW_MS = 15 * 60 * 1000;
 const READABLE = /^(?:config|keys\/[0-9a-f]{64}|data\/[0-9a-f]{2}\/[0-9a-f]{64}|index\/[0-9a-f]{64}|snapshots\/[0-9a-f]{64}|locks\/[0-9a-f]{32})$/;
 const LISTABLE = new Set(["keys", "data", "index", "snapshots", "locks"]);
 
@@ -245,7 +252,7 @@ export class ClientHub {
   // ── jobs, server side ──
 
   /** Run a backup on the client; resolves with its result. Fails at once if the client is offline. */
-  async backup(sourceName: string, job: Omit<ClientJob, "password" | "ranged" | "path"> & { url: string }, ctl: JobControl): Promise<ClientBackupResult> {
+  async backup(sourceName: string, job: Omit<ClientJob, "password" | "ranged" | "path"> & { url: string }, ctl: JobControl, repo?: Repository): Promise<ClientBackupResult> {
     const { client, path } = parseClientUrl(job.url);
     if (!this.names().includes(client)) throw new Error(`Unknown client "${client}": add it with arca client add ${client}`);
     const st = this.state(client);
@@ -267,7 +274,7 @@ export class ClientHub {
     };
     ctl.log("client", `Waiting for client ${client} to pick up the job`);
     return new Promise<ClientBackupResult>((resolve, reject) => {
-      const p: Pending = { client, job: full, ctl, picked: false, last: Date.now(), resolve, reject };
+      const p: Pending = { client, job: full, repo, locks: new Set(), ctl, picked: false, last: Date.now(), resolve, reject };
       const q = this.queued.get(client) ?? [];
       q.push(p);
       this.queued.set(client, q);
@@ -429,25 +436,48 @@ export class ClientHub {
     if (req.method === "PUT") {
       const data = new Uint8Array(await req.arrayBuffer());
       if (LOCK_FILE.test(path)) {
+        // The client has the key: a lock it writes must be a shared one, dated now, or it could hold the repository forever.
+        const l = this.opened<{ time?: string; exclusive?: boolean }>(job, data, path);
+        if (l.exclusive || !(Math.abs(Date.parse(l.time ?? "") - Date.now()) < SKEW_MS)) throw new HttpError(403, `A client may only write a shared lock dated now (${path})`);
         await b.put(path, data);
+        job.locks.add(path);
         return Response.json({ ok: true });
       }
       const m = CONTENT_FILE.exec(path);
       if (!m) throw new HttpError(403, `Not allowed to write ${path}`);
       if (createHash("sha256").update(data).digest("hex") !== m[1]) throw new HttpError(400, `Contents of ${path} do not match its name`);
       // Same name means same contents: a repeated upload (a retry) is fine and changes nothing.
-      if (!(await b.exists(path))) await b.put(path, data);
+      if (await b.exists(path)) return Response.json({ ok: true });
+      if (path.startsWith("snapshots/")) {
+        // Only a snapshot of its own source, not from the future: otherwise retention of another source could keep a
+        // forged snapshot and forget the real ones.
+        const s = this.opened<{ source?: string; time?: string }>(job, data, path);
+        if (s.source !== job.job.source) throw new HttpError(403, `A snapshot of ${job.job.source} cannot be of source ${JSON.stringify(s.source)}`);
+        if (!(Date.parse(s.time ?? "") < Date.now() + SKEW_MS)) throw new HttpError(403, `The snapshot's time ${JSON.stringify(s.time)} is not now`);
+      }
+      await b.put(path, data);
       return Response.json({ ok: true });
     }
 
     if (req.method === "DELETE") {
       if (!LOCK_FILE.test(path)) throw new HttpError(403, `Not allowed to delete ${path}`);
+      if (!job.locks.has(path)) throw new HttpError(403, `Only a lock this job wrote can be deleted (${path})`);
       await b.delete(path).catch((e) => {
         if (!(e instanceof NotFoundError)) throw e;
       });
       return Response.json({ ok: true });
     }
     throw new HttpError(405, "Method not allowed");
+  }
+
+  /** Decrypt what the client sends; without the repository (never in practice) nothing can be checked, so refuse. */
+  private opened<T>(job: Pending, data: Uint8Array, path: string): T {
+    if (!job.repo) throw new HttpError(403, `Cannot check ${path}`);
+    try {
+      return job.repo.openSealed<T>(data, path);
+    } catch {
+      throw new HttpError(400, `${path} does not open with the repository key`);
+    }
   }
 
   async close() {

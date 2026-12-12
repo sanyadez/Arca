@@ -246,6 +246,10 @@ export class Repository {
   private openJson<T>(data: Uint8Array, what: string): T {
     return fromJson<T>(decrypt(this.key.enc, data, what));
   }
+  /** Decrypt encrypted JSON written by someone else (a client's snapshot or lock, to check it before it is stored). */
+  openSealed<T>(data: Uint8Array, what: string): T {
+    return this.openJson<T>(data, what);
+  }
 
   /** Encrypted JSON at an arbitrary path (locks). */
   async putSealedAt(path: string, v: unknown) {

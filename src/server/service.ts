@@ -2,8 +2,8 @@
  * Service: open repositories, a job queue (one job per repository at a time),
  * the scheduler and run history. The HTTP API and MCP are thin wrappers over this class.
  */
-import { mkdir, readFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { mkdir, readFile, realpath } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { KdfParams } from "../core/crypto";
 import { Repository, type Snapshot } from "../core/repo";
 import { backup } from "../core/backup";
@@ -283,7 +283,7 @@ export class Service {
       let r: { id: string; changed: number; stats: NonNullable<Snapshot["stats"]>; errors: { path: string; error: string }[]; unreadable?: Map<string, string>; stages?: Stage[]; command?: CommandResult | null };
       if (isClientSource(s.path)) {
         // The client chunks, encrypts and writes through the storage proxy; this repository only reads the result.
-        r = await this.clients.backup(sourceName, { runId, kind: "backup", source: sourceName, url: s.path, exclude: s.exclude ?? [], tags, owner: s.owner, repo: s.repo, ...(s.command ? { command: s.command } : {}), ...(s.hooks ? { hooks: s.hooks } : {}) }, ctl);
+        r = await this.clients.backup(sourceName, { runId, kind: "backup", source: sourceName, url: s.path, exclude: s.exclude ?? [], tags, owner: s.owner, repo: s.repo, ...(s.command ? { command: s.command } : {}), ...(s.hooks ? { hooks: s.hooks } : {}) }, ctl, repo);
         await repo.reloadIndex();
       } else {
         await repo.reloadIndex();
@@ -678,6 +678,7 @@ export class Service {
     const target = this.restoreTarget(o.target ?? `${repoName}-${snapshotRef.slice(0, 8)}-${Date.now()}`);
     return this.enqueue("restore", repoName, null, trigger, async (repo, ctl) => {
       await mkdir(this.cfg.restoreRoot, { recursive: true });
+      await insideRoot(this.cfg.restoreRoot, target);
       const { id, snapshot } = await repo.findSnapshot(snapshotRef);
       const r = await withLock(repo, false, "restore", () =>
         restore(repo, snapshot.tree, target, {
@@ -1496,4 +1497,17 @@ export function keyFingerprint(identity?: string): string | null {
     fingerprints.set(pub, r.exitCode === 0 ? (r.stdout.toString().trim().split(/\s+/)[1] ?? null) : null);
   }
   return fingerprints.get(pub) ?? null;
+}
+
+/** The target, with links resolved as far as it exists, is still under the root: a link left by an earlier restore cannot lead out. */
+export async function insideRoot(root: string, target: string) {
+  const realRoot = await realpath(root);
+  for (let p = resolve(target); ; p = dirname(p)) {
+    const real = await realpath(p).catch(() => null);
+    if (real !== null) {
+      if (real !== realRoot && !real.startsWith(realRoot + sep)) throw new HttpError(400, `Target must be a subdirectory of ${realRoot}`);
+      return;
+    }
+    if (dirname(p) === p) return;
+  }
 }

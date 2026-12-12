@@ -72,7 +72,14 @@ async function* walk(repo: Repository, node: TreeNode, path: string): AsyncGener
     if (n !== (node.size ?? 0)) throw new Error(`${path}: size in the tree is ${node.size}, the data has ${n} bytes`);
     yield pad(n);
   } else if (node.type === "dir" && node.subtree) {
-    for (const c of (await loadTree(repo, node.subtree)).nodes) yield* walk(repo, c, `${path}/${c.name}`);
+    // A hostile tree can name a link and a folder alike, or carry a type tar has no word for: the first name wins,
+    // unknown types are left out, so no extractor is led to write through a link.
+    const seen = new Set<string>();
+    for (const c of (await loadTree(repo, node.subtree)).nodes) {
+      if (seen.has(c.name) || !["file", "dir", "symlink"].includes(c.type)) continue;
+      seen.add(c.name);
+      yield* walk(repo, c, `${path}/${c.name}`);
+    }
   }
 }
 

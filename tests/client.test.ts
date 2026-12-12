@@ -350,9 +350,22 @@ echo "-- PostgreSQL database dump complete"
     expect((await call("DELETE", `${st}/f/${pack}`, ROGUE)).status).toBe(403);
     expect((await call("GET", `${st}/f/${pack}`, ROGUE, undefined, { range: "bytes=0-9" })).raw.length).toBeGreaterThan(0);
 
+    // The client has the key, so the server opens what it writes: only its own source, only shared locks dated now.
+    const key = await Repository.open(new LocalBackend(join(root, "repo")), "client-pass");
+    const seal = (v: unknown) => (key as any).sealJson(v) as Uint8Array;
+    const sha = (d: Uint8Array) => new Bun.CryptoHasher("sha256").update(d).digest("hex");
+    const now = new Date().toISOString();
+    const snapOf = (source: string, time: string) => seal({ v: 1, time, host: "x", source, root: "/", tree: "0".repeat(64), tags: [], owner: "default" });
+    for (const [d, why] of [[snapOf("victim", now), "another source"], [snapOf("rog", "2099-01-01T00:00:00Z"), "from the future"]] as const) {
+      expect([why, (await call("PUT", `${st}/f/snapshots/${sha(d)}`, ROGUE, d)).status]).toEqual([why, 403]);
+    }
     const lock = `locks/${"b".repeat(32)}`;
-    expect((await call("PUT", `${st}/f/${lock}`, ROGUE, "lock")).status).toBe(200);
-    expect((await call("PUT", `${st}/f/${lock}`, ROGUE, "lock again")).status).toBe(200);
+    expect((await call("PUT", `${st}/f/${lock}`, ROGUE, "lock")).status).toBe(400);
+    expect((await call("PUT", `${st}/f/${lock}`, ROGUE, seal({ time: now, exclusive: true }))).status).toBe(403);
+    expect((await call("PUT", `${st}/f/${lock}`, ROGUE, seal({ time: "2099-01-01T00:00:00Z", exclusive: false }))).status).toBe(403);
+    expect((await call("DELETE", `${st}/f/${lock}`, ROGUE)).status).toBe(403); // not this job's
+    expect((await call("PUT", `${st}/f/${lock}`, ROGUE, seal({ time: now, exclusive: false }))).status).toBe(200);
+    expect((await call("PUT", `${st}/f/${lock}`, ROGUE, seal({ time: new Date().toISOString(), exclusive: false }))).status).toBe(200);
     expect((await call("DELETE", `${st}/f/${lock}`, ROGUE)).status).toBe(200);
 
     // The laptop has no job on this run.
