@@ -1208,6 +1208,8 @@ export const UK = {
   "No channel gets “Restore test failed”: a failed test is seen only here. {link}": "Жоден канал не отримує «Перевірка відновлення не вдалася»: провал тесту видно лише тут. {link}",
   "Add the event to a channel": "Додати подію в канал",
   "Add a channel": "Додати канал",
+  "Showing data from {time}.": "Показано дані на {time}.",
+  "Retrying every few seconds.": "Повторюю спробу кожні кілька секунд.",
   "Stop signing (remove the saved secret)": "Не підписувати (видалити збережений секрет)",
   "Telegram does not know this bot token: copy it from @BotFather again.": "Telegram не знає цього токена бота: скопіюйте його з @BotFather ще раз.",
   "Test failed: {error}": "Тест не вдався: {error}",

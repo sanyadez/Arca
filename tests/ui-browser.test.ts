@@ -1242,6 +1242,38 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(browser.errors).toEqual([]);
   }, 60_000);
 
+  test("offline: a tab opened without the server retries and comes alive; data from memory says its time", async () => {
+    await browser.viewport(1440, 900);
+    // the server does not answer while sessionStorage says so: set before the page's own scripts run
+    const { identifier } = await browser.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: `{ const real = window.fetch; window.fetch = (...a) => (sessionStorage.getItem("down") ? Promise.reject(new TypeError("Failed to fetch")) : real(...a)); }`,
+    });
+    try {
+      await browser.go("");
+      await browser.eval(`sessionStorage.setItem("down", "1"); location.reload()`);
+      await Bun.sleep(1500);
+      expect(await browser.eval(`({ cold: !!document.querySelector("#cold-offline"), retry: !!document.querySelector("#cold-retry"), shell: !!document.querySelector("#banner") })`)).toEqual({ cold: true, retry: true, shell: false });
+      await browser.eval(`sessionStorage.removeItem("down")`);
+      await Bun.sleep(6000); // the next try, within 5 s
+      expect(await browser.eval(`({ cold: !!document.querySelector("#cold-offline"), shell: !!document.querySelector("#banner") })`)).toEqual({ cold: false, shell: true });
+      // the overview, loaded once; the server goes away; opened again from memory: the banner says from when
+      await browser.go("");
+      await browser.eval(`location.hash = "#/runs"`);
+      await Bun.sleep(800);
+      await browser.eval(`sessionStorage.setItem("down", "1"); location.hash = "#/"`);
+      await Bun.sleep(1800);
+      const b = await browser.eval(`({ stale: document.querySelector("#stale-at")?.textContent ?? null, page: !!document.querySelector("#page h1") })`);
+      expect(b.page).toBe(true);
+      expect(b.stale).toMatch(/^Showing data from \d{2}:\d{2}\.$/);
+      await browser.eval(`sessionStorage.removeItem("down")`);
+      await Bun.sleep(9000); // the banner's next retry brings the connection back
+      expect(await browser.eval(`document.querySelector("#stale-at")`)).toBeNull();
+    } finally {
+      await browser.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+      await browser.eval(`sessionStorage.removeItem("down")`).catch(() => {});
+    }
+  }, 60_000);
+
   test("a wrong or empty time keeps Next and Save off", async () => {
     await browser.viewport(1440, 900);
     await browser.go("sources/documents-with-a-rather-long-name/edit");

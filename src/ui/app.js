@@ -1,7 +1,7 @@
 // Arca web UI: shell (sidebar / phone tab bar), hash router, session, theme, sign-in, connection banner.
 import { SPRITE } from "./icons.js";
 import { close as closeDropdown, watch as watchDropdowns } from "./dropdown.js";
-import { api, ApiError, bindLang, confirmLeave, h, historyIndex, historyReplace, ht, icon, langSelect, leaveGuard, setHistoryIndex, unsaved, num, offlineWait, onApi, raw, setServerHost, setZone, t, tn, toast, unloadOk } from "./lib.js";
+import { api, ApiError, bindLang, confirmLeave, h, historyIndex, historyReplace, ht, icon, langSelect, leaveGuard, setHistoryIndex, unsaved, num, offlineWait, onApi, raw, setServerHost, setZone, shortAt, staleSince, t, tn, toast, unloadOk } from "./lib.js";
 
 const NAV = [
   { path: "", label: t("Overview"), icon: "layout-grid" },
@@ -227,7 +227,7 @@ onApi("offline", () => {
   const spell = (offlineSince = Date.now());
   let left = 8;
   const draw = () =>
-    (b.innerHTML = h`<div class="banner">${icon("unplug")}<span class="grow">${t("Lost connection to {host}. Retrying in {n} s…", { host: serverHost ?? location.host, n: left })}</span>
+    (b.innerHTML = h`<div class="banner">${icon("unplug")}<span class="grow">${t("Lost connection to {host}. Retrying in {n} s…", { host: serverHost ?? location.host, n: left })}${staleSince() ? h` <b id="stale-at" style="font-weight:500">${t("Showing data from {time}.", { time: shortAt(staleSince()) })}</b>` : ""}</span>
       <button class="btn secondary sm" id="retry-now">${icon("rotate-cw")}${t("Retry now")}</button></div>`.s);
   const tick = async () => {
     if (left <= 0) {
@@ -361,12 +361,18 @@ document.addEventListener("keydown", (e) => {
 
 // ── start ──
 
+let coldTimer = null;
 async function start() {
   try {
     session = await api("/api/session");
   } catch (e) {
     if (e.status === 401) return renderSignIn();
-    app.innerHTML = h`<div class="signin-bg"><div class="notice danger">${icon("unplug")}<div>${t("Cannot reach the Arca server: {error}", { error: e.message })}</div></div></div>`.s;
+    // Opened while the server is away: say so, and keep trying; the page comes alive by itself when it answers.
+    app.innerHTML = h`<div class="signin-bg"><div class="notice danger" id="cold-offline">${icon("unplug")}<div class="grow">${t("Cannot reach the Arca server: {error}", { error: e.message })}
+      <div class="small muted" style="margin-top:4px">${t("Retrying every few seconds.")}</div></div><button class="btn secondary sm" id="cold-retry">${icon("rotate-cw")}${t("Retry now")}</button></div></div>`.s;
+    clearTimeout(coldTimer);
+    coldTimer = setTimeout(start, 5000);
+    app.querySelector("#cold-retry").onclick = () => (clearTimeout(coldTimer), start());
     return;
   }
   if (session.via === "token") {

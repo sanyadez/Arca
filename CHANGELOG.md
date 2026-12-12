@@ -5,6 +5,15 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ## Unreleased
 
+### Notifications, offline, tests
+
+- Restore tests on, but no channel that is on gets "Restore test failed": the restore test settings (with a link to
+  the channels) and each channel (with Add the event) say a failed test is seen only in Arca. The event is not
+  added for you.
+- A tab opened while the server is away retries every few seconds and comes alive by itself (also Retry now). A
+  page shown from memory while offline says when that data is from ("Showing data from 06:05").
+- Tests no longer leave folders and pid files in /tmp; the code itself leaves nothing there.
+
 ### S3: protection from deletion
 
 - Test connection (Add repository, Edit connection) and the repository card show whether the bucket has versioning and

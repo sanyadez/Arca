@@ -300,13 +300,17 @@ let offline = false;
 function setOffline(v) {
   if (offline === v) return;
   offline = v;
+  if (!v) staleFrom = null;
   document.body.classList.toggle("offline", v);
   for (const fn of listeners[v ? "offline" : "online"]) fn();
 }
 
 // The last answer to each GET, so a page opened while the server is unreachable still shows what it last knew.
-const lastGood = new Map();
+const lastGood = new Map(); // path → { data, at }
 const LAST_GOOD_MAX = 40;
+let staleFrom = null; // while offline: when the oldest answer shown from lastGood was fetched
+/** While offline, the time (ISO) of the oldest data a page shows from memory; null when everything is live. */
+export const staleSince = () => staleFrom;
 
 export async function api(path, { method = "GET", body, signal } = {}) {
   let res;
@@ -321,7 +325,11 @@ export async function api(path, { method = "GET", body, signal } = {}) {
   } catch (e) {
     if (e.name === "AbortError") throw e;
     setOffline(true);
-    if (method === "GET" && lastGood.has(path)) return structuredClone(lastGood.get(path));
+    if (method === "GET" && lastGood.has(path)) {
+      const { data, at } = lastGood.get(path);
+      if (!staleFrom || at < staleFrom) staleFrom = at;
+      return structuredClone(data);
+    }
     throw new ApiError(0, t("Lost connection to the server"));
   }
   setOffline(false);
@@ -330,7 +338,7 @@ export async function api(path, { method = "GET", body, signal } = {}) {
   if (!res.ok) throw new ApiError(res.status, data.error ?? `HTTP ${res.status}`, data);
   if (method === "GET") {
     lastGood.delete(path);
-    lastGood.set(path, data);
+    lastGood.set(path, { data, at: new Date().toISOString() });
     if (lastGood.size > LAST_GOOD_MAX) lastGood.delete(lastGood.keys().next().value);
   }
   return data;
