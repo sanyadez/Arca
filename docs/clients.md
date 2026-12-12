@@ -17,8 +17,12 @@ How it works:
 - The repository password comes with each job and stays in memory. On disk the client keeps only the server address
   and its token (`/etc/arca/client.json`, mode 600).
 
-Whoever controls the client can read what the client backs up, as on any machine with a backup key. Give each client
-its own repository, so that a compromised machine sees only its own snapshots. Deduplication then works within a
+Whoever controls the client can read what the client backs up, as on any machine with a backup key. **The key is the
+repository's password, and it opens every snapshot in that repository**, not only the client's own: a client that
+shares a repository with the server's sources or with other machines can read all of them. Arca does not forbid this
+(a set of machines you trust alike may share one repository and gain deduplication across them), and the source
+wizard warns when a client's repository already holds other sources. For a machine you do not fully trust, give it a
+repository of its own, so that a compromised machine sees only its own snapshots. Deduplication then works within a
 machine but not across machines.
 
 ## Setup

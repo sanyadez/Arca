@@ -1121,6 +1121,9 @@ export const UK = {
   "This server (or a proxy in front of it) refuses MOVE: files are written in place and their size is read back. A cut-off upload can leave a short file under its real name; check finds it.": "Цей сервер (чи проксі перед ним) не приймає MOVE: файли пишуться одразу під своїм іменем, а розмір перевіряється. Обірване завантаження може лишити неповний файл під справжнім іменем — перевірка його знайде.",
   "Its process has stopped: it is not running on this server, or the lock has not changed for over 30 minutes.": "Його процес зупинився: він не працює на цьому сервері, або замок не змінювався понад 30 хвилин.",
   "Its process may still be running: check it on {host} first.": "Його процес може ще працювати: спершу перевірте його на {host}.",
+  "{repo} also holds the snapshots of {sources}. The client gets this repository's password with each job, so whoever controls {client} can read all of them. For a machine you do not fully trust, use a repository of its own.":
+    "У {repo} уже лежать знімки {sources}. Клієнт отримує пароль цього репозиторію з кожним завданням, тож той, хто керує {client}, може прочитати їх усі. Для машини, якій ви не довіряєте повністю, візьміть окремий репозиторій.",
+  "{n} other sources": ["{n} іншого джерела", "{n} інших джерел", "{n} інших джерел"],
   "Stop signing (remove the saved secret)": "Не підписувати (видалити збережений секрет)",
   "Telegram does not know this bot token: copy it from @BotFather again.": "Telegram не знає цього токена бота: скопіюйте його з @BotFather ще раз.",
   "Test failed: {error}": "Тест не вдався: {error}",

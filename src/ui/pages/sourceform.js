@@ -760,6 +760,15 @@ export async function page(el, params, { session, navigate }) {
     </div>`;
   }
 
+  /** The client gets the repository's password with each job: it can read every snapshot in that repository. */
+  function sharedRepoWarning() {
+    const onClient = isCmd() ? st.runOn === "client" : st.type === "client";
+    if (!onClient || !st.client || !st.repo) return "";
+    const others = (overview.sources ?? []).filter((x) => x.name !== editing && x.repo === st.repo && !String(x.path).startsWith(`client://${st.client}/`));
+    if (!others.length) return "";
+    return h`<div class="notice warn" id="shared-repo">${icon("triangle-alert")}<div>${t("{repo} also holds the snapshots of {sources}. The client gets this repository's password with each job, so whoever controls {client} can read all of them. For a machine you do not fully trust, use a repository of its own.", { repo: st.repo, sources: tn("{n} other source", "{n} other sources", others.length), client: st.client })}</div></div>`;
+  }
+
   function repoUse(name) {
     const u = overview.repos.find((r) => r.name === name)?.stats?.usage;
     return u ? t("{used} of {total} used", { used: bytes(u.used), total: bytes(u.total) }) : t("Where the encrypted snapshots go.");
@@ -788,6 +797,7 @@ export async function page(el, params, { session, navigate }) {
               <div class="field"><label for="f-rpath">${t("Path")}</label><input class="input big mono" id="f-rpath" value="${st.rpath}" placeholder="/var/lib/gitea" spellcheck="false" /><span class="hint mono">${where() ? sourcePath() : ""}</span></div>`}
           <div class="field"><label for="f-name">${t("Name")}</label><input class="input big" id="f-name" value="${st.name}" ${editing ? raw("disabled") : ""} placeholder="my-folder" /><span class="hint">${editing ? t("The name of a source cannot change.") : t("Filled from the path; you can change it")}</span></div>
           <div class="field"><label for="f-repo">${t("Repository")}</label><select class="input big" id="f-repo">${repoOptions()}</select><span class="hint">${t("Where the encrypted snapshots go.")}</span></div>
+          ${sharedRepoWarning()}
           ${st.type !== "ssh" ? h`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${testButton()}</div>` : ""}
         </div>
         ${st.type === "ssh" ? h`<div class="card pad stack">
@@ -828,6 +838,7 @@ export async function page(el, params, { session, navigate }) {
       <div class="card pad stack"><h3 style="margin:0">${t("Source")}</h3>
         <div class="field"><label for="f-name">${t("Name")}</label><input class="input big" id="f-name" value="${st.name}" ${editing ? raw("disabled") : ""} placeholder="gitea-db" /><span class="hint">${editing ? t("The name of a source cannot change.") : t("Letters, digits and dashes. It cannot change later.")}</span></div>
         <div class="field"><label for="f-repo">${t("Repository")}</label><select class="input big" id="f-repo">${repoOptions()}</select><span class="hint">${repoUse(st.repo)}</span></div>
+        ${sharedRepoWarning()}
       </div>
     </div>
     ${old ? h`<div class="notice warn big-notice" style="margin-top:20px">${icon("triangle-alert")}<div class="stack" style="gap:10px;min-width:0;flex:1">
@@ -1495,7 +1506,10 @@ export async function page(el, params, { session, navigate }) {
       st.nameTouched = true;
       refreshChrome();
     });
-    $("#f-repo")?.addEventListener("change", (e) => (st.repo = e.target.value));
+    $("#f-repo")?.addEventListener("change", (e) => {
+      st.repo = e.target.value;
+      draw();
+    });
     $("#f-forced")?.addEventListener("change", (e) => {
       st.forced = e.target.checked;
       draw();
