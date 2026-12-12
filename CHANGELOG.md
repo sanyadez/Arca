@@ -3,7 +3,7 @@
 Versions follow [semver](https://semver.org/). While on 0.x, the storage format and the API may change;
 a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
-## Unreleased
+## 0.1.0-beta.6 — 2026-12-12
 
 ### Web UI audit fixes
 
@@ -28,6 +28,7 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
   with the reason; Review names a folder Arca could not read and Create asks first; Create cannot be sent twice. On a
   phone the footer sits above the bottom menu. A WebDAV repository is labelled WebDAV; a client dump password gives
   the single line to add when `dumpPasswords` is already in client.json.
+- A wrong cron is explained in the reader's language (the field, the value and the allowed range).
 - Snapshots: the file search applies the Host, Tag and Date range filters. Compare with two dump snapshots shows size,
   lines and time side by side.
 
