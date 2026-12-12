@@ -664,7 +664,11 @@ export class CommandSource implements Source {
       }
       this.result = r.result;
     } finally {
-      if (!r.result) r.cancel();
+      if (!r.result) {
+        r.cancel();
+        // The run ends once the dump has (a container's dump included): a server stopping exits right after.
+        await Promise.race([p.exited, Bun.sleep(25_000)]).catch(() => {});
+      }
     }
   }
 

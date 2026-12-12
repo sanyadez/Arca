@@ -4,8 +4,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { IN_CONTAINER_RUN, IN_CONTAINER_STOP, LocalRunner } from "../src/sources/command";
-import { cleanup, tmp } from "./helpers";
+import { backup } from "../src/core/backup";
+import { CommandSource, IN_CONTAINER_RUN, IN_CONTAINER_STOP, LocalRunner } from "../src/sources/command";
+import { cleanup, newRepo, tmp } from "./helpers";
 
 let dir = "";
 const saved = { PATH: process.env.PATH, ARCA_TEST_DUMP_PID: process.env.ARCA_TEST_DUMP_PID };
@@ -47,6 +48,20 @@ test("cancel stops the dump inside the container, not only docker exec", async (
   await p.exited;
   reader.releaseLock();
   await Bun.sleep(200);
+  expect(alive(pid)).toBe(false);
+});
+
+test("a cancelled backup ends only after the dump in the container has stopped (a server stopping exits right after)", async () => {
+  const { repo } = await newRepo();
+  await writeFile(join(dir, "dump.pid"), "");
+  const src = new CommandSource(new LocalRunner(), { preset: "postgres", container: "db", db: "app", user: "app" }, "app.sql");
+  const ac = new AbortController();
+  const run = backup(repo, { from: src, source: "db", signal: ac.signal }).catch((e) => e);
+  while (!(await readFile(join(dir, "dump.pid"), "utf8"))) await Bun.sleep(20);
+  const pid = Number(await readFile(join(dir, "dump.pid"), "utf8"));
+  await Bun.sleep(100);
+  ac.abort();
+  expect((await run)?.name).toBe("AbortError");
   expect(alive(pid)).toBe(false);
 });
 
