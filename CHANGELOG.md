@@ -5,6 +5,8 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ## 0.1.0-beta.4 — 2026-12-12
 
+- Installer: an upgrade also restarts `arca-client` where it runs (it stayed on the old version), and on a machine set
+  up as a client only, running the installer without `--client` upgrades the client instead of adding a server.
 - Restore test. On a schedule (off by default; monthly, 200 random files and up to 5 GiB per source) or on demand, a
   repository restores files of the newest snapshot of each source from the storage into its own mode-700 folder,
   compares content (chunk hashes), size, permissions, times and, as root, owners with the snapshot, and removes them

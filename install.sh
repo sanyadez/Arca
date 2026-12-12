@@ -182,6 +182,25 @@ ls -1t "$PREFIX/releases" | tail -n +$((KEEP_RELEASES + 1)) | while read -r old;
   [ "$old" = "$NEW_VERSION" ] || rm -rf "${PREFIX:?}/releases/$old"
 done
 
+# An upgrade restarts a client that runs here, so it does not stay on the old files.
+restart_client() {
+  [ "$SERVICE" -eq 1 ] && [ "$HAVE_SYSTEMD" -eq 1 ] && systemctl is-enabled -q arca-client 2>/dev/null || return 0
+  step "Restarting the arca-client service"
+  cp "$PREFIX/current/arca-client.service" /etc/systemd/system/arca-client.service
+  systemctl daemon-reload
+  systemctl restart arca-client
+  sleep 1
+  systemctl is-active -q arca-client || die "the client did not start; see: journalctl -u arca-client"
+  say "The client is running on the new version."
+}
+
+# A machine set up as a client only: an upgrade without --client keeps it a client.
+if [ "$CLIENT" -eq 0 ] && [ -f "$CONF_DIR/client.json" ] && [ ! -f "$CONF_DIR/config.json" ]; then
+  restart_client
+  step "Arca $NEW_VERSION is installed as a client"
+  exit 0
+fi
+
 # --- Client: save the server address and the token, start arca-client -----------------------------
 
 if [ "$CLIENT" -eq 1 ]; then
@@ -251,6 +270,7 @@ if [ "$SERVICE" -eq 1 ] && [ "$HAVE_SYSTEMD" -eq 1 ]; then
 elif [ "$SERVICE" -eq 1 ]; then
   say "systemd was not found: start the server yourself with  arca serve $CONF_DIR/config.json"
 fi
+restart_client
 
 # --- Done -----------------------------------------------------------------------------------------
 
