@@ -5,6 +5,18 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ## Unreleased
 
+### A second copy in another repository
+
+- Snapshots can be copied to another repository, after every backup or on a schedule, without reading the sources
+  again (repository ⋯ → Copy to another repository…): all sources or some, the whole history or only new snapshots, with its
+  own retention there. Forget and retention in the first repository delete nothing in the copy. The card says how far
+  behind the copy is, copied snapshots are marked, a failed copy is notified as `run-failed`. `arca copy` does the
+  same on the command line. Restoring from a copy needs only the second repository, also with older versions of
+  `arca-restore`. See [docs/copies.md](docs/copies.md).
+- Format: a copied snapshot records where it came from (optional `origin` field); `FORMAT_VERSION` is unchanged.
+- Fixed: after a cancelled or failed backup the next job on the same repository could fail with "There are unwritten
+  blobs" until the server was restarted.
+
 ### When the server is down
 
 - Backups and checks missed while the server was off or asleep (or its clock jumped forward) run once each when it is

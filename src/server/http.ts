@@ -176,7 +176,7 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
       const filter = { ...base, kind: q("kind"), status: q("status"), trigger: q("trigger") };
       return {
         active: s.activeRuns().filter((r) => runVisible(s, r, w)),
-        runs: s.db.list({ ...filter, limit: Number(q("limit") ?? 50), offset: Number(q("offset") ?? 0) }).map(({ details, ...r }) => r),
+        runs: s.db.list({ ...filter, limit: Number(q("limit") ?? 50), offset: Number(q("offset") ?? 0) }).map(({ details, ...r }) => (details?.to ? { ...r, to: details.to as string } : r)),
         total: s.db.count(filter),
         // per status without the status filter itself, for the filter chips
         statusCounts: s.db.statusCounts({ ...base, kind: filter.kind, trigger: filter.trigger }),
@@ -191,7 +191,8 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
       const r = s.db.get(Number(p.id));
       if (!r) throw new HttpError(404, "Run not found");
       const live = s.live(r.id);
-      return { ...r, progress: live?.progress ?? null, log: live ? live.log : (r.details?.log ?? []) };
+      const to = live?.to ?? r.details?.to;
+      return { ...r, ...(to ? { to } : {}), progress: live?.progress ?? null, log: live ? live.log : (r.details?.log ?? []) };
     },
   ],
   ["POST", "/api/runs/:id/cancel", "backup", async (s, p) => ({ cancelled: s.cancel(Number(p.id)) })],

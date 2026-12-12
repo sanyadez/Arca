@@ -1308,6 +1308,57 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     }
   }, 60_000);
 
+  test("a second copy: set up from the repository card, run, seen on both sides", async () => {
+    const root = await tmp("arca-test-ui-copy-");
+    await Repository.init(new LocalBackend(join(root, "offsite")), "pw2", { kdf: FAST_KDF, chunker: SMALL_CHUNKER });
+    await writeFile(join(root, "pass2"), "pw2\n");
+    const change = async (f: (raw: any) => void) => svc.applyConfig(await svc.configStore!.update(f));
+    await change((raw) => (raw.repos.offsite = { url: join(root, "offsite"), passwordFile: join(root, "pass2") }));
+    try {
+      await browser.viewport(1440, 900);
+      await browser.go("repositories");
+      expect(await browser.eval(`document.querySelector('[data-copy-settings="main"]') !== null`)).toBe(true);
+      await browser.eval(`document.querySelector('[data-copy-settings="main"]').click()`);
+      await browser.eval(`document.querySelector("#cp-on").click()`);
+      for (let i = 0; i < 40 && !(await browser.eval(`/Now to copy: \\d+/.test(document.querySelector("#cp-preview")?.textContent ?? "")`)); i++) await Bun.sleep(100);
+      expect(await browser.eval(`document.querySelector("#cp-preview").textContent`)).toContain("Now to copy");
+      // both are folders of one machine: the dialog says so
+      expect(await browser.eval(`document.querySelector("#cp-place").textContent`)).toContain("same disk");
+      // no rule at all cannot be saved
+      await browser.eval(`document.querySelector('input[name="cp-keep"][value="rules"]').click()`);
+      await browser.eval(`document.querySelectorAll("[data-rule]").forEach((x) => { x.value = 0; x.dispatchEvent(new Event("input")); })`);
+      expect(await browser.eval(`document.querySelector(".m-foot .btn.primary").disabled`)).toBe(true);
+      await browser.eval(`document.querySelector('input[name="cp-keep"][value="all"]').click()`);
+      await browser.eval(`document.querySelector(".m-foot .btn.primary").click()`);
+      for (let i = 0; i < 50 && !svc.cfg.repos.main!.copy; i++) await Bun.sleep(100);
+      expect(svc.cfg.repos.main!.copy).toEqual({ to: "offsite" });
+
+      const { runId, done } = svc.runCopy("main", "manual");
+      await done;
+      await browser.go("repositories");
+      const card = await browser.eval(`document.querySelector('[data-copy-row="main"]').textContent`);
+      expect(card).toContain("offsite");
+      expect(card).toContain("up to date");
+      expect(await browser.eval(`document.body.textContent.includes("Holds copies")`)).toBe(true);
+
+      await browser.go(`runs/${runId}`);
+      expect(await browser.eval(`document.querySelector("#h1").textContent`)).toContain("main → offsite");
+      expect(await browser.eval(`document.querySelector("#main").textContent`)).toContain("documents-with-a-rather-long-name");
+      expect(await browser.eval(`document.querySelector("#copy-again") !== null`)).toBe(true);
+      await browser.go("snapshots?repo=offsite");
+      expect(await browser.eval(`document.querySelector("#list").textContent`)).toContain("copy from main");
+
+      await browser.viewport(390, 844);
+      for (const page of ["repositories", `runs/${runId}`, "runs", "snapshots?repo=offsite"]) {
+        await browser.go(page);
+        expect([page, await browser.eval(`document.documentElement.scrollWidth`)]).toEqual([page, 390]);
+      }
+      expect(browser.errors).toEqual([]);
+    } finally {
+      await change((raw) => (delete raw.repos.main.copy, delete raw.repos.offsite));
+    }
+  }, 60_000);
+
   test("a wrong or empty time keeps Next and Save off", async () => {
     await browser.viewport(1440, 900);
     await browser.go("sources/documents-with-a-rather-long-name/edit");

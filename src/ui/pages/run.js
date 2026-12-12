@@ -1,8 +1,9 @@
 // One run: live progress with stages, counters and log (SSE), or the result with per-file errors.
-import { zoneTag, api, badge, bytes, can, clock, cronText, dayTime, copyText, duration, h, ht, icon, isCaughtUp, num, raw, runDuration, t, tn, toast, toastError, trigger } from "../lib.js";
+import { zoneTag, api, badge, bytes, can, clock, cronText, dayTime, copyText, duration, h, ht, icon, ownWords, num, raw, runDuration, t, tn, toast, toastError, trigger } from "../lib.js";
+import { copyMain, startCopy } from "../copies.js";
 import { restoreTestBanner, restoreTestMain, restoreTestProblems, restoreTestProves, startRestoreTest } from "../restoretest.js";
 
-const KIND_LABEL = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), "restore-test": t("Restore test") };
+const KIND_LABEL = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), "restore-test": t("Restore test"), repair: t("Index repair"), upload: t("Upload"), download: t("Download"), copy: t("Copy|noun") };
 
 export async function page(el, { id }, { session, navigate }) {
   const run = await api(`/api/runs/${id}`);
@@ -51,15 +52,20 @@ export async function page(el, { id }, { session, navigate }) {
     const r = state.run;
     // A restore test that stopped (or did not start) without finding damage: yellow, the run itself stays Error.
     const stopped = r.kind === "restore-test" && state.status === "error" && r.details?.restoreTest && !r.details.restoreTest.errors;
-    $("#h1").innerHTML = h`${KIND_LABEL[r.kind] ?? r.kind} · ${r.source ?? r.repo} ${stopped ? h`<span class="badge warning"><span class="dot"></span>${t("Not finished")}</span>` : badge(state.status)}`.s;
+    $("#h1").innerHTML = h`${KIND_LABEL[r.kind] ?? r.kind} · ${r.to ? `${r.repo} → ${r.to}` : (r.source ?? r.repo)} ${stopped ? h`<span class="badge warning"><span class="dot"></span>${t("Not finished")}</span>` : badge(state.status)}`.s;
     const at = h`${dayTime(r.started)}${zoneTag()}`;
-    $("#sub").innerHTML = h`${r.status === "queued" && state.status === "queued" ? isCaughtUp(r) ? ht("Queued {time}, {caught}", { time: at, caught: trigger(r.trigger, r.started) }) : ht("Queued {time} by {trigger}", { time: at, trigger: trigger(r.trigger) }) : isCaughtUp(r) ? ht("Started {time}, {caught}", { time: at, caught: trigger(r.trigger, r.started) }) : ht("Started {time} by {trigger}", { time: at, trigger: trigger(r.trigger) })}${
+    $("#sub").innerHTML = h`${r.status === "queued" && state.status === "queued" ? ownWords(r) ? ht("Queued {time}, {caught}", { time: at, caught: trigger(r.trigger, r.started) }) : ht("Queued {time} by {trigger}", { time: at, trigger: trigger(r.trigger) }) : ownWords(r) ? ht("Started {time}, {caught}", { time: at, caught: trigger(r.trigger, r.started) }) : ht("Started {time} by {trigger}", { time: at, trigger: trigger(r.trigger) })}${
       !live() && r.finished ? h` · ${t("took {duration}", { duration: duration(runDuration(r)) })}` : ""}`.s;
     const again = !live() && r.kind === "backup" && src && !src.path.startsWith("inbox://");
     $("#actions").innerHTML = live()
       ? can(session, "backup") ? h`<button class="btn secondary" id="cancel">${icon("x")}${t("Cancel run")}</button>`.s : ""
       : h`${r.snapshot && (r.kind === "backup" || r.kind === "upload") ? h`<a class="btn secondary" href="#/snapshots/${encodeURIComponent(r.repo)}/${r.snapshot}">${icon("camera")}${t("Open snapshot")}</a>` : ""}
-        ${again ? h`<button class="btn primary" id="again" ${can(session, "backup") ? "" : "disabled"}>${icon("play")}${t("Back up again")}</button>` : ""}`.s;
+        ${again ? h`<button class="btn primary" id="again" ${can(session, "backup") ? "" : "disabled"}>${icon("play")}${t("Back up again")}</button>` : ""}
+        ${!live() && r.kind === "copy" ? h`<button class="btn primary" id="copy-again" ${can(session, "backup") ? "" : "disabled"}>${icon("play")}${t("Copy now")}</button>` : ""}`.s;
+    $("#copy-again")?.addEventListener("click", async () => {
+      const x = await startCopy(r.repo);
+      if (x) navigate(`runs/${x.runId}`);
+    });
     $("#again")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget; // null after an await
       btn.disabled = true;
@@ -88,9 +94,11 @@ export async function page(el, { id }, { session, navigate }) {
     const st = r.details?.stats;
     if (r.kind === "restore-test" && !live() && r.details?.restoreTest) return restoreTestMain($("#main"), r, { session });
     $("#main").innerHTML = h`<div class="run-main">
-      ${state.status === "queued" ? h`<div class="notice info">${icon("clock")}<div>${ht("Waiting for the previous job on {repo} to finish.", { repo: h`<b>${r.repo}</b>` })}</div></div>`
+      ${state.status === "queued" ? h`<div class="notice info">${icon("clock")}<div>${ht("Waiting for the previous job on {repo} to finish.", { repo: h`<b>${r.to ?? r.repo}</b>` })}</div></div>`
+        : r.kind === "copy" && live() ? ""
         : live() ? h`<div class="notice info">${icon("loader-circle", "spin")}<div>${r.summary ?? t("In progress…")}</div></div>` : summaryNotice(r, state.status)}
       ${st ? statsGrid(st) : ""}
+      ${r.kind === "copy" && state.status !== "queued" ? copyMain(r, p, live()) : ""}
     </div>`.s;
   }
 
@@ -205,6 +213,7 @@ export async function page(el, { id }, { session, navigate }) {
       r.source && [t("Source"), h`<a href="#/sources/${encodeURIComponent(r.source)}">${r.source}</a>`],
       src && [t("Path"), h`<span class="mono small" style="word-break:break-all">${src.path}</span>`],
       [t("Repository"), h`<a href="#/repositories">${r.repo}</a>`],
+      r.to && [t("Copied to"), h`<a href="#/snapshots?repo=${encodeURIComponent(r.to)}">${r.to}</a>`],
       host && [t("Host"), h`<span class="mono small">${host}</span>`],
       [t("Run"), h`<span class="mono small">#${r.id}</span>`],
       r.snapshot && [t("Snapshot"), h`<a class="mono small" href="#/snapshots/${encodeURIComponent(r.repo)}/${r.snapshot}">${r.snapshot.slice(0, 8)}</a>`],
@@ -368,6 +377,7 @@ function summaryNotice(r, status) {
     : r.kind === "backup" || r.kind === "upload" ? (r.snapshot ? t("Snapshot {id} saved", { id: String(r.snapshot).slice(0, 8) }) : t("Backup finished"))
     : r.kind === "check" ? t("The repository is fine")
     : r.kind === "prune" ? t("Prune finished")
+    : r.kind === "copy" ? t("The copy is up to date")
     : t("Finished");
   const cls = status === "error" ? "danger" : status === "warning" ? "warn" : status === "ok" ? "ok" : "info";
   return h`<div class="notice ${cls}">${icon(status === "ok" ? "circle-check" : status === "error" ? "circle-x" : "info")}<div style="min-width:0"><b style="font-weight:500">${head}</b>${r.summary ? h`<div class="small" style="overflow-wrap:anywhere">${r.summary}</div>` : ""}</div></div>`;

@@ -5,8 +5,8 @@ import { progressOf } from "./overview.js";
 
 const PAGE = 25;
 const DAYS = 7;
-const KIND_ICON = { backup: "upload", prune: "scissors", check: "shield", restore: "history", forget: "scissors", repair: "wrench", upload: "inbox", download: "download", "restore-test": "archive-restore" };
-const KIND_LABEL = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), repair: t("Index repair"), upload: t("Upload"), download: t("Download"), "restore-test": t("Restore test") };
+const KIND_ICON = { backup: "upload", prune: "scissors", check: "shield", restore: "history", forget: "scissors", repair: "wrench", upload: "inbox", download: "download", "restore-test": "archive-restore", copy: "copy" };
+const KIND_LABEL = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), repair: t("Index repair"), upload: t("Upload"), download: t("Download"), "restore-test": t("Restore test"), copy: t("Copy|noun") };
 
 export async function page(el, _params, { navigate }) {
   const qs = new URLSearchParams(location.hash.split("?")[1] ?? "");
@@ -63,7 +63,7 @@ export async function page(el, _params, { navigate }) {
         <div class="card">${d.active.map(activeRow)}</div>`.s
       : "";
     // On a phone: Filters (Type, Trigger) in a sheet, the status chips in one scrolling row.
-    const typeChips = chips(t("Type"), "kind", [["", t("All")], ["backup", t("Backup")], ["prune", t("Prune")], ["check", t("Check")], ["restore", t("Restore")], ["restore-test", t("Restore test")], ["repair", t("Index repair")], ["upload", t("Upload")], ["download", t("Download")]]);
+    const typeChips = chips(t("Type"), "kind", [["", t("All")], ["backup", t("Backup")], ["prune", t("Prune")], ["check", t("Check")], ["restore", t("Restore")], ["restore-test", t("Restore test")], ["repair", t("Index repair")], ["upload", t("Upload")], ["download", t("Download")], ["copy", t("Copy|noun")]]);
     const triggerChips = chips(t("Trigger"), "trigger", [["", t("All")], ["schedule", t("Schedule")], ["api", "API"], ["mcp", "MCP"]]);
     const more = (f.kind ? 1 : 0) + (f.trigger ? 1 : 0) + (f.source ? 1 : 0);
     el.querySelector("#filters").innerHTML = h`
@@ -130,7 +130,7 @@ export async function page(el, _params, { navigate }) {
 
   function target(r) {
     const isSource = r.kind === "backup" || (r.kind === "restore" && r.source);
-    return h`<span class="nowrap">${icon(isSource ? "folder" : "database")} ${r.source ?? r.repo}</span>`;
+    return h`<span class="nowrap">${icon(isSource ? "folder" : "database")} ${r.to ? `${r.repo} → ${r.to}` : (r.source ?? r.repo)}</span>`;
   }
 
   function activeRow(a) {
@@ -138,9 +138,9 @@ export async function page(el, _params, { navigate }) {
     const src = a.source && sources.get(a.source);
     return h`<div class="list-row" data-id="${a.id}" style="height:auto;padding:16px 24px;gap:20px;cursor:pointer;flex-wrap:wrap">
       <span style="width:110px">${badge(a.status)}</span>
-      <div style="flex:1 1 260px;min-width:0"><div>${icon(KIND_ICON[a.kind])} <b>${a.source ?? a.repo}</b> <span class="muted">${a.source ? t("{kind} to {repo}", { kind: (KIND_LABEL[a.kind] ?? a.kind).toLowerCase(), repo: a.repo }) : (KIND_LABEL[a.kind] ?? a.kind).toLowerCase()}</span> <span class="mono small muted">#${a.id}</span></div>
+      <div style="flex:1 1 260px;min-width:0"><div>${icon(KIND_ICON[a.kind])} <b>${a.to ? `${a.repo} → ${a.to}` : (a.source ?? a.repo)}</b> <span class="muted">${a.source ? t("{kind} to {repo}", { kind: (KIND_LABEL[a.kind] ?? a.kind).toLowerCase(), repo: a.repo }) : (KIND_LABEL[a.kind] ?? a.kind).toLowerCase()}</span> <span class="mono small muted">#${a.id}</span></div>
         <div style="margin-top:2px">${src ? sourcePath(src.path) : h`<span class="path">${a.repo}</span>`}</div></div>
-      <div style="flex:1 1 260px">${a.status === "queued" ? h`<span class="muted small">${t("Waits for the previous job on {repo}", { repo: a.repo })}</span>`
+      <div style="flex:1 1 260px">${a.status === "queued" ? h`<span class="muted small">${t("Waits for the previous job on {repo}", { repo: a.to ?? a.repo })}</span>`
         : h`<div style="display:flex;justify-content:space-between" class="mono small"><span>${pr.pct === null ? "…" : `${pr.pct}%`}</span></div>
            <div class="bar ${pr.pct === null ? "indeterminate" : ""}" style="margin:6px 0"><span style="width:${pr.pct ?? 0}%"></span></div>
            <div class="mono small muted">${pr.line}${pr.files ? `, ${pr.files}` : ""}</div>`}</div>
@@ -157,7 +157,7 @@ export async function page(el, _params, { navigate }) {
       lastDay = day;
       return h`${head}<a class="card m-card" href="#/runs/${r.id}" style="margin-top:8px">
         <div class="top">${badge(r.status)}<span class="meta">${when(r.started)} · ${duration(runDuration(r))}</span></div>
-        <div class="top"><span class="ttl">${KIND_LABEL[r.kind] ?? r.kind} · ${r.source ?? r.repo}</span>${icon("chevron-right")}</div>
+        <div class="top"><span class="ttl">${KIND_LABEL[r.kind] ?? r.kind} · ${r.to ? `${r.repo} → ${r.to}` : (r.source ?? r.repo)}</span>${icon("chevron-right")}</div>
         ${isCaughtUp(r) ? h`<div class="meta">${trigger(r.trigger, r.started)}</div>` : ""}
         ${r.summary ? h`<div class="meta" style="white-space:normal;overflow-wrap:anywhere">${r.summary}</div>` : ""}</a>`;
     });

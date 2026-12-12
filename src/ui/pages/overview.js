@@ -1,8 +1,9 @@
 // Overview: is everything protected, and what to do if not. First run shows a checklist instead.
 import { duration, shortAt, api, badge, bytes, can, clock, h, ht, icon, locale, num, rel, sourcePath, stripe, t, tn, toast, toastError, menu, when, zone, dayKey, zoneTag, zoneNote, loadFailed } from "../lib.js";
+import { copyProgress } from "../copies.js";
 import { listOpenIn } from "../dropdown.js";
 
-const KIND = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), repair: t("Index repair"), upload: t("Upload"), download: t("Download"), "restore-test": t("Restore test") };
+const KIND = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), repair: t("Index repair"), upload: t("Upload"), download: t("Download"), "restore-test": t("Restore test"), copy: t("Copy|noun") };
 const kindTag = (k) => (KIND[k] ?? k).toLowerCase();
 
 const REFRESH_MS = 5000;
@@ -240,6 +241,7 @@ function attentionItem(a) {
     : a.what === "restore-test" ? (a.mismatched ? t("Restore test failed: {n} of {total} files did not match", { n: num(a.mismatched), total: num(a.picked) }) : t("Restore test failed")) + paused
     : a.what === "restore-test-unfinished" ? t("Restore test did not finish")
     : a.what === "prune" ? t("Prune is paused")
+    : a.what === "copy" ? t("The copy to another repository failed")
     : t("Check failed");
   // The counts already say it; the summary would repeat them.
   if (a.what === "restore-test" && a.mismatched) a = { ...a, summary: "" };
@@ -265,6 +267,7 @@ export function progressOf(p) {
   if (p.stage === "scan") return { pct: null, line: t("Scanning… {n} files so far", { n: num(p.filesTotal) }) };
   if (p.stage === "write" || p.stage === "done") return { pct: 100, line: t("Writing the snapshot") };
   if (p.stage === "restore-test") return { pct: null, line: t("Restoring {source}: {files}, {size} read", { source: p.source, files: tn("{n} file checked", "{n} files checked", p.files, { n: num(p.files) }), size: bytes(p.bytesRead) }) };
+  if (p.stage === "copy") return copyProgress(p);
   const pct = p.bytesToRead ? Math.min(100, Math.floor((p.bytesRead / p.bytesToRead) * 100)) : 100;
   return { pct, line: t("{done} of {total}", { done: bytes(p.bytesRead), total: bytes(p.bytesToRead) }), files: t("{done} of {total} files", { done: num(p.filesRead), total: num(p.toRead) }) };
 }
@@ -283,10 +286,10 @@ function runningCard(r, o) {
   const src = r.source && o.sources.find((s) => s.name === r.source);
   const pr = progressOf(r.progress);
   return h`<div class="card running-card" data-href="runs/${r.id}" style="cursor:pointer">
-    <div class="row"><b>${r.source ?? r.repo}</b>${badge(r.status)}</div>
+    <div class="row"><b>${r.to ? `${r.repo} → ${r.to}` : (r.source ?? r.repo)}</b>${badge(r.status)}</div>
     ${src ? h`<div>${sourcePath(src.path)}</div>` : h`<div class="muted small">${kindTag(r.kind)} · ${r.repo}</div>`}
     ${r.status === "queued"
-      ? h`<div class="muted small">${t("Waits for the previous job on {repo}", { repo: r.repo })}</div>`
+      ? h`<div class="muted small">${t("Waits for the previous job on {repo}", { repo: r.to ?? r.repo })}</div>`
       : h`<div class="row"><span class="mono" style="font-size:22px">${pr.pct === null ? "…" : `${pr.pct}%`}</span>${etaOf(r) ? h`<span class="muted small">${t("~{time} left", { time: etaOf(r) })}</span>` : ""}</div>
         <div class="bar ${pr.pct === null ? "indeterminate" : ""}"><span style="width:${pr.pct ?? 0}%"></span></div>
         <div class="row mono small muted"><span>${pr.line}</span><span>${pr.files ?? ""}</span></div>`}

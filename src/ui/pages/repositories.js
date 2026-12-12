@@ -1,7 +1,8 @@
 // Repositories: storage state, check and prune (with a dry-run preview), history, adding a repository.
-import { adminTag, api, badFingerprint, badge, bytes, can, copyText, cronText, duration, h, ht, icon, isCaughtUp, menu, modal, num, raw, rel, repoKind, runDuration, shortAt, t, tn, toast, toastError, when, loadFailed } from "../lib.js";
+import { adminTag, api, badFingerprint, badge, bytes, can, copyText, cronText, duration, h, ht, icon, isCaughtUp, menu, modal, num, raw, rel, repoKind, runDuration, shortAt, t, tn, toast, toastError, trigger, when, loadFailed } from "../lib.js";
 import { listOpenIn } from "../dropdown.js";
 import { checkMode, forgetUnreadable, PROBLEM, reasonText, short, who } from "../integrity.js";
+import { copyPhoneRow, copyRow, copySettings, startCopy } from "../copies.js";
 import { editConnection, passwordsDialog, unlockDialog } from "../repomaint.js";
 import { restoreTestFailed, restoreTestRow, restoreTestSettings, rtUnfinished, startRestoreTest } from "../restoretest.js";
 
@@ -16,7 +17,7 @@ export async function page(el, _params, { session, navigate }) {
 
   async function load() {
     try {
-      const [o, runs] = await Promise.all([api("/api/overview"), api("/api/runs?kind=check,prune,restore-test&limit=8")]);
+      const [o, runs] = await Promise.all([api("/api/overview"), api("/api/runs?kind=check,prune,restore-test,copy&limit=8")]);
       data = o;
       history = runs.runs;
       if (!stopped && !listOpenIn(el)) draw();
@@ -39,11 +40,11 @@ export async function page(el, _params, { session, navigate }) {
       </div>
       ${repos.length ? h`<div class="grid repo-grid">${repos.map((r) => repoCard(r))}${isAdmin ? h`<button type="button" class="card add-card" id="add2">${icon("plus")}<div class="grow" style="text-align:left"><b style="font-weight:500">${t("Add repository")}</b><div class="muted small">${t("Local folder, SFTP, S3 or WebDAV · an off-site copy protects from fire and theft")}</div></div>${icon("chevron-right")}</button>` : ""}</div>${repos.filter((r) => r.integrity && (r.integrity.errors || r.integrity.warnings)).map(checkResult)}` : h`<div class="card pad"><div class="notice info">${icon("info")}<div>${t("No repository yet. A repository is where encrypted backups live: a local disk, an SFTP server, an S3 bucket or a WebDAV server.")}</div></div></div>`}
       <div class="card" style="margin-top:24px">
-        <div class="card-head"><div>${t("Maintenance history")}<div class="muted small" style="font-weight:400">${t("Latest checks, prunes and restore tests")}</div></div><a class="btn ghost" href="#/runs?kind=check">${icon("activity")}${t("View all runs")}</a></div>
-        ${history.length ? h`<div class="show-phone">${history.map((r) => h`<a class="list-row ph-hist" href="#/runs/${r.id}">${badge(r.status)}<span class="grow">${r.kind === "check" ? t("Check") : r.kind === "prune" ? t("Prune") : t("Restore test")} <span class="mono small muted">${r.repo}</span></span><span class="mono small muted right">${rel(r.started)}<br>${duration(runDuration(r))}</span></a>`)}</div>
+        <div class="card-head"><div>${t("Maintenance history")}<div class="muted small" style="font-weight:400">${t("Latest checks, prunes, restore tests and copies")}</div></div><a class="btn ghost" href="#/runs?kind=check">${icon("activity")}${t("View all runs")}</a></div>
+        ${history.length ? h`<div class="show-phone">${history.map((r) => h`<a class="list-row ph-hist" href="#/runs/${r.id}">${badge(r.status)}<span class="grow">${r.kind === "check" ? t("Check") : r.kind === "prune" ? t("Prune") : r.kind === "copy" ? t("Copy|noun") : t("Restore test")} <span class="mono small muted">${r.repo}</span></span><span class="mono small muted right">${rel(r.started)}<br>${duration(runDuration(r))}</span></a>`)}</div>
           <div class="table-wrap hide-phone"><table class="t"><thead><tr><th>${t("Status")}</th><th>${t("Operation")}</th><th>${t("Repository")}</th><th class="hide-phone">${t("Summary")}</th><th>${t("When · trigger")}</th><th class="right">${t("Duration")}</th></tr></thead>
-          <tbody>${history.map((r) => h`<tr class="click" data-run="${r.id}"><td>${badge(r.status)}</td><td class="nowrap">${r.kind === "check" ? h`${t("Check")}${checkModeOf(r.summary) ? h` <span class="muted small">· ${checkModeOf(r.summary)}</span>` : ""}` : r.kind === "prune" ? t("Prune") : t("Restore test")}</td><td class="mono">${r.repo}</td>
-            <td class="hide-phone muted wrap-any">${r.summary ?? ""}</td><td class="mono small nowrap">${when(r.started)} · ${r.trigger === "schedule" ? t("schedule") : isCaughtUp(r) ? t("caught up") : r.trigger.split(":")[0]}</td><td class="num">${duration(runDuration(r))}</td></tr>`)}</tbody></table></div>`
+          <tbody>${history.map((r) => h`<tr class="click" data-run="${r.id}"><td>${badge(r.status)}</td><td class="nowrap">${r.kind === "check" ? h`${t("Check")}${checkModeOf(r.summary) ? h` <span class="muted small">· ${checkModeOf(r.summary)}</span>` : ""}` : r.kind === "prune" ? t("Prune") : r.kind === "copy" ? t("Copy|noun") : t("Restore test")}</td><td class="mono">${r.repo}</td>
+            <td class="hide-phone muted wrap-any">${r.summary ?? ""}</td><td class="mono small nowrap">${when(r.started)} · ${r.trigger === "schedule" ? t("schedule") : isCaughtUp(r) ? t("caught up") : /^after:/.test(r.trigger) ? trigger(r.trigger) : r.trigger.split(":")[0]}</td><td class="num">${duration(runDuration(r))}</td></tr>`)}</tbody></table></div>`
           : h`<div class="empty-ok">${icon("info")}${t("No checks or prunes yet.")}</div>`}
       </div>
       <div class="card pad enc-card" style="margin-top:24px">
@@ -61,6 +62,7 @@ export async function page(el, _params, { session, navigate }) {
     el.querySelectorAll("[data-prune]").forEach((b) => (b.onclick = () => pruneDialog(b.dataset.prune)));
     el.querySelectorAll("[data-more]").forEach((b) => (b.onclick = () => repoMenu(b, b.dataset.more)));
     el.querySelectorAll("[data-rt-settings]").forEach((b) => (b.onclick = () => rtSettings(b.dataset.rtSettings)));
+    el.querySelectorAll("[data-copy-settings]").forEach((b) => (b.onclick = () => copyDialog(b.dataset.copySettings)));
     el.querySelectorAll("[data-step]").forEach((b) => (b.onclick = () => step(b.dataset.repo, b.dataset.step, b)));
     if (focus) {
       el.querySelector(`[data-cr="${CSS.escape(focus)}"]`)?.scrollIntoView({ block: "start" });
@@ -132,12 +134,14 @@ export async function page(el, _params, { session, navigate }) {
       </div>
       <div class="show-phone ph-lastcheck"><span class="muted">${t("Last check")}</span><span style="flex:1"></span>${r.lastCheck ? h`${badge(r.lastCheck.status)}<span class="mono small">${rel(r.lastCheck.finished)}</span>` : h`<span class="muted small">${t("never ran")}</span>`}
         ${paused ? h`<div class="warn-text small" style="flex-basis:100%;display:flex;gap:4px;align-items:center">${icon("pause")}${r.damage ? t("Prune is paused until a clean Read all check") : t("Prune is paused until a clean check")}</div>` : ""}</div>
+      ${copyPhoneRow(r)}
       <div class="hide-phone" style="border-top:1px solid var(--border);padding-top:14px;display:flex;flex-direction:column;gap:8px;font-size:var(--text-sm)">
         <div class="rrow">${icon("shield")}<b class="rl">${t("Check")}</b><span class="mono small">${cronText(r.schedules?.check)}</span>${r.schedules?.check ? h`<span class="muted small">· ${checkMode(r.schedules.checkReadData)}</span>` : ""}
           ${r.lastCheck ? h`<span class="muted small">· ${ht("last {when}", { when: when(r.lastCheck.finished) })}</span> ${badge(r.lastCheck.status)}` : h`<span class="muted small">· ${t("never ran")}</span>`}</div>
         <div class="rrow">${icon("scissors")}<b class="rl">${t("Prune")}</b><span class="mono small">${cronText(r.schedules?.prune)}</span>${r.schedules?.nextPrune && !paused ? h`<span class="muted small">· ${t("next {when}", { when: rel(r.schedules.nextPrune) })}</span>` : ""}
           ${paused ? h`<span class="warn-text" style="display:inline-flex;gap:4px;align-items:center" title="${r.prunePause ?? ""}">${icon("pause")}${r.damage ? t("paused until a clean Read all check") : t("paused until a clean check")}</span>` : ""}</div>
         ${restoreTestRow(r, { isAdmin })}
+        ${copyRow(r, { isAdmin })}
       </div>
       ${restoreTestFailed(r)}
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -381,6 +385,10 @@ export async function page(el, _params, { session, navigate }) {
     if (v) load();
   }
 
+  async function copyDialog(name) {
+    if (await copySettings(data.repos.find((x) => x.name === name), data.sources.filter((s) => s.repo === name), data.repos)) load();
+  }
+
   function repoMenu(anchor, name) {
     const r = data.repos.find((x) => x.name === name);
     const s3 = /^s3(\+https?)?:\/\//.test(r.url);
@@ -391,6 +399,8 @@ export async function page(el, _params, { session, navigate }) {
       ...(matchMedia("(max-width: 767px)").matches ? adm({ label: t("Prune now"), icon: "scissors", disabled: paused, onClick: () => pruneDialog(name) }) : []),
       ...adm({ label: t("Test restore now"), icon: "archive-restore", onClick: () => startRestoreTest(name).then((x) => x && navigate(`runs/${x.runId}`)) }),
       { label: t("Restore test settings…"), icon: "sliders-horizontal", disabled: !isAdmin, disabledTag: isAdmin ? undefined : "admin", onClick: () => rtSettings(name) },
+      ...(r.copy ? [{ label: t("Copy to {repo} now", { repo: r.copy.to }), icon: "play", disabled: !can(session, "backup"), onClick: () => startCopy(name).then((x) => x && navigate(`runs/${x.runId}`)) }] : []),
+      ...adm({ label: t("Copy to another repository…"), icon: "copy", onClick: () => copyDialog(name) }),
       ...(s3 && isAdmin ? [{ label: t("Set soft limit…"), icon: "gauge", onClick: () => softLimitDialog(r) }] : []),
       ...adm({ label: t("Edit connection…"), icon: "pencil", onClick: () => editConnection(r).then((ok) => ok && load()) }),
       ...adm({ label: t("Passwords"), icon: "key-round", onClick: () => passwordsDialog(r) }),

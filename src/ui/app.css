@@ -1138,6 +1138,8 @@ table.t tr.click:focus-visible td { background: var(--surface-2); }
 .rt-opt input { margin-top: 3px; accent-color: var(--accent); }
 .rt-limits { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
 .rt-nofit { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+.cp-rules { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.cp-rules label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .rt-sources { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 6px; }
 .rt-seg { margin-top: 2px; }
 .rt-seg button { width: auto; padding: 0 10px; font-size: var(--text-sm); color: var(--text); white-space: nowrap; }
@@ -1149,6 +1151,7 @@ table.t tr.click:focus-visible td { background: var(--surface-2); }
   .rt-limits { grid-template-columns: 1fr; }
   .rt-sched { grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1.25fr); gap: 8px; }
   .rt-sched:has(> :nth-child(2):last-child) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .cp-rules { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 .rt-table .rt-total td { border-top: 1px solid var(--border-strong); font-weight: 600; }
 .rt-proves { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; color: var(--text-muted); }

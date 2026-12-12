@@ -101,6 +101,8 @@ Works now:
 - The server: schedules, retention after each backup, scheduled prune and check, run history, HTTP API with tokens.
 - Web UI: overview, sources, snapshots with a file browser and restore, runs with live progress,
   repositories, tokens, a source wizard with SSH setup, recovery kit; light and dark, desktop and phone, English and Ukrainian.
+- A second copy: snapshots copied to another repository after every backup or on a schedule, without reading the
+  sources again, kept by its own rules: [docs/copies.md](docs/copies.md).
 - Notifications by webhook or Telegram: failed backups and checks (once, then daily), recovery, offline clients,
   full storage, a weekly summary: [docs/notifications.md](docs/notifications.md).
 - MCP for agents, inbox sources for files agents upload, restored files back to agents

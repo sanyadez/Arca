@@ -1,5 +1,6 @@
 // Snapshots of all repositories: filters, per-day chart, grouping by day, file search, bulk forget.
 import { zoneTag, adminTag, api, badge, bytes, can, clock, copyText, duration, esc, h, ht, icon, locale, menu, modal, num, raw, select, shortAt, stamp, t, tn, toast, toastError, zone, dayKey, dayName, lastDays, dayKeyLabel } from "../lib.js";
+import { copyTag } from "../copies.js";
 import { checkMode, damageWhy, forgetUnreadable, marksTitle, reasonText, short } from "../integrity.js";
 
 const DAY_PAGE = 7; // days shown at first; "Load older days" adds more
@@ -334,7 +335,7 @@ export async function page(el, _params, { session, navigate }) {
       <td class="mono" title="${new Date(s.time).toLocaleString(locale, { timeZone: zone })}">${clock(s.time)}</td>
       <td class="name">${s.source}</td>
       <td class="mono muted hide-phone">${s.host}</td>
-      <td class="hide-phone">${s.tags.map((tag) => h`<span class="tag">${tag}</span> `)}</td>
+      <td class="hide-phone">${copyTag(s)} ${s.tags.map((tag) => h`<span class="tag">${tag}</span> `)}</td>
       <td class="num hide-phone">${num(s.stats?.files)}</td>
       <td class="num">${bytes(s.stats?.bytes ?? null)}</td>
       <td class="num">${bytes(s.stats?.newBytes ?? null, { plus: true })}</td>
@@ -353,7 +354,7 @@ export async function page(el, _params, { session, navigate }) {
   function phoneCard(s) {
     const errs = s.stats?.errors ?? 0;
     return h`<a class="card m-card" href="#/snapshots/${s.repo}/${s.id}" style="margin-top:8px">
-      <div class="top"><span class="ttl mono">${clock(s.time)} · ${s.source}</span><span class="meta">${s.id.slice(0, 8)} ${icon("chevron-right")}</span></div>
+      <div class="top"><span class="ttl mono">${clock(s.time)} · ${s.source} ${copyTag(s)}</span><span class="meta">${s.id.slice(0, 8)} ${icon("chevron-right")}</span></div>
       <div class="grid3"><div><div class="l">${t("Size")}</div><div class="v">${bytes(s.stats?.bytes ?? null)}</div></div><div><div class="l">${t("Added")}</div><div class="v">${bytes(s.stats?.newBytes ?? null, { plus: true })}</div></div>
         <div><div class="l">${t("Errors")}</div><div class="v">${errs ? h`<span style="color:var(--warn)">${icon("triangle-alert")}</span> ${errs}` : "0"}</div></div></div></a>`;
   }

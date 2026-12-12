@@ -244,13 +244,17 @@ const missedAt = (tr) => /^schedule:missed (\S+)$/.exec(tr ?? "")?.[1] ?? null;
 /** "api:admin-laptop" → "api: admin-laptop"; a caught-up run: "caught up, was due at 03:30" (with the date unless it is the day of the run). */
 export function trigger(tr, started) {
   const at = missedAt(tr);
+  const after = /^after:(\d+)$/.exec(tr ?? "");
+  if (after) return t("after run #{id}", { id: after[1] });
   if (!at) return tr ? tr.replace(/^(api|mcp):/, "$1: ") : "";
   if (started && dayKey(at) === dayKey(started)) return t("caught up, was due at {time}", { time: clock(at) });
   return t("caught up, was due on {date} at {time}", { date: new Date(at).toLocaleDateString(locale, { timeZone: zone, day: "numeric", month: "short" }), time: clock(at) });
 }
 
 /** "started by api: admin"; for a caught-up run only what trigger() says, it is a sentence of its own. */
-export const startedBy = (run) => (missedAt(run.trigger) ? trigger(run.trigger, run.started) : t("started by {trigger}", { trigger: trigger(run.trigger) }));
+export const startedBy = (run) => (isCaughtUp(run) || /^after:/.test(run.trigger ?? "") ? trigger(run.trigger, run.started) : t("started by {trigger}", { trigger: trigger(run.trigger) }));
+/** trigger() reads as "Started 03:40, <that>", not "by <that>". */
+export const ownWords = (run) => isCaughtUp(run) || /^after:/.test(run.trigger ?? "");
 export const isCaughtUp = (run) => !!missedAt(run.trigger);
 
 // ── status badges ──

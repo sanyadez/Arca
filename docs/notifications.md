@@ -15,7 +15,7 @@ Every channel has its own list of events:
 
 | Event | When |
 | --- | --- |
-| `run-failed` | A backup, prune or restore ended with an error. Sent once; while it keeps failing, a reminder at most every 6 hours. |
+| `run-failed` | A backup, prune, restore or [copy](copies.md) ended with an error. Sent once; while it keeps failing, a reminder at most every 6 hours. |
 | `check-failed` | A repository check found damaged or missing data. Same rules as `run-failed`. |
 | `restore-test-failed` | A [restore test](restore-test.md) found files that do not restore as backed up, or could not start. Same rules as `run-failed`. |
 | `client-offline` | A client has not called in for `clientOfflineHours` (default 24). |
@@ -115,7 +115,7 @@ const ok = timingSafeEqual(Buffer.from(expected), Buffer.from(req.headers["x-arc
 A server without power sends nothing. Two things help:
 
 **Missed runs.** Arca remembers the last minute its scheduler handled. After a start, a sleep or a clock that jumped
-forward, backups and checks whose time passed meanwhile run once each, however many times they missed, about two
+forward, backups, checks and scheduled copies whose time passed meanwhile run once each, however many times they missed, about two
 minutes later so that the network and the clients are back. Their trigger says when they were due ("caught up, was due
 at 03:30"; `schedule:missed <time>` in the API).
 

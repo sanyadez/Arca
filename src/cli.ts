@@ -410,9 +410,8 @@ async function freedLater(repo: Repository, deleted: number) {
 
 /** The second storage of `copy`: its own login where the two differ (ARCA_TO_…), else the usual one. */
 function openTarget(url: string) {
-  const e = process.env;
   return openBackend(url, {
-    s3: { accessKeyId: e.ARCA_TO_AWS_ACCESS_KEY_ID, secretAccessKey: e.ARCA_TO_AWS_SECRET_ACCESS_KEY },
-    webdav: { username: e.ARCA_TO_WEBDAV_USER, password: e.ARCA_TO_WEBDAV_PASSWORD },
+    s3: { accessKeyId: process.env.ARCA_TO_AWS_ACCESS_KEY_ID, secretAccessKey: process.env.ARCA_TO_AWS_SECRET_ACCESS_KEY },
+    webdav: { username: process.env.ARCA_TO_WEBDAV_USER, password: process.env.ARCA_TO_WEBDAV_PASSWORD },
   });
 }

@@ -4,12 +4,12 @@ import { api, badge, bytes, can, copyText, cronText, h, ht, icon, modal, num, ra
 const GiB = 1024 ** 3;
 const FILES = [50, 100, 200, 500, 1000];
 const SIZES = [1, 5, 10, 50, 100].map((n) => n * GiB);
-const DAYS = () => [t("Sunday"), t("Monday"), t("Tuesday"), t("Wednesday"), t("Thursday"), t("Friday"), t("Saturday")];
+export const DAYS = () => [t("Sunday"), t("Monday"), t("Tuesday"), t("Wednesday"), t("Thursday"), t("Friday"), t("Saturday")];
 
-const dayOf = (n) => t("Day {n}", { n });
+export const dayOf = (n) => t("Day {n}", { n });
 
 /** A cron expression of the restore test as the form's fields, or null for anything else. */
-function parseSchedule(expr) {
+export function parseSchedule(expr) {
   const [mi, ho, dom, mon, dow] = String(expr ?? "").trim().split(/\s+/);
   const num = (x) => /^\d+$/.test(x ?? "");
   if (!num(mi) || !num(ho) || mon !== "*") return null;
@@ -19,7 +19,7 @@ function parseSchedule(expr) {
   if (dom === "*" && dow === "*") return { every: "daily", day: 1, time };
   return null;
 }
-function toCron({ every, day, time }) {
+export function toCron({ every, day, time }) {
   const [hh, mm] = time.split(":").map(Number);
   return every === "monthly" ? `${mm} ${hh} ${day} * *` : every === "weekly" ? `${mm} ${hh} * * ${day}` : `${mm} ${hh} * * *`;
 }
