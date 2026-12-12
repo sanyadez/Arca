@@ -606,6 +606,15 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     }
   }, 60_000);
 
+  test("on a phone the wizard footer with Next sits above the bottom menu", async () => {
+    await browser.viewport(390, 844);
+    await browser.go("sources/new");
+    const r = await browser.eval(`(() => { const f = document.querySelector(".wiz-foot").getBoundingClientRect(); const m = document.querySelector(".tabbar").getBoundingClientRect(); return { foot: Math.round(f.bottom), menu: Math.round(m.top), inView: f.top < innerHeight }; })()`);
+    expect(r.foot).toBeLessThanOrEqual(r.menu + 1);
+    expect(r.inView).toBe(true);
+    await browser.viewport(1280, 900);
+  }, 60_000);
+
   test("a run whose After command failed offers to run it again", async () => {
     await browser.viewport(1440, 900);
     await browser.go(`runs/${hookRun}`);

@@ -529,8 +529,11 @@ table.t tr.picked td { background: var(--accent-soft); }
 .tag .x { border: 0; background: none; padding: 0 0 0 4px; cursor: pointer; color: var(--text-muted); display: inline-grid; place-items: center; }
 .tag .x .i { width: 12px; height: 12px; }
 select.input { appearance: auto; }
+/* the footer's own hint (Back up now after saving) wraps instead of being cut */
+.wiz-foot .grow:has(.foot-check) { white-space: normal; overflow: visible; }
 @media (max-width: 767px) {
-  .wiz-foot { margin: 16px -16px -16px; padding: 12px 16px; }
+  /* above the bottom menu, as the save bar: Next stays in reach on every step */
+  .wiz-foot { margin: 16px -16px 0; padding: 12px 16px; bottom: calc(56px + env(safe-area-inset-bottom, 0px)); }
   .stepper .stp span:last-child { display: none; }
 }
 .hint { font-size: var(--text-xs); color: var(--text-muted); }
@@ -1290,8 +1293,9 @@ div.rt-list.show-phone:not(.card) { margin-top: 16px; border: 1px solid var(--bo
 .save-bar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; gap: 12px; margin: 24px -32px -32px; padding: 12px 32px; background: var(--surface); border-top: 1px solid var(--border); font-size: var(--text-sm); color: var(--text-muted); }
 .save-bar .grow { flex: 1; }
 .save-bar .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
-.cfg-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
-.cfg-actions .btn { justify-content: center; }
+/* two buttons side by side while they fit, else one per row (long translations) */
+.cfg-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 8px; margin-top: 14px; }
+.cfg-actions .btn { justify-content: center; white-space: normal; height: auto; min-height: var(--control-md); }
 @media (max-width: 767px) {
   .save-bar { margin: 16px -16px 0; padding: 10px 16px; bottom: calc(56px + env(safe-area-inset-bottom, 0px)); flex-wrap: wrap; }
   .save-bar .grow { flex-basis: calc(100% - 20px); }
