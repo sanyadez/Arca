@@ -99,3 +99,84 @@ test("release waits for a refresh on its way: the lock does not come back", asyn
   await Bun.sleep(80);
   expect(await be.list("locks")).toEqual([]);
 });
+
+// ── locks: the writer's clock alone never makes a live lock abandoned; a holder whose lock is gone stops ──
+
+const lockOf = (o: Partial<{ time: string; host: string; pid: number; exclusive: boolean }>) => ({ time: new Date().toISOString(), exclusive: false, host: "laptop", pid: 1, what: "backup", ...o });
+
+test("a live lock from a machine whose clock is 31 min behind is not taken for abandoned", async () => {
+  const { be, repo } = await setup();
+  await repo.putSealedAt(`locks/${"a".repeat(32)}`, lockOf({ time: new Date(Date.now() - 31 * 60_000).toISOString() }));
+  await expect(Lock.acquire(repo, true, "prune")).rejects.toThrow("busy");
+  expect((await be.list("locks")).length).toBe(1);
+});
+
+test("abandoned: a dead pid on this host, a day-old time, or unchanged for 30 min as this process sees it", async () => {
+  const { hostname } = await import("node:os");
+  const { lockClock } = await import("../src/core/lock");
+  const { be, repo } = await setup();
+  const dead = Bun.spawn(["true"]);
+  await dead.exited;
+  await repo.putSealedAt(`locks/${"b".repeat(32)}`, lockOf({ host: hostname(), pid: dead.pid }));
+  await repo.putSealedAt(`locks/${"c".repeat(32)}`, lockOf({ time: new Date(Date.now() - 25 * 3600_000).toISOString() }));
+  (await Lock.acquire(repo, true, "prune")).release();
+  await Bun.sleep(20);
+  expect(await be.list("locks")).toEqual([]);
+
+  const real = lockClock.now;
+  let t = real();
+  lockClock.now = () => t;
+  try {
+    const name = `locks/${"d".repeat(32)}`;
+    await repo.putSealedAt(name, lockOf({}));
+    await expect(Lock.acquire(repo, true, "prune")).rejects.toThrow("busy"); // first seen
+    t += 20 * 60_000;
+    await repo.putSealedAt(name, lockOf({})); // refreshed: changed
+    t += 20 * 60_000;
+    await expect(Lock.acquire(repo, true, "prune")).rejects.toThrow("busy"); // changed since: alive
+    t += 31 * 60_000;
+    const l = await Lock.acquire(repo, true, "prune"); // unchanged for 31 min: abandoned
+    await l.release();
+  } finally {
+    lockClock.now = real;
+  }
+});
+
+test("a backup whose lock was removed meanwhile writes no snapshot", async () => {
+  const { be, repo } = await setup();
+  const src = await tmp();
+  await writeFile(join(src, "a.txt"), "a");
+  const { withLock } = await import("../src/core/lock");
+  const e = await withLock(repo, false, "backup", async () => {
+    for (const f of await be.list("locks")) await be.delete(f.name);
+    return backup(repo, { root: src, source: "s" });
+  }).catch((x) => x);
+  expect(e?.name).toBe("LockLostError");
+  expect(await be.list("snapshots")).toEqual([]);
+});
+
+test("a prune whose lock was removed meanwhile deletes nothing", async () => {
+  const { be, repo } = await setup();
+  const src = await tmp();
+  await writeFile(join(src, "a.bin"), rnd(100_000));
+  const s1 = await backup(repo, { root: src, source: "s" });
+  await repo.deleteSnapshot(s1.id);
+  const before = (await be.list("data")).length;
+  const { withLock } = await import("../src/core/lock");
+  const e = await withLock(repo, true, "prune", async () => {
+    for (const f of await be.list("locks")) await be.delete(f.name);
+    return prune(repo);
+  }).catch((x) => x);
+  expect(e?.name).toBe("LockLostError");
+  expect((await be.list("data")).length).toBe(before);
+});
+
+test("a refresh does not write back a lock another process removed", async () => {
+  const { be, repo } = await setup();
+  const lock = await Lock.acquire(repo, false, "backup");
+  for (const f of await be.list("locks")) await be.delete(f.name);
+  await (lock as any).refresh();
+  expect(await be.list("locks")).toEqual([]);
+  await expect(lock.assertHeld()).rejects.toThrow("gone");
+  await lock.release();
+});

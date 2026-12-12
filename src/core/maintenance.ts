@@ -114,6 +114,7 @@ export async function prune(repo: Repository, o: { dryRun?: boolean; repackBelow
   };
   if (o.dryRun || (toDelete.size === 0 && repo.indexFileIds().length <= 1)) return result;
 
+  await repo.assertLocked();
   // Repack the needed blobs from half-empty packs.
   for (const pack of toRepack) {
     const need = (blobsByPack.get(pack) ?? []).filter((id) => used.has(id) && repo.lookup(id)?.pack === pack);
@@ -128,7 +129,10 @@ export async function prune(repo: Repository, o: { dryRun?: boolean; repackBelow
   }
   await repo.flush();
 
+  await repo.assertLocked();
   const { replaced } = await repo.writeFullIndex((id, e) => used.has(id) && !toDelete.has(e.pack));
+  // Nothing is deleted without the lock: a backup that started since may use these packs.
+  await repo.assertLocked();
   for (const ix of replaced) await repo.backend.delete(`index/${ix}`);
   for (const pack of toDelete) await repo.backend.delete(packPath(pack));
   return result;
@@ -399,7 +403,9 @@ export async function repairIndex(repo: Repository, o: { badBlobs?: string[]; dr
   }
   const res: RepairResult = { dropped: drop.size, missingPacks: [...missing], damagedBlobs: damaged, dryRun: !!o.dryRun };
   if (o.dryRun || !drop.size) return res;
+  await repo.assertLocked();
   const { replaced } = await repo.writeFullIndex((id) => !drop.has(id));
+  await repo.assertLocked();
   for (const ix of replaced) await repo.backend.delete(`index/${ix}`);
   return res;
 }

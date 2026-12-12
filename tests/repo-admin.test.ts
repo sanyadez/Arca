@@ -156,7 +156,7 @@ describe("locks", () => {
     const { svc, call } = await setup();
     try {
       const repo = await svc.repo("main");
-      const old = new Date(Date.now() - 45 * 60_000).toISOString();
+      const old = new Date(Date.now() - 25 * 3600_000).toISOString(); // a day old: abandoned whatever the clocks
       await repo.putSealedAt("locks/aaaaaaaaaaaaaaaa", { time: old, exclusive: true, host: "old-server", pid: 4127, what: "prune" });
       await repo.putSealedAt("locks/bbbbbbbbbbbbbbbb", { time: new Date().toISOString(), exclusive: false, host: "laptop", pid: 77, what: "backup" });
       const l = (await call("GET", "/api/repos/main/locks")).locks;

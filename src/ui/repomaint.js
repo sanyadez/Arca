@@ -241,7 +241,7 @@ export async function unlockDialog(repo) {
       title: t("Remove this lock?"),
       body: h`<div class="notice warn">${icon("triangle-alert")}<div>${t("Only when that process is no longer running. Removing the lock of a live prune lets a backup write while packs are being deleted, which can lose data.")}</div></div>
         <dl class="kv"><dt>${t("Held by")}</dt><dd>${who(l)}</dd><dt>${t("Since")}</dt><dd>${l.time ? exact(l.time) : "—"}</dd><dt>${t("Kind")}</dt><dd>${l.exclusive ? t("exclusive (prune)") : t("shared (backup, check, restore)")}</dd></dl>
-        ${l.stale ? h`<p class="muted small" style="margin:0">${t("Not refreshed for over 30 minutes: its process has most likely stopped.")}</p>` : h`<p class="small" style="margin:0"><b>${t("It was refreshed less than 30 minutes ago: check that process on {host} first.", { host: l.host || "?" })}</b></p>`}`,
+        ${l.stale ? h`<p class="muted small" style="margin:0">${t("Its process has stopped: it is not running on this server, or the lock has not changed for over 30 minutes.")}</p>` : h`<p class="small" style="margin:0"><b>${t("Its process may still be running: check it on {host} first.", { host: l.host || "?" })}</b></p>`}`,
       actions: [{ label: t("Remove lock"), kind: "danger", icon: "lock-open", value: true }],
     });
     if (!ok) return;

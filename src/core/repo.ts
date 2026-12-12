@@ -246,6 +246,12 @@ export class Repository {
   private openJson<T>(data: Uint8Array, what: string): T {
     return fromJson<T>(decrypt(this.key.enc, data, what));
   }
+  /** Locks this process holds on the repository (lock.ts): checked before a snapshot is written or data deleted. */
+  readonly heldLocks = new Set<{ assertHeld(): Promise<void> }>();
+  async assertLocked() {
+    for (const l of this.heldLocks) await l.assertHeld();
+  }
+
   /** Decrypt encrypted JSON written by someone else (a client's snapshot or lock, to check it before it is stored). */
   openSealed<T>(data: Uint8Array, what: string): T {
     return this.openJson<T>(data, what);

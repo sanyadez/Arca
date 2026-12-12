@@ -1,15 +1,55 @@
 /**
  * Repository locks: files `locks/<random id>`. Shared for backup/restore/check,
  * exclusive for prune (it deletes packs, so nobody else may write meanwhile).
- * A lock is refreshed every 5 min; one older than 30 min is considered abandoned (the process died).
+ * A lock is refreshed every 5 min (its file changes each time). It is abandoned when its process is gone: on this
+ * host, its pid is not running; elsewhere, this process saw the file unchanged for 30 min by its own clock, or its
+ * time is a day old. The writer's clock alone never decides: a machine whose clock is behind does not lose a live lock.
+ * The holder checks that its lock is still there before it writes a snapshot or deletes anything.
  */
 import { NotFoundError } from "../backends/types";
+import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { randomHex } from "./crypto";
 import type { Repository } from "./repo";
 
 export const STALE_MS = 30 * 60 * 1000;
+/** By the lock's own time: old enough that no clock is that wrong. */
+export const STALE_BY_TIME_MS = 24 * 60 * 60 * 1000;
 const REFRESH_MS = 5 * 60 * 1000;
+
+/** The clock for "seen unchanged for": replaceable in tests. */
+export const lockClock = { now: () => performance.now() + performance.timeOrigin };
+
+/** What this process saw of other processes' locks: the file's contents and since when they stayed the same. */
+const seen = new Map<string, { sig: string; since: number }>();
+
+const pidAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e: any) {
+    return e?.code === "EPERM"; // running, as another user
+  }
+};
+
+/** Whether a lock's process is gone (see the top of the file). Each call is an observation. */
+export function abandoned(name: string, raw: Uint8Array, l: LockInfo): boolean {
+  if (l.host === hostname() && l.pid > 0 && l.pid !== process.pid && !pidAlive(l.pid)) return true;
+  const sig = createHash("sha256").update(raw).digest("hex");
+  const now = lockClock.now();
+  const o = seen.get(name);
+  if (!o || o.sig !== sig) seen.set(name, { sig, since: now });
+  else if (now - o.since > STALE_MS) return true;
+  return Date.now() - Date.parse(l.time) > STALE_BY_TIME_MS;
+}
+
+/** The lock of this operation was removed by another process (it took it for abandoned): stop before writing. */
+export class LockLostError extends Error {
+  constructor(path: string) {
+    super(`The repository lock ${path.split("/").pop()!.slice(0, 8)} is gone (another process removed it): stopping without writing or deleting. Run the operation again`);
+    this.name = "LockLostError";
+  }
+}
 
 export interface LockInfo {
   time: string;
@@ -21,6 +61,7 @@ export interface LockInfo {
 
 export class Lock {
   private timer: ReturnType<typeof setInterval> | undefined;
+  private lost = false;
   private constructor(
     private repo: Repository,
     readonly path: string,
@@ -42,22 +83,32 @@ export class Lock {
       await repo.backend.delete(path);
       throw again;
     }
-    return new Lock(repo, path, info);
+    const lock = new Lock(repo, path, info);
+    repo.heldLocks.add(lock);
+    return lock;
+  }
+
+  /** Throws LockLostError if the lock file is not there anymore. */
+  async assertHeld() {
+    if (!this.lost && !(await this.repo.backend.exists(this.path))) this.lost = true;
+    if (this.lost) throw new LockLostError(this.path);
   }
 
   private static async findConflict(repo: Repository, exclusive: boolean, own: string): Promise<Error | null> {
     for (const f of await repo.backend.list("locks")) {
       if (f.name === own) continue;
       let l: LockInfo;
+      let raw: Uint8Array;
       try {
-        l = await repo.getSealed<LockInfo>(f.name);
+        raw = await repo.backend.get(f.name);
+        l = repo.openSealed<LockInfo>(raw, f.name);
       } catch (e) {
         if (e instanceof NotFoundError) continue; // released between list and get
         // Unreadable (the storage failed, or the file is cut short): it may belong to a live process, so in doubt
         // the repository is busy. A lock left by a dead process is removed under Repositories → Locks.
         return new Error(`Repository is busy: lock ${f.name.split("/").pop()!.slice(0, 8)} cannot be read (${(e as Error)?.message ?? e}); if no process uses the repository, remove it`);
       }
-      if (Date.now() - Date.parse(l.time) > STALE_MS) {
+      if (abandoned(f.name, raw, l)) {
         await repo.backend.delete(f.name).catch(() => {});
         continue;
       }
@@ -71,12 +122,20 @@ export class Lock {
 
   private refresh() {
     this.info.time = new Date().toISOString();
-    this.refreshing = this.repo.putSealedAt(this.path, this.info).catch(() => {});
+    this.refreshing = (async () => {
+      // Removed by another process: writing it back would hide that. The holder stops at its next check.
+      if (this.lost || !(await this.repo.backend.exists(this.path))) {
+        this.lost = true;
+        return;
+      }
+      await this.repo.putSealedAt(this.path, this.info);
+    })().catch(() => {});
     return this.refreshing;
   }
 
   async release() {
     clearInterval(this.timer);
+    this.repo.heldLocks.delete(this);
     // A refresh still on its way would write the lock back after the delete.
     await this.refreshing;
     await this.repo.backend.delete(this.path).catch(() => {});
@@ -86,7 +145,7 @@ export class Lock {
 export interface LockEntry extends LockInfo {
   /** locks/<id> */
   id: string;
-  /** Older than STALE_MS: its process stopped refreshing it. */
+  /** Its process is gone (see abandoned()). */
   stale: boolean;
 }
 
@@ -96,8 +155,9 @@ export async function listLocks(repo: Repository): Promise<LockEntry[]> {
   for (const f of await repo.backend.list("locks")) {
     const id = f.name.slice("locks/".length);
     try {
-      const l = await repo.getSealed<LockInfo>(f.name);
-      out.push({ ...l, id, stale: Date.now() - Date.parse(l.time) > STALE_MS });
+      const raw = await repo.backend.get(f.name);
+      const l = repo.openSealed<LockInfo>(raw, f.name);
+      out.push({ ...l, id, stale: abandoned(f.name, raw, l) });
     } catch {
       // vanished meanwhile, or not ours to read: shown so it can still be removed
       out.push({ id, time: "", exclusive: false, host: "", pid: 0, what: "unreadable lock file", stale: true });

@@ -312,6 +312,8 @@ export async function backup(repo: Repository, o: BackupOptions): Promise<Backup
     ...(o.note ? { note: o.note } : {}),
     stats,
   };
+  // Lock removed meanwhile (taken for abandoned): a prune may have deleted packs this snapshot uses. Do not commit it.
+  await repo.assertLocked();
   const id = await repo.saveSnapshot(snapshot);
   prog.stage = "done";
   progress();
