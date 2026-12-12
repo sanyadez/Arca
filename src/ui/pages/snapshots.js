@@ -10,6 +10,7 @@ export async function page(el, _params, { session, navigate }) {
   let all = [];
   let marks = {}; // repo → what its last check found (unreadable snapshot files, snapshots with damaged files)
   let days = DAY_PAGE;
+  let phoneMore = false; // the five filter lists, folded on a phone
   let active = []; // backups running now: shown in the Today row, their snapshot comes when they end
   const selected = new Map(); // key repo/id → row
   let searchCtl = null;
@@ -70,17 +71,19 @@ export async function page(el, _params, { session, navigate }) {
     // each value with how many snapshots it has, as in the list of the design
     const opts = (k, allLabel, short = t("All")) => [["", allLabel, snaps(all.length), short], ...uniq(k).map((v) => [v, v, snaps(all.filter((s) => vals(s, k).includes(v)).length)])];
     const n = (k) => uniq(k).length;
-    el.querySelector("#toolbar").innerHTML = h`<div class="dd-row">
+    el.querySelector("#toolbar").innerHTML = h`<div id="ph-chip-row"></div><div class="dd-row ${phoneMore ? "" : "ph-folded"}">
       ${select("f-source", t("Source"), opts("source", t("All sources")), f.source, { search: t("Search {n} sources…"), group: t("Sources"), groupCount: tn("{n} source", "{n} sources", n("source")) })}
       ${select("f-repo", t("Repository"), opts("repo", t("All repositories")), f.repo, { search: t("Search {n} repositories…"), group: t("Repositories"), groupCount: tn("{n} repository", "{n} repositories", n("repo")) })}
       ${select("f-host", t("Host"), opts("host", t("All hosts")), f.host, { search: t("Search {n} hosts…"), group: t("Hosts"), groupCount: tn("{n} host", "{n} hosts", n("host")) })}
       ${select("f-tag", t("Tag"), opts("tags", t("Any tag"), t("Any")), f.tag, { search: t("Search {n} tags…"), group: t("Tags"), groupCount: tn("{n} tag", "{n} tags", n("tags")) })}
       ${select("f-status", t("Status"), [["", t("All")], ["problems", problemCount() ? t("Problems ({n})", { n: problemCount() }) : t("Problems")], ["errors", t("Read errors")], ["ok", t("OK")]], f.status)}</div>
       <label class="search">${icon("search")}<input class="input" id="find" type="search" placeholder="${t("Find a file in snapshots…")}" /></label>`.s;
+    phoneChips();
     for (const k of ["source", "repo", "host", "tag", "status"])
       el.querySelector(`#f-${k}`).onchange = (e) => {
         f[k] = e.target.value;
         days = DAY_PAGE;
+        phoneChips(); // the lists stay: redrawing them would take the focus from the one just used
         draw();
       };
     let timer;
@@ -88,6 +91,37 @@ export async function page(el, _params, { session, navigate }) {
       clearTimeout(timer);
       timer = setTimeout(() => search(e.target.value.trim()), 350);
     });
+  }
+
+  /** On a phone: chips for the usual cuts (all, problems, a repository); the five lists fold under Filters. */
+  function phoneChips() {
+    const box = el.querySelector("#ph-chip-row");
+    const pc = problemCount();
+    const repos = [...new Set(all.map((s) => s.repo))].sort();
+    const more = ["source", "host", "tag"].filter((k) => f[k]).length + (f.status && f.status !== "problems" ? 1 : 0);
+    box.innerHTML = h`<div class="chip-group ph-chips show-phone">
+      <button class="chip" id="ph-more" aria-expanded="${phoneMore ? "true" : "false"}">${icon("sliders-horizontal")}${t("Filters")}${more ? h` <span class="count">${more}</span>` : ""}</button>
+      <button class="chip ${!f.status && !f.repo ? "on" : ""}" data-pc="all">${t("All")}</button>
+      ${pc ? h`<button class="chip ${f.status === "problems" ? "on" : ""}" data-pc="problems">${t("Problems")} <span class="count">${pc}</span></button>` : ""}
+      ${repos.length > 1 ? repos.map((r) => h`<button class="chip ${f.repo === r ? "on" : ""}" data-pc-repo="${r}">${r}</button>`) : ""}</div>`.s;
+    box.querySelectorAll("[data-pc]").forEach((b) => (b.onclick = () => {
+      if (b.dataset.pc === "all") Object.assign(f, { status: "", repo: "" });
+      else f.status = f.status === "problems" ? "" : "problems";
+      days = DAY_PAGE;
+      toolbar();
+      draw();
+    }));
+    box.querySelectorAll("[data-pc-repo]").forEach((b) => (b.onclick = () => {
+      f.repo = f.repo === b.dataset.pcRepo ? "" : b.dataset.pcRepo;
+      days = DAY_PAGE;
+      toolbar();
+      draw();
+    }));
+    box.querySelector("#ph-more").onclick = () => {
+      phoneMore = !phoneMore;
+      el.querySelector("#toolbar .dd-row").classList.toggle("ph-folded", !phoneMore);
+      phoneChips();
+    };
   }
 
   async function search(q) {
@@ -124,7 +158,7 @@ export async function page(el, _params, { session, navigate }) {
             ? t("Prune of {repo} is paused until a clean check: the data an unreadable snapshot points to cannot be told apart from garbage.", { repo })
             : t("Prune of {repo} is paused until a clean check: it could drop data that is still needed.", { repo });
           return h`<div class="nb danger ib">${icon("circle-x")}<div class="grow"><div class="nb-t">${marksTitle(repo, m)}</div><div class="small">${found} ${paused}</div></div>
-            <div class="ib-actions">${n ? h`<button class="btn secondary sm hide-phone" data-show-problems>${icon("filter")}${tn("Show {n} problem", "Show {n} problems", n)}</button>` : ""}
+            <div class="ib-actions">${n ? h`<button class="btn secondary sm" data-show-problems>${icon("filter")}${tn("Show {n} problem", "Show {n} problems", n)}</button>` : ""}
               <a class="btn secondary sm" href="#/repositories?check=${encodeURIComponent(repo)}">${icon("shield")}${t("Open check result")}</a></div></div>`;
         })}</div>`.s
       : "";

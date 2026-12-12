@@ -383,9 +383,18 @@ textarea.input:focus { padding: 7px 11px; }
   .metric .value { font-size: 22px; }
   /* touch targets: 44 px on a phone */
   .btn, .btn.sm { height: 44px; } .btn.icon, .btn.icon.sm { width: 44px; }
-  .seg button { height: 40px; width: 44px; }
+  .seg button { height: 44px; width: 44px; }
+  .btn.lg { height: 44px; }
   .chip-group .chip, .filters .chip { height: 44px; }
-  .search input, .input, select.input { height: 44px; }
+  .search input, .input, .input.big, select.input { height: 44px; }
+  /* a step of the stepper: a 28 px circle, the touch target reaches 44 px around it */
+  .stp { position: relative; }
+  .stp::after { content: ""; position: absolute; inset: -8px; }
+  .counters .grp > div { min-width: 0; }
+  .stages, .counters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .counters .grp { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .counters .v { font-size: 18px; }
+  .counters .l, .counters .v { overflow-wrap: anywhere; }
   textarea.input { height: auto; }
   .hide-phone { display: none !important; }
   .stages, .counters { grid-template-columns: 1fr 1fr; }
@@ -1194,3 +1203,29 @@ td.wrap-any { overflow-wrap: anywhere; }
 .rt-li .i { width: 14px; height: 14px; vertical-align: -2px; }
 div.rt-list.show-phone:not(.card) { margin-top: 16px; border: 1px solid var(--border); border-radius: var(--radius-md); }
 @media (max-width: 767px) { .rt-list.show-phone { display: block; } }
+
+/* Access on a phone: a card per token */
+.tk-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border); }
+.tk-card:first-child { border-top: 0; }
+.tk-top { display: flex; align-items: center; gap: 8px; }
+.tk-card .kv { margin: 0; }
+@media (max-width: 767px) {
+  /* a Copy button (44 px) never sticks out of a one-line code block */
+  .code:has(> .copy) { min-height: 56px; }
+}
+@media (max-width: 767px) {
+  /* Runs: Filters, then the status chips in one row that fades out at the edge */
+  #filters { -webkit-mask-image: linear-gradient(to right, #000 85%, transparent); mask-image: linear-gradient(to right, #000 85%, transparent); padding-right: 40px; }
+  #filters .chip-group > .label { display: none; }
+  .ph-filters { flex: none; }
+  .ph-filter-sheet .chip-group { flex-wrap: wrap; }
+}
+.ph-chips { display: none; }
+@media (max-width: 767px) {
+  /* Snapshots: chips for All / Problems / a repository; the filter lists fold under Filters */
+  .ph-chips.show-phone { display: flex; flex-wrap: nowrap; gap: 8px; overflow-x: auto; scrollbar-width: none; margin-bottom: 12px; }
+  .ph-chips .chip { flex: none; height: 44px; }
+  .ph-chips { -webkit-mask-image: linear-gradient(to right, #000 85%, transparent); mask-image: linear-gradient(to right, #000 85%, transparent); padding-right: 40px; }
+  .dd-row.ph-folded { display: none; }
+}
+.tk-top .btn { margin-left: auto; }

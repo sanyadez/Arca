@@ -1,5 +1,5 @@
 // Runs: what is running now and the history of every backup, prune, check and restore.
-import { api, badge, h, icon, num, runDuration, sourcePath, t, tn, toast, toastError, trigger, when, duration, dayKey, loadFailed } from "../lib.js";
+import { api, badge, h, icon, modal, num, runDuration, sourcePath, t, tn, toast, toastError, trigger, when, duration, dayKey, loadFailed } from "../lib.js";
 import { listOpenIn } from "../dropdown.js";
 import { progressOf } from "./overview.js";
 
@@ -62,11 +62,35 @@ export async function page(el, _params, { navigate }) {
       ? h`<h2 class="section" style="margin-top:0">${t("Running now")} <span class="muted">${queued ? t("{running} running, {queued} queued", { running, queued }) : t("{n} running", { n: running })}</span></h2>
         <div class="card">${d.active.map(activeRow)}</div>`.s
       : "";
+    // On a phone: Filters (Type, Trigger) in a sheet, the status chips in one scrolling row.
+    const typeChips = chips(t("Type"), "kind", [["", t("All")], ["backup", t("Backup")], ["prune", t("Prune")], ["check", t("Check")], ["restore", t("Restore")], ["restore-test", t("Restore test")], ["repair", t("Index repair")], ["upload", t("Upload")], ["download", t("Download")]]);
+    const triggerChips = chips(t("Trigger"), "trigger", [["", t("All")], ["schedule", t("Schedule")], ["api", "API"], ["mcp", "MCP"]]);
+    const more = (f.kind ? 1 : 0) + (f.trigger ? 1 : 0) + (f.source ? 1 : 0);
     el.querySelector("#filters").innerHTML = h`
-      ${f.source ? h`<div class="chip-group"><span class="label">${t("Source")}</span><button class="chip on" data-clear-source>${f.source} ${icon("x")}</button></div>` : ""}
-      ${chips(t("Type"), "kind", [["", t("All")], ["backup", t("Backup")], ["prune", t("Prune")], ["check", t("Check")], ["restore", t("Restore")], ["restore-test", t("Restore test")], ["repair", t("Index repair")], ["upload", t("Upload")], ["download", t("Download")]])}
+      <button class="btn secondary show-phone-inline ph-filters" id="ph-filters">${icon("sliders-horizontal")}${t("Filters")}${more ? h` <span class="count">${more}</span>` : ""}</button>
+      ${f.source ? h`<div class="chip-group hide-phone"><span class="label">${t("Source")}</span><button class="chip on" data-clear-source>${f.source} ${icon("x")}</button></div>` : ""}
+      <div class="hide-phone">${typeChips}</div>
       ${chips(t("Status"), "status", [["", t("All")], ["error", t("Failed"), "danger"], ["warning", t("Warning"), "warn"], ["running", t("Running"), "info"], ["interrupted", t("Interrupted"), "interrupted"]], d.statusCounts)}
-      ${chips(t("Trigger"), "trigger", [["", t("All")], ["schedule", t("Schedule")], ["api", "API"], ["mcp", "MCP"]])}`.s;
+      <div class="hide-phone">${triggerChips}</div>`.s;
+    el.querySelector("#ph-filters").onclick = () =>
+      modal({
+        title: t("Filters"),
+        body: h`<div class="stack ph-filter-sheet">${f.source ? h`<div class="chip-group"><span class="label">${t("Source")}</span><button class="chip on" data-clear-source>${f.source} ${icon("x")}</button></div>` : ""}${typeChips}${triggerChips}</div>`,
+        cancel: t("Close"),
+        onMount: (m) => {
+          m.querySelectorAll("[data-f]").forEach((b) => (b.onclick = () => {
+            f[b.dataset.f] = b.dataset.v;
+            f.offset = 0;
+            m.querySelector("[data-v='__cancel']")?.click();
+            reload();
+          }));
+          m.querySelector("[data-clear-source]")?.addEventListener("click", () => {
+            f.source = "";
+            m.querySelector("[data-v='__cancel']")?.click();
+            reload();
+          });
+        },
+      });
     el.querySelector("#table").innerHTML = (d.runs.length ? h`<div class="hide-phone">${table(d.runs)}</div><div class="show-phone" style="padding:0 12px 12px">${phoneRuns(d.runs)}</div>` : h`<div class="empty-ok">${icon("info")}${tn("No runs match these filters in the last {n} day.", "No runs match these filters in the last {n} days.", DAYS)}</div>`).s +
       h`<div class="pager"><span>${tn("{shown} of {n} run in the last {days} days.", "{shown} of {n} runs in the last {days} days.", d.total, { shown: num(Math.min(d.total, f.offset + d.runs.length)), days: DAYS })}</span>
         <div class="btns"><button class="btn secondary" id="prev" ${f.offset === 0 ? "disabled" : ""}>${icon("chevron-left")}${t("Previous")}</button>
@@ -134,7 +158,7 @@ export async function page(el, _params, { navigate }) {
       return h`${head}<a class="card m-card" href="#/runs/${r.id}" style="margin-top:8px">
         <div class="top">${badge(r.status)}<span class="meta">${when(r.started)} · ${duration(runDuration(r))}</span></div>
         <div class="top"><span class="ttl">${KIND_LABEL[r.kind] ?? r.kind} · ${r.source ?? r.repo}</span>${icon("chevron-right")}</div>
-        ${r.summary ? h`<div class="meta" style="white-space:normal">${r.summary}</div>` : ""}</a>`;
+        ${r.summary ? h`<div class="meta" style="white-space:normal;overflow-wrap:anywhere">${r.summary}</div>` : ""}</a>`;
     });
   }
 

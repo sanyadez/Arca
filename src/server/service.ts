@@ -1151,9 +1151,10 @@ export class Service {
         .filter((s) => s.status === "error" || s.status === "warning")
         .map((s) => {
           const a = "inbox" in s ? s.inbox?.alert : null;
-          if (a?.kind === "token-expired") return { kind: "source" as const, name: s.name, status: s.status, summary: `Upload token ${a.token} expired: agents cannot upload here`, at: a.expired, runId: null };
-          if (a?.kind === "rejected") return { kind: "source" as const, name: s.name, status: s.status, summary: `Last upload rejected: ${a.summary}`, at: a.at, runId: a.runId };
-          return { kind: "source" as const, name: s.name, status: s.status, summary: s.lastRun?.summary ?? "", at: s.lastRun?.finished ?? null, runId: s.lastRun?.id ?? null };
+          // The title names the cause: an inbox has uploads, not backups.
+          if (a?.kind === "token-expired") return { kind: "source" as const, what: "token-expired", name: s.name, status: s.status, summary: `Upload token ${a.token} expired: agents cannot upload here`, at: a.expired, runId: null };
+          if (a?.kind === "rejected") return { kind: "source" as const, what: "upload-rejected", name: s.name, status: s.status, summary: a.summary, at: a.at, runId: a.runId };
+          return { kind: "source" as const, what: "inbox" in s && s.inbox ? "upload" : "backup", name: s.name, status: s.status, summary: s.lastRun?.summary ?? "", at: s.lastRun?.finished ?? null, runId: s.lastRun?.id ?? null };
         }),
       ...repos.flatMap((r) => {
         const out: { kind: "repo"; what: "check" | "restore-test" | "restore-test-unfinished" | "prune"; name: string; status: string; summary: string; at: string | null; runId: number | null; picked?: number; mismatched?: number; prunePaused?: boolean }[] = [];

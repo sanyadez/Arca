@@ -28,6 +28,8 @@ import * as recoveryJsM from "../ui/pages/recovery.js" with { type: "text" };
 import * as settingsJsM from "../ui/pages/settings.js" with { type: "text" };
 import * as notificationsJsM from "../ui/pages/notifications.js" with { type: "text" };
 import * as inboxJsM from "../ui/pages/inbox.js" with { type: "text" };
+import interFontPath from "../ui/fonts/Inter.woff2" with { type: "file" };
+import monoFontPath from "../ui/fonts/JetBrainsMono.woff2" with { type: "file" };
 import { VERSION_STRING } from "../version";
 
 /** A text import as a string (the TS types of .js/.html modules do not know about `type: "text"`). */
@@ -63,7 +65,18 @@ const SECURITY = {
   "Referrer-Policy": "no-referrer",
 };
 
-export function serveUi(path: string, req: Request): Response {
+/** The fonts are binary files, embedded in the compiled binary; read once. */
+const FONTS: Record<string, string> = { "/assets/fonts/Inter.woff2": interFontPath, "/assets/fonts/JetBrainsMono.woff2": monoFontPath };
+const fontCache = new Map<string, ArrayBuffer>();
+
+export async function serveUi(path: string, req: Request): Promise<Response> {
+  const font = FONTS[path];
+  if (font) {
+    if (req.headers.get("if-none-match") === ETAG) return new Response(null, { status: 304, headers: { ETag: ETAG } });
+    let body = fontCache.get(path);
+    if (!body) fontCache.set(path, (body = await Bun.file(font).arrayBuffer()));
+    return new Response(body, { headers: { "Content-Type": "font/woff2", ETag: ETAG, "Cache-Control": "no-cache", ...SECURITY } });
+  }
   const asset = path === "/" || path === "/index.html" ? ([indexHtml, "text/html; charset=utf-8"] as const) : ASSETS[path];
   if (!asset) return new Response("Not found", { status: 404 });
   if (req.headers.get("if-none-match") === ETAG) return new Response(null, { status: 304, headers: { ETag: ETAG } });

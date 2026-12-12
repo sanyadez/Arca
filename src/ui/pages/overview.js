@@ -219,7 +219,10 @@ function attentionItem(a) {
   const isRepo = a.kind === "repo";
   const paused = a.prunePaused ? ` · ${t("Prune is paused")}` : "";
   const title = !isRepo
-    ? a.status === "error" ? failReason(a.summary) ?? t("Last backup failed") : t("Last backup finished with warnings")
+    ? a.what === "token-expired" ? t("Upload token expired")
+    : a.what === "upload-rejected" ? t("Last upload rejected")
+    : a.what === "upload" ? (a.status === "error" ? t("Last upload failed") : t("Last upload finished with warnings"))
+    : a.status === "error" ? failReason(a.summary) ?? t("Last backup failed") : t("Last backup finished with warnings")
     : a.what === "restore-test" ? (a.mismatched ? t("Restore test failed: {n} of {total} files did not match", { n: num(a.mismatched), total: num(a.picked) }) : t("Restore test failed")) + paused
     : a.what === "restore-test-unfinished" ? t("Restore test did not finish")
     : a.what === "prune" ? t("Prune is paused")
@@ -233,8 +236,12 @@ function attentionItem(a) {
       ${a.summary ? h`<div class="err" title="${a.summary}">${a.summary}</div>` : ""}
     </div>
     <div class="acts">
-      ${!isRepo && a.status === "error" ? h`<button class="btn secondary" data-retry="${a.name}">${icon("rotate-cw")}${t("Retry")}</button>` : ""}
-      ${a.runId ? h`<a class="btn ${a.status === "error" && !isRepo ? "ghost" : "secondary"}" href="#/runs/${a.runId}">${icon(a.status === "warning" && !isRepo ? "folder-search" : "arrow-right")}${a.status === "warning" && !isRepo ? t("View files") : t("Open")}</a>` : isRepo ? h`<a class="btn secondary" href="#/repositories">${icon("arrow-right")}${t("Open")}</a>` : ""}
+      ${!isRepo && a.status === "error" && a.what === "backup" ? h`<button class="btn secondary" data-retry="${a.name}">${icon("rotate-cw")}${t("Retry")}</button>` : ""}
+      ${(() => {
+        const files = !isRepo && a.status === "warning" && a.what === "backup";
+        const href = a.runId ? `#/runs/${a.runId}` : isRepo ? "#/repositories" : `#/sources/${encodeURIComponent(a.name)}`;
+        return h`<a class="btn ${a.status === "error" && !isRepo ? "ghost" : "secondary"}" href="${href}">${icon(files ? "folder-search" : "arrow-right")}${files ? t("View files") : t("Open")}</a>`;
+      })()}
     </div>
   </div>`;
 }

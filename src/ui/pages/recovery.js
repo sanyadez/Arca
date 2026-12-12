@@ -32,7 +32,7 @@ export async function page(el, _params, { session }) {
           ${step(1, t("Keep arca-restore"), t("A single program that restores backups without the Arca server. Keep a copy off this server, on your laptop or a USB stick. Version {version}, the same as this server.", { version: k.version }),
             k.restoreBinary
               ? h`<div class="list-row" style="padding:12px 0;height:auto;border-top:1px solid var(--border);margin-top:14px">
-                  <div class="grow"><div class="mono small">arca-restore-${k.version}</div><div class="mono small muted" style="word-break:break-all;white-space:normal">sha256 ${k.restoreBinary.sha256}</div></div>
+                  <div class="grow" style="min-width:0"><div class="mono small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="arca-restore-${k.version}">arca-restore-${k.version}</div><div class="mono small muted" style="word-break:break-all;white-space:normal">sha256 ${k.restoreBinary.sha256}</div></div>
                   <a class="btn secondary" href="/api/recovery/arca-restore" download>${icon("download")}${t("Download ({size})", { size: bytes(k.restoreBinary.size) })}</a></div>
                 <p class="muted small" style="margin:8px 0 0">${ht("Other platforms: {link}, checked against their SHA256SUMS.", { link: h`<a href="https://github.com/sanyadez/Arca/releases" target="_blank" rel="noopener">${t("GitHub releases")}</a>` })}</p>`
               : h`<p class="muted" style="margin:12px 0 0">${ht("Get it from {link} (a file per platform, with SHA256SUMS to check it).", { link: h`<a href="https://github.com/sanyadez/Arca/releases" target="_blank" rel="noopener">${t("GitHub releases")}</a>` })}</p>`)}

@@ -44,7 +44,12 @@ export async function page(el, _params, { session }) {
       <div class="card">
         <div class="card-head"><div>${t("Tokens")}${tokens ? h`<div class="muted small" style="font-weight:400">${never ? tn("{tokens}, {n} never used", "{tokens}, {n} never used", never, { tokens: tn("{n} Bearer token", "{n} Bearer tokens", tokens.length) }) : tn("{n} Bearer token", "{n} Bearer tokens", tokens.length)}</div>` : ""}</div></div>
         ${tokens
-          ? h`<div class="show-phone">${tokens.map((tk) => h`<div class="m-row" style="padding:10px 16px"><span class="grow">${tk.name}<div class="small muted" style="font-weight:400">${tk.scopes.join(" · ")} · ${tk.lastUsed ? t("used {when}", { when: rel(tk.lastUsed) }) : t("never used")}</div></span><button class="btn ghost icon" data-menu="${tk.name}" aria-label="${t("Actions")}">${icon("ellipsis")}</button></div>`)}</div>
+          ? h`<div class="show-phone tk-cards">${tokens.map((tk) => h`<div class="tk-card">
+              <div class="tk-top"><b>${tk.name}</b>${tk.name === session.name ? h`<span class="muted small">${t("you")}</span>` : ""}<span class="grow"></span><button class="btn ghost icon" data-menu="${tk.name}" aria-label="${t("Actions for {name}", { name: tk.name })}">${icon("ellipsis")}</button></div>
+              <div>${scopeTags(tk)}</div>
+              <dl class="kv"><dt>${t("Used by")}</dt><dd class="mono small">${tk.usedBy.length ? tk.usedBy.join(" · ") : t("No client yet")}</dd>
+                <dt>${t("Last used")}</dt><dd class="mono small">${tk.lastUsed ? when(tk.lastUsed) : t("Never")}</dd>
+                <dt>${t("Expires")}</dt><dd class="mono small">${tk.expires ? (Date.parse(tk.expires) < Date.now() ? h`<span style="color:var(--danger)">${t("expired")}</span>` : rel(tk.expires)) : t("Never")}</dd></dl></div>`)}</div>
             <div class="table-wrap hide-phone"><table class="t"><thead><tr><th>${t("Name")}</th><th>${t("Scopes")}</th><th class="hide-phone">${t("Used by")}</th><th>${t("Last used")}</th><th class="hide-phone">${t("Created")}</th><th class="hide-phone">${t("Expires")}</th><th></th></tr></thead>
             <tbody>${tokens.map((tk) => h`<tr>
               <td class="name">${tk.name}${tk.name === session.name ? h` <span class="tag">${t("you")}</span>` : ""}</td>
@@ -61,10 +66,10 @@ export async function page(el, _params, { session }) {
           <h3>${t("Connect an AI agent (MCP)")}</h3>
           <p class="muted" style="margin:-6px 0 16px">${t("Agents connect over HTTP with a Bearer token. Give each agent only the scopes it needs.")}</p>
           <div class="field"><label>${t("Server URL")}</label><div class="code" style="padding-right:130px">${mcpUrl}<button class="btn secondary sm copy" data-copy="${mcpUrl}">${icon("copy")}${t("Copy")}</button></div></div>
-          <div class="field" style="margin-top:16px"><label>${t("Config for Claude Code")}</label><span class="hint">${t("Add to .mcp.json and set ARCA_TOKEN in your environment.")}</span>
+          <div class="field hide-phone" style="margin-top:16px"><label>${t("Config for Claude Code")}</label><span class="hint">${t("Add to .mcp.json and set ARCA_TOKEN in your environment.")}</span>
             <div class="code" style="margin-top:6px">${mcpJson(mcpUrl)}<button class="btn secondary sm copy" data-copy="${mcpJson(mcpUrl)}">${icon("copy")}${t("Copy")}</button></div></div>
         </div>
-        <div class="card" style="margin-top:24px">
+        <div class="card hide-phone" style="margin-top:24px">
           <div class="card-head"><div>${t("Who can do what")}<div class="muted small" style="font-weight:400">${t("Actions allowed by each scope")}</div></div></div>
           <div class="table-wrap"><table class="t"><thead><tr><th>${t("Action")}</th>${COLS.map((s) => h`<th style="text-align:center">${s}</th>`)}</tr></thead>
             <tbody>${MATRIX.map(([label, scopes]) => h`<tr><td>${label}</td>${COLS.map((s) => h`<td style="text-align:center">${s === "admin" || scopes.includes(s) ? h`<span style="color:var(--accent)">${icon("check")}</span>` : h`<span class="muted">—</span>`}</td>`)}</tr>`)}</tbody></table></div>

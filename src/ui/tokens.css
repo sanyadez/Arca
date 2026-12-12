@@ -1,4 +1,7 @@
 /* Arca design tokens (light/dark). Theme: <html data-theme="light|dark">; without the attribute it follows the system (prefers-color-scheme). */
+/* Inter and JetBrains Mono come with the server (src/ui/fonts): weights 400–700, Latin and Cyrillic. */
+@font-face { font-family: 'Inter'; src: url('/assets/fonts/Inter.woff2') format('woff2'); font-weight: 400 700; font-style: normal; font-display: swap; }
+@font-face { font-family: 'JetBrains Mono'; src: url('/assets/fonts/JetBrainsMono.woff2') format('woff2'); font-weight: 400 700; font-style: normal; font-display: swap; }
 :root {
   --radius-sm: 6px;
   --radius-md: 10px;
