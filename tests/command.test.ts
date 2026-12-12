@@ -154,7 +154,7 @@ describe("commands on this server", () => {
     delete process.env.FAKE_PG;
 
     expect((await testCommand(r, { preset: "custom", command: "true" })).error).toBe("the command printed nothing");
-    expect((await testCommand(r, { preset: "custom", command: "echo hi" })).error).toContain("smaller than 1024");
+    expect((await testCommand(r, { preset: "custom", command: "echo hi" })).error).toBe("the output is smaller than 1 KiB (3 B)");
     expect((await testCommand(r, { preset: "custom", command: "echo hi", minBytes: 1 })).error).toBeNull();
     expect((await testCommand(r, { preset: "custom", command: "false | cat", minBytes: 1 })).error).toContain("exit code 1"); // pipefail
     const slow = await testCommand(r, { preset: "custom", command: "echo x; sleep 5", minBytes: 1, timeoutSec: 1 });

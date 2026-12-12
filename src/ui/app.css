@@ -226,6 +226,7 @@ textarea.input:focus { padding: 7px 11px; }
 .input-wrap .btn { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); }
 .check { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-md); cursor: pointer; }
 .check input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; flex-shrink: 0; }
+.err-text[hidden] { display: none; }
 .err-text { display: flex; gap: 6px; align-items: flex-start; font-size: var(--text-xs); color: var(--danger); }
 
 /* notices */
@@ -1070,6 +1071,8 @@ table.t tr.click:focus-visible td { background: var(--surface-2); }
 .linkish:hover { text-decoration: underline; }
 .rt-fail { display: flex; gap: 10px; align-items: center; padding: 10px 12px; margin-top: -4px; border-radius: var(--radius-md); background: var(--danger-soft); color: var(--text); font-size: var(--text-sm); text-decoration: none; }
 .rt-fail > .i { color: var(--danger); flex: none; }
+.rt-fail.warn { background: var(--warn-soft); }
+.rt-fail.warn > .i { color: var(--warn); }
 .rt-fail:hover { text-decoration: none; filter: brightness(.98); }
 .rt-fail .nowrap { display: inline-flex; gap: 4px; align-items: center; color: var(--accent); }
 .modal.rt-modal { width: 620px; max-height: calc(100dvh - 64px); }
@@ -1179,3 +1182,13 @@ td.wrap-any { overflow-wrap: anywhere; }
   .page-head .inbox-acts { position: absolute; top: 0; right: 0; }
   .page-head:has(.inbox-acts) h1 { padding-right: 52px; }
 }
+
+/* Restore test run on a phone: lists instead of tables */
+.rt-list.show-phone { display: none; }
+.rt-li { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-top: 1px solid var(--border); }
+.rt-li:first-child { border-top: 0; }
+.rt-li.bad { box-shadow: inset 3px 0 0 var(--danger); }
+.rt-li-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.rt-li .i { width: 14px; height: 14px; vertical-align: -2px; }
+div.rt-list.show-phone:not(.card) { margin-top: 16px; border: 1px solid var(--border); border-radius: var(--radius-md); }
+@media (max-width: 767px) { .rt-list.show-phone { display: block; } }

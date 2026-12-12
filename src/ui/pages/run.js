@@ -1,6 +1,6 @@
 // One run: live progress with stages, counters and log (SSE), or the result with per-file errors.
 import { zoneTag, api, badge, bytes, can, clock, dayTime, copyText, duration, h, ht, icon, num, raw, runDuration, t, tn, toast, toastError, trigger } from "../lib.js";
-import { restoreTestBanner, restoreTestMain, restoreTestProblems, restoreTestProves } from "../restoretest.js";
+import { restoreTestBanner, restoreTestMain, restoreTestProblems, restoreTestProves, startRestoreTest } from "../restoretest.js";
 
 const KIND_LABEL = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), "restore-test": t("Restore test") };
 
@@ -47,7 +47,9 @@ export async function page(el, { id }, { session }) {
 
   function drawHead() {
     const r = state.run;
-    $("#h1").innerHTML = h`${KIND_LABEL[r.kind] ?? r.kind} · ${r.source ?? r.repo} ${badge(state.status)}`.s;
+    // A restore test that stopped (or did not start) without finding damage: yellow, the run itself stays Error.
+    const stopped = r.kind === "restore-test" && state.status === "error" && r.details?.restoreTest && !r.details.restoreTest.errors;
+    $("#h1").innerHTML = h`${KIND_LABEL[r.kind] ?? r.kind} · ${r.source ?? r.repo} ${stopped ? h`<span class="badge warning"><span class="dot"></span>${t("Not finished")}</span>` : badge(state.status)}`.s;
     const at = h`${dayTime(r.started)}${zoneTag()}`;
     $("#sub").innerHTML = h`${r.status === "queued" && state.status === "queued" ? ht("Queued {time} by {trigger}", { time: at, trigger: trigger(r.trigger) }) : ht("Started {time} by {trigger}", { time: at, trigger: trigger(r.trigger) })}${
       !live() && r.finished ? h` · ${t("took {duration}", { duration: duration(runDuration(r)) })}` : ""}`.s;
@@ -186,7 +188,16 @@ export async function page(el, { id }, { session }) {
   function drawStages() {
     const stages = state.run.details?.stages ?? [];
     const box = $("#stages");
-    if (!stages.length || live()) return (box.innerHTML = "");
+    // Without a Before or After the list would repeat the summary; a failed dump gets its own card.
+    const hooked = stages.some((x) => x.stage !== "backup");
+    const dump = state.run.status === "error" ? state.run.details?.command : null;
+    if (live() || (!hooked && !dump)) return (box.innerHTML = "");
+    const dumpCard = dump ? h`<div class="card pad stack" style="margin-bottom:20px"><b style="font-weight:600">${t("Dump")}</b>
+      <div class="notice danger">${icon("circle-x")}<div><b>${t("Failed: {error}", { error: dump.error ?? state.run.summary ?? "" })}</b>${dump.advice ? h`<div>${dump.advice}</div>` : ""}</div></div>
+      <div class="test-stats"><div><span class="muted small">${t("Exit code")}</span><b class="mono">${dump.exitCode ?? "—"}</b></div><div><span class="muted small">${t("Output")}</span><b class="mono">${bytes(dump.bytes ?? 0)}</b></div><div><span class="muted small">${t("Took")}</span><b class="mono">${(dump.durationMs ?? 0) < 10000 ? t("{s}s", { s: ((dump.durationMs ?? 0) / 1000).toFixed(1) }) : duration(dump.durationMs / 1000)}</b></div></div>
+      ${dump.stderr ? h`<div><b class="small">${t("Errors (stderr)")}</b><pre class="code pre">${dump.stderr}</pre></div>` : ""}
+      <div class="small muted">${icon("info")} ${t("No snapshot was made. The previous one is kept.")}</div></div>` : "";
+    if (!hooked) return (box.innerHTML = dumpCard.s);
     const label = { before: t("Before"), backup: t("Backup"), after: t("After") };
     const where = src?.path?.startsWith("ssh://") ? src.path.replace(/^ssh:\/\/(?:[^@/]+@)?([^/:]+).*$/, "$1") : null;
     box.innerHTML = h`<div class="card stages-card" style="margin-bottom:20px"><div class="card-head" style="font-weight:400"><div><b style="font-weight:600;display:block">${t("Stages")}</b><span class="muted small">${where ? t("In the order they ran on {host}", { host: where }) : t("In the order they ran")}</span></div></div>
@@ -201,7 +212,7 @@ export async function page(el, { id }, { session }) {
             ${x.command ? h`<div class="stage-cmd"><span class="mono small"><span class="muted">$</span> ${x.command}</span><span class="small ${x.exitCode ? "bad-text" : "muted"}">${x.timedOut ? t("timed out") : x.exitCode === null || x.exitCode === undefined ? "" : t("exit code {n}", { n: x.exitCode })}</span></div>` : ""}
             ${x.stage === "backup" ? h`<div class="small">${x.error ?? x.summary ?? (state.run.details?.afterFailed ? String(state.run.summary ?? "").split(" · ").slice(1).join(" · ") : state.run.summary) ?? ""}</div>` : x.output ? h`<pre class="code pre">${x.output}</pre>` : x.error ? h`<div class="small bad-text">${x.error}</div>` : ""}
           </div></div>`;
-      })}</div>`.s;
+      })}</div>${dumpCard}`.s;
   }
 
   /** After failed, the snapshot is saved: the service may still be down. Steps, and Run After command again. */
@@ -209,7 +220,16 @@ export async function page(el, { id }, { session }) {
   function drawBanner() {
     const d = state.run.details ?? {};
     const box = $("#banner");
-    if (state.run.kind === "restore-test") return (box.innerHTML = live() ? "" : restoreTestBanner(state.run).s);
+    if (state.run.kind === "restore-test") {
+      box.innerHTML = live() ? "" : restoreTestBanner(state.run, { session }).s;
+      box.querySelector("[data-rt-again]")?.addEventListener("click", async (e) => {
+        e.currentTarget.disabled = true;
+        const r = await startRestoreTest(state.run.repo);
+        if (r) location.hash = `#/runs/${r.runId}`;
+        else e.currentTarget.disabled = false;
+      });
+      return;
+    }
     if (!d.afterFailed || live()) return (box.innerHTML = "");
     const stages = d.stages ?? [];
     const after = stages.filter((x) => x.stage === "after").at(-1);

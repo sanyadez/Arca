@@ -255,7 +255,7 @@ export async function page(el, { repo, id }, { session, navigate }) {
           <div class="meta-line"><span>${dayTime(snap.time)}${zoneTag()}</span>·<span>${t("from {host}", { host })}</span>·<span>${t("kept in {repo}", { repo })}</span></div></div>
         <div class="actions">
           <button class="btn secondary" id="restore-file" ${can(session, "restore") ? "" : "disabled"}>${icon("history")}${t("Restore…")}</button>
-          <button class="btn primary" id="download" ${can(session, "restore") ? "" : "disabled"}>${icon("download")}${t("Download")}</button>
+          <button class="btn primary" id="download" ${can(session, "restore") ? "" : "disabled"}>${icon("download")}${t("Download|action")}</button>
         </div>
       </div>
       <div class="side-grid dump-grid">

@@ -62,8 +62,8 @@ export function setLang(code) {
 
 const fill = (s, params) => (params ? s.replace(/\{(\w+)\}/g, (m, k) => (k in params ? String(params[k]) : m)) : s);
 
-/** Translated plain text. */
-export const t = (s, params) => fill(DICTS[lang]?.[s] ?? s, params);
+/** Translated plain text. "Download|action": the part after | tells apart texts that read the same in English. */
+export const t = (s, params) => fill(DICTS[lang]?.[s] ?? s.replace(/\|[a-z ]+$/, ""), params);
 
 /** Translated text as HTML: the text is escaped, raw()/h`` params are kept as they are. */
 export function ht(s, params) {
@@ -210,7 +210,7 @@ export const trigger = (t) => (t ? t.replace(/^(api|mcp):/, "$1: ") : "");
 
 // ── status badges ──
 
-const LABELS = { ok: t("OK"), warning: t("Warning"), error: t("Error"), running: t("Running"), queued: t("Queued"), interrupted: t("Interrupted"), never: t("Never run"), failed: t("Failed") };
+const LABELS = { ok: t("OK"), warning: t("Warning"), error: t("Error"), running: t("Running"), queued: t("Queued"), interrupted: t("Interrupted"), never: t("Never run"), failed: t("Failed|stage") };
 
 export function badge(status) {
   const s = status in LABELS ? status : "never";

@@ -249,6 +249,17 @@ describe("restore test notifications", () => {
       ["/t", "recovered", "Restore test of nas works again"],
     ]);
   });
+
+  test("a test that stopped without finding damage says it did not finish, as a warning", async () => {
+    rx.got.length = 0;
+    const n = new Notifier(fakeHost([{ name: "tests", type: "webhook", url: `${rx.url}/t`, events: ["restore-test-failed"] }]));
+    const details = { restoreTest: { picked: 300, verified: 230, mismatched: 0, errors: 0, incomplete: { source: "docs", error: "docs: could not read a pack from the storage: read ECONNRESET" } } };
+    n.runFinished({ id: 9, kind: "restore-test", repo: "nas", source: null, trigger: "schedule", status: "error", started: "2026-12-01T07:00:00Z", finished: null, snapshot: null, summary: "Not finished after 230 files", details } as any);
+    await n.idle();
+    const m = JSON.parse(rx.got[0]!.body);
+    expect([m.event, m.severity, m.title]).toEqual(["restore-test-failed", "warning", "Restore test of nas did not finish"]);
+    expect(m.text).toBe("docs: could not read a pack from the storage: read ECONNRESET. 230 files were checked, all match. No damage found, prune is not paused. Fix the storage or the folder, then test again.");
+  });
 });
 
 describe("notifications API", () => {

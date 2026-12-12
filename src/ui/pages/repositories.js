@@ -3,7 +3,7 @@ import { adminTag, api, badge, bytes, can, copyText, cronText, duration, h, ht, 
 import { listOpenIn } from "../dropdown.js";
 import { checkMode, forgetUnreadable, PROBLEM, reasonText, short, who } from "../integrity.js";
 import { editConnection, passwordsDialog, unlockDialog } from "../repomaint.js";
-import { restoreTestFailed, restoreTestRow, restoreTestSettings, startRestoreTest } from "../restoretest.js";
+import { restoreTestFailed, restoreTestRow, restoreTestSettings, rtUnfinished, startRestoreTest } from "../restoretest.js";
 
 export async function page(el, _params, { session, navigate }) {
   const isAdmin = can(session, "admin");
@@ -111,11 +111,12 @@ export async function page(el, _params, { session, navigate }) {
     const sources = data.sources.filter((s) => s.repo === r.name).length;
     const iv = r.integrity;
     const paused = !!iv?.prunePaused || !!r.prunePause;
-    const rtFailed = r.lastRestoreTest?.status === "error";
+    const rtFailed = r.lastRestoreTest?.status === "error" && !rtUnfinished(r.lastRestoreTest);
+    const rtStopped = rtUnfinished(r.lastRestoreTest);
     const full = pct >= 85 ? h`<span class="badge warning"><span class="dot"></span>${t("Warning: disk {pct}% full", { pct })}</span>` : "";
     return h`<div class="card pad" style="display:flex;flex-direction:column;gap:14px;${iv?.errors || rtFailed ? "border-color:var(--danger)" : ""}">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="display:flex;gap:8px;align-items:center"><b style="font-size:18px">${r.name}</b><span class="tag">${s3 ? "S3" : sftp ? "SFTP" : t("Local")}</span></div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">${iv?.errors ? h`${full}<span class="badge error"><span class="dot"></span>${problemCounts(iv)}</span>` : rtFailed ? h`${full}<span class="badge error"><span class="dot"></span>${t("Restore test failed")}</span>` : full || badge(status)}</div></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">${iv?.errors ? h`${full}<span class="badge error"><span class="dot"></span>${problemCounts(iv)}</span>` : rtFailed ? h`${full}<span class="badge error"><span class="dot"></span>${t("Restore test failed")}</span>` : rtStopped && status === "ok" ? h`${full}<span class="badge warning"><span class="dot"></span>${r.lastRestoreTest.incomplete ? t("Restore test not finished") : t("Restore test did not start")}</span>` : full || badge(status)}</div></div>
       <div class="path" style="max-width:100%;margin-top:-8px">${r.url}</div>
       ${s3 ? h`<div class="muted small" style="margin-top:-10px">${[providerOf(r.url)?.name ?? t("S3-compatible"), r.s3?.region, r.s3?.pathStyle ? t("path-style") : t("virtual-hosted")].filter(Boolean).join(" · ")}</div>` : ""}
       ${s3 && !u ? h`<div><div style="display:flex;justify-content:space-between;font-size:var(--text-sm)"><span class="muted">${t("Space")}</span><span class="mono small">${t("no limit set")}<span class="show-phone-inline"> · ${t("quota unknown")}</span></span></div>

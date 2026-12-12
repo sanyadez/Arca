@@ -210,9 +210,23 @@ export class Notifier {
       if (prev && Date.now() - prev.lastSent < REPEAT_MS) return;
       state[key] = { since: prev?.since ?? run.started, lastSent: Date.now() };
       this.setState(state);
+      const rt = run.kind === "restore-test" ? ((run.details ?? {}) as any).restoreTest : null;
+      // A restore test that stopped (storage, folder) without finding damage is not lost data: say so.
+      if (rt && !rt.errors) {
+        const why = rt.incomplete?.error ?? String(run.summary ?? "");
+        const checked = (rt.verified ?? 0) + (rt.mismatched ?? 0);
+        const body = rt.stage === "start"
+          ? `${run.summary}. The backups are not affected. Fix it, then test again.`
+          : `${why}. ${checked} file${checked === 1 ? " was" : "s were"} checked, all match. No damage found, prune is not paused. Fix the storage or the folder, then test again.`;
+        this.emit(event, this.msg(event, "warning", rt.stage === "start" ? `${what} did not start` : `${what} did not finish`, body, { subject, runId: run.id }));
+        return;
+      }
+      const text = rt
+        ? `${rt.mismatched ? `${rt.mismatched} of ${rt.picked} sampled files did not match` : String(run.summary ?? "")}. Prune is paused until a clean Read all check. Open the run for the steps.`
+        : String(run.summary ?? "");
       this.emit(
         event,
-        this.msg(event, "error", prev ? `${what} is still failing` : `${what} failed`, prev ? `Failing since ${fmtTime(prev.since)}. Last error: ${run.summary}` : String(run.summary ?? ""), {
+        this.msg(event, "error", prev ? `${what} is still failing` : `${what} failed`, prev ? `Failing since ${fmtTime(prev.since)}. Last error: ${run.summary}` : text, {
           subject,
           runId: run.id,
         }),

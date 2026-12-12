@@ -21,6 +21,10 @@
  */
 import type { ByteReader, ListResult, ReadItem, Source } from "../core/source";
 import { type SshConn, sshCloseMaster, sshOptionArgs, sshTarget } from "../ssh";
+import { formatBytes } from "../util";
+
+/** "1 KiB", "212 B", "1.5 MiB". */
+const sizeText = (n: number) => formatBytes(n).replace(/\.0 /, " ");
 
 export type Preset = "postgres" | "mysql" | "sqlite" | "custom";
 export const PRESETS: Preset[] = ["postgres", "mysql", "sqlite", "custom"];
@@ -488,12 +492,14 @@ class Watch {
       advice: null,
     };
     const errLine = stderr.split("\n").filter(Boolean).at(-1);
-    if (this.timedOut) r.error = `the command ran longer than ${fmtSeconds(this.o.timeoutSec)} and was stopped`;
+    // Each failure says what to do next: the advice for a known stderr first, else the one for the kind of failure.
+    let next: string | null = null;
+    if (this.timedOut) (r.error = `the command ran longer than ${fmtSeconds(this.o.timeoutSec)} and was stopped`), (next = "Raise the timeout if the database is this big.");
     else if (code !== 0) r.error = `exit code ${code}${errLine ? `: ${errLine}` : ""}`;
-    else if (this.bytes === 0) r.error = "the command printed nothing";
-    else if (this.bytes < this.o.minBytes) r.error = `the output is smaller than ${this.o.minBytes} bytes (${this.bytes})`;
-    else if (complete === false) r.error = incompleteReason(this.spec, tail, this.o.mysqlTool);
-    if (r.error) r.advice = adviceFor(stderr, this.spec);
+    else if (this.bytes === 0) (r.error = "the command printed nothing"), (next = "Check that it writes the dump to stdout, not to a file.");
+    else if (this.bytes < this.o.minBytes) (r.error = `the output is smaller than ${sizeText(this.o.minBytes)} (${sizeText(this.bytes)})`), (next = "Check the database name, or lower the limit.");
+    else if (complete === false) (r.error = incompleteReason(this.spec, tail, this.o.mysqlTool)), (next = "Something stopped it early, for example a full disk or a lost connection.");
+    if (r.error) r.advice = adviceFor(stderr, this.spec) ?? next;
     return r;
   }
 }

@@ -160,7 +160,7 @@ export async function testSnapshot(
   repo: Repository,
   snap: { id: string; source: string; time: string; tree: string },
   dir: string,
-  o: { files: number; maxBytes: number; seed: number; full?: boolean; owners: boolean; signal?: AbortSignal; onFile?: (bytes: number) => void },
+  o: { files: number; maxBytes: number; seed: number; full?: boolean; owners: boolean; signal?: AbortSignal; onFile?: (bytes: number) => void; onChecked?: (files: number) => void },
 ): Promise<{ result: SourceTestResult; problems: RestoreTestProblem[] }> {
   const t0 = Date.now();
   const problems: RestoreTestProblem[] = [];
@@ -183,6 +183,7 @@ export async function testSnapshot(
 
     for (const [i, f] of picked.entries()) {
       o.signal?.throwIfAborted();
+      o.onChecked?.(i);
       const n = f.node;
       path = f.path;
       abs = join(dir, String(i));

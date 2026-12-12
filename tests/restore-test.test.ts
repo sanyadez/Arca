@@ -252,7 +252,7 @@ describe("restore test runs", () => {
       await failingStorage(svc, root, (p) => [...data].some((id) => p === packPath(id)));
       const r = await call("POST", "/api/repos/main/restore-test?wait=1", { files: 1000 });
       expect(r.status).toBe("error");
-      expect(r.summary).toMatch(/^Restore test not finished: docs: could not read .+ from the storage: read ECONNRESET$/);
+      expect(r.summary).toMatch(/^Not finished after \d+ files?, no damage found: docs: could not read .+ from the storage: read ECONNRESET$/);
       const t = r.details.restoreTest;
       expect(t).toMatchObject({ errors: 0, problems: [], incomplete: { source: "docs" } });
       expect(t.sources[0]).toMatchObject({ source: "docs", incomplete: true });
@@ -272,7 +272,7 @@ describe("restore test runs", () => {
       await failingStorage(svc, root, (p) => [...trees].some((id) => p === packPath(id)));
       const r = await call("POST", "/api/repos/main/restore-test?wait=1");
       expect(r.status).toBe("error");
-      expect(r.summary).toMatch(/^Restore test not finished: docs: could not read the folder listing \/ from the storage: read ECONNRESET$/);
+      expect(r.summary).toMatch(/^Not finished after \d+ files?, no damage found: docs: could not read the folder listing \/ from the storage: read ECONNRESET$/);
       expect(r.details.restoreTest).toMatchObject({ errors: 0, picked: 0, problems: [] });
       await notDamage(svc, call, scratch);
     } finally {
@@ -299,7 +299,7 @@ describe("restore test runs", () => {
       };
       const r = await call("POST", "/api/repos/main/restore-test?wait=1");
       expect(r.status).toBe("error");
-      expect(r.summary).toMatch(/^Restore test not finished: docs: could not write .+ into the temporary folder: ENOSPC/);
+      expect(r.summary).toMatch(/^Not finished after \d+ files?, no damage found: docs: could not write .+ into the temporary folder: ENOSPC/);
       expect(r.details.restoreTest.errors).toBe(0);
       await notDamage(svc, call, scratch);
     } finally {
@@ -332,8 +332,36 @@ describe("restore test runs", () => {
       expect(t.incomplete.source).toBe("more");
       expect(r.summary).toMatch(/^Restore test not finished: more: could not read .+ECONNRESET · before that, \d+ damaged files? found$/);
       expect(loadDamage((svc as any).db, "main")).toMatchObject({ by: "restore-test" });
+      // docs has damage of its own; more only stopped: each source card says its own state
+      expect((await call("GET", "/api/sources/docs")).restoreTest.last).toMatchObject({ state: "error" });
+      expect((await call("GET", "/api/sources/more")).restoreTest.last).toMatchObject({ state: "unfinished", errors: 0 });
+      const o = await call("GET", "/api/overview");
+      expect(o.attention).toContainEqual(expect.objectContaining({ kind: "repo", what: "restore-test", name: "main", status: "error", prunePaused: true }));
       expect((await call("POST", "/api/repos/main/prune?wait=1")).summary).toContain("until a clean Read all check");
       expect(await readdir(scratch)).toEqual([]);
+    } finally {
+      await svc.stop();
+    }
+  });
+
+  test("each source shows its own result: stopped on it, or not reached; Overview lists the stop", async () => {
+    const { svc, call, root } = await setup({ more: true });
+    try {
+      await call("POST", "/api/sources/docs/backup?wait=1");
+      const docsPacks = await packsOf(root, "data");
+      await call("POST", "/api/sources/more/backup?wait=1");
+      const first = await call("POST", "/api/repos/main/restore-test?wait=1", { files: 1000 });
+      expect(first.status).toBe("ok");
+      // docs is tested first: the storage fails on its data, so the test never reaches more
+      await failingStorage(svc, root, (p) => [...docsPacks].some((id) => p === packPath(id)));
+      const r = await call("POST", "/api/repos/main/restore-test?wait=1", { files: 1000 });
+      expect(r.details.restoreTest.incomplete.source).toBe("docs");
+      const docs = (await call("GET", "/api/sources/docs")).restoreTest.last;
+      expect(docs).toMatchObject({ run: r.id, state: "unfinished", errors: 0, lastPassed: { run: first.id } });
+      const more = (await call("GET", "/api/sources/more")).restoreTest.last;
+      expect(more).toMatchObject({ run: r.id, state: "notReached", stoppedBy: expect.stringContaining("ECONNRESET"), previous: { run: first.id, state: "ok" }, lastPassed: { run: first.id } });
+      const o = await call("GET", "/api/overview");
+      expect(o.attention).toContainEqual(expect.objectContaining({ kind: "repo", what: "restore-test-unfinished", name: "main", status: "warning", runId: r.id }));
     } finally {
       await svc.stop();
     }

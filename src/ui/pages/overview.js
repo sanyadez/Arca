@@ -2,7 +2,7 @@
 import { duration, shortAt, api, badge, bytes, can, clock, h, ht, icon, locale, num, rel, sourcePath, stripe, t, tn, toast, toastError, menu, when, zone, dayKey, zoneTag, zoneNote, loadFailed } from "../lib.js";
 import { listOpenIn } from "../dropdown.js";
 
-const KIND = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), repair: t("Index repair"), upload: t("Upload"), download: t("Download") };
+const KIND = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), repair: t("Index repair"), upload: t("Upload"), download: t("Download"), "restore-test": t("Restore test") };
 const kindTag = (k) => (KIND[k] ?? k).toLowerCase();
 
 const REFRESH_MS = 5000;
@@ -217,7 +217,15 @@ function failReason(s = "") {
 
 function attentionItem(a) {
   const isRepo = a.kind === "repo";
-  const title = isRepo ? t("Check failed") : a.status === "error" ? failReason(a.summary) ?? t("Last backup failed") : t("Last backup finished with warnings");
+  const paused = a.prunePaused ? ` · ${t("Prune is paused")}` : "";
+  const title = !isRepo
+    ? a.status === "error" ? failReason(a.summary) ?? t("Last backup failed") : t("Last backup finished with warnings")
+    : a.what === "restore-test" ? (a.mismatched ? t("Restore test failed: {n} of {total} files did not match", { n: num(a.mismatched), total: num(a.picked) }) : t("Restore test failed")) + paused
+    : a.what === "restore-test-unfinished" ? t("Restore test did not finish")
+    : a.what === "prune" ? t("Prune is paused")
+    : t("Check failed");
+  // The counts already say it; the summary would repeat them.
+  if (a.what === "restore-test" && a.mismatched) a = { ...a, summary: "" };
   return h`<div class="card alert-item ${a.status}">
     <div class="body">
       <div class="title">${a.name} ${badge(a.status)}</div>
@@ -226,7 +234,7 @@ function attentionItem(a) {
     </div>
     <div class="acts">
       ${!isRepo && a.status === "error" ? h`<button class="btn secondary" data-retry="${a.name}">${icon("rotate-cw")}${t("Retry")}</button>` : ""}
-      ${a.runId ? h`<a class="btn ${a.status === "error" && !isRepo ? "ghost" : "secondary"}" href="#/runs/${a.runId}">${icon(a.status === "warning" ? "folder-search" : "arrow-right")}${a.status === "warning" ? t("View files") : t("Open")}</a>` : ""}
+      ${a.runId ? h`<a class="btn ${a.status === "error" && !isRepo ? "ghost" : "secondary"}" href="#/runs/${a.runId}">${icon(a.status === "warning" && !isRepo ? "folder-search" : "arrow-right")}${a.status === "warning" && !isRepo ? t("View files") : t("Open")}</a>` : isRepo ? h`<a class="btn secondary" href="#/repositories">${icon("arrow-right")}${t("Open")}</a>` : ""}
     </div>
   </div>`;
 }
@@ -235,6 +243,7 @@ export function progressOf(p) {
   if (!p) return { pct: null, line: "" };
   if (p.stage === "scan") return { pct: null, line: t("Scanning… {n} files so far", { n: num(p.filesTotal) }) };
   if (p.stage === "write" || p.stage === "done") return { pct: 100, line: t("Writing the snapshot") };
+  if (p.stage === "restore-test") return { pct: null, line: t("Restoring {source}: {files}, {size} read", { source: p.source, files: tn("{n} file checked", "{n} files checked", p.files, { n: num(p.files) }), size: bytes(p.bytesRead) }) };
   const pct = p.bytesToRead ? Math.min(100, Math.floor((p.bytesRead / p.bytesToRead) * 100)) : 100;
   return { pct, line: t("{done} of {total}", { done: bytes(p.bytesRead), total: bytes(p.bytesToRead) }), files: t("{done} of {total} files", { done: num(p.filesRead), total: num(p.toRead) }) };
 }

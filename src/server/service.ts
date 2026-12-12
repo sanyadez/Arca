@@ -483,6 +483,8 @@ export class Service {
       let incomplete: { source: string; error: string } | null = null;
       try {
         await withLock(repo, false, "restore test", async () => {
+          let done = 0;
+          let current = 0;
           for (const [i, x] of todo.entries()) {
             try {
               const { snapshot } = await repo.findSnapshot(x.snapshot!).catch((e) => {
@@ -496,13 +498,20 @@ export class Service {
                 full: est.mode === "full",
                 owners,
                 signal: ctl.signal,
+                // No percent: the sample size is known only per source.
                 onFile: (b) => {
                   bytesRead += b;
-                  ctl.progress({ stage: "read", bytesRead, files: sources.reduce((a, s) => a + s.picked, 0) } as any);
+                  ctl.progress({ stage: "restore-test", source: x.source, bytesRead, files: done + current } as any);
+                },
+                onChecked: (n) => {
+                  current = n;
+                  ctl.progress({ stage: "restore-test", source: x.source, bytesRead, files: done + current } as any);
                 },
               });
               sources.push(r.result);
               problems.push(...r.problems);
+              done += r.result.picked;
+              current = 0;
               ctl.log("restore", `${x.source}: ${r.result.verified} of ${r.result.picked} files match${r.result.limit === "bytes" ? ` (size limit ${formatBytes(est.maxBytes)} reached)` : ""}`);
             } catch (e: any) {
               if (ctl.signal.aborted || e?.name === "AbortError") throw e;
@@ -525,12 +534,15 @@ export class Service {
       const warnings = problems.length - errors;
       const picked = sum("picked");
       const mismatched = sum("mismatched");
+      const checked = sum("verified") + mismatched;
       const skipped = this.restoreTestSources(repoName, "all").length < Object.values(this.cfg.sources).filter((s) => s.repo === repoName).length;
       const status = errors ? "error" : warnings ? "warning" : "ok";
       const folders = problems.filter((p) => p.path.endsWith("/")).length;
       const stopped = incomplete as { source: string; error: string } | null;
       const summary = stopped
-        ? `Restore test not finished: ${stopped.error}` + (errors ? ` · before that, ${errors} damaged file${errors === 1 ? "" : "s"} found` : "")
+        ? errors
+          ? `Restore test not finished: ${stopped.error} · before that, ${errors} damaged file${errors === 1 ? "" : "s"} found`
+          : `Not finished after ${checked} file${checked === 1 ? "" : "s"}, no damage found: ${stopped.error}`
         : (!todo.length ? "Nothing to test: no snapshots yet" : mismatched ? `${mismatched} of ${picked} files did not match` : `${picked} of ${picked} files match`) +
           (folders ? ` · ${folders} folder${folders === 1 ? "" : "s"} unreadable` : "");
       if (errors) noteDamage(this.db, repoName, { at: new Date().toISOString(), by: "restore-test", runId, text: `restore test #${runId} found ${errors} damaged file${errors === 1 ? "" : "s"}` });
@@ -570,34 +582,56 @@ export class Service {
       .map(([n]) => ({ source: n, snapshot: null, skipped: true }));
   }
 
-  /** The last restore test that covered a source, and the last one it passed. */
+  /**
+   * The last restore test that reached a source, judged by its own files, and the last finished one it passed.
+   * state: ok, warning, error (damage in its files), unfinished (stopped on it, nothing damaged), notReached (stopped
+   * before it), notStarted (the run did not start), running.
+   */
   sourceRestoreTest(name: string) {
     const s = this.cfg.sources[name];
     if (!s) return null;
     const runs = this.db.list({ kind: "restore-test", repo: s.repo, limit: 30 });
-    const mine = (r: Run) => ((r.details as any)?.restoreTest?.sources as any[] | undefined)?.find((x) => x.source === name && x.snapshot);
-    const last = runs.find((r) => r.status === "running" || r.status === "queued" || mine(r) || r.status === "error");
+    const rtOf = (r: Run) => (r.details as any)?.restoreTest as any;
+    const entry = (r: Run) => (rtOf(r)?.sources as any[] | undefined)?.find((x) => x.source === name);
+    const mine = (r: Run) => (entry(r)?.snapshot ? entry(r) : null);
+    const last = runs.find((r) => r.status === "running" || r.status === "queued" || mine(r) || entry(r)?.notTested || (r.status === "error" && rtOf(r)?.stage === "start"));
     if (!last) return null;
-    const x = mine(last);
-    const passed = runs.find((r) => {
-      const y = mine(r);
-      return y && y.mismatched === 0;
-    });
-    return {
-      run: last.id,
-      status: last.status,
-      time: last.finished ?? last.started,
-      snapshot: x?.snapshot ?? null,
-      picked: x?.picked ?? 0,
-      total: x?.total ?? 0,
-      verified: x?.verified ?? 0,
-      mismatched: x?.mismatched ?? 0,
-      bytes: x?.bytes ?? 0,
-      limit: x?.limit ?? null,
-      error: !x && last.status === "error" ? last.summary : null,
-      incomplete: x?.incomplete ? ((last.details as any)?.restoreTest?.incomplete?.error ?? null) : null,
-      lastPassed: passed ? { run: passed.id, time: passed.finished ?? passed.started } : null,
+    const own = (r: Run) => {
+      const x = mine(r);
+      if (!x) return null;
+      const probs = ((rtOf(r)?.problems as any[]) ?? []).filter((p) => p.source === name);
+      const errors = probs.filter((p) => p.severity === "error").length;
+      const state = errors ? "error" : x.incomplete ? "unfinished" : probs.length ? "warning" : "ok";
+      return { x, errors, state };
     };
+    const view = (r: Run) => {
+      const o = own(r)!;
+      return {
+        run: r.id,
+        state: o.state,
+        time: r.finished ?? r.started,
+        snapshot: o.x.snapshot,
+        picked: o.x.picked ?? 0,
+        total: o.x.total ?? 0,
+        verified: o.x.verified ?? 0,
+        mismatched: o.x.mismatched ?? 0,
+        errors: o.errors,
+        bytes: o.x.bytes ?? 0,
+        limit: o.x.limit ?? null,
+        incomplete: o.x.incomplete ? (rtOf(r)?.incomplete?.error ?? null) : null,
+      };
+    };
+    // Passed: a finished run (not one that stopped) in which this source's files all matched.
+    const passed = runs.find((r) => !rtOf(r)?.incomplete && own(r)?.state === "ok");
+    const lastPassed = passed ? { run: passed.id, time: passed.finished ?? passed.started } : null;
+    const base = { run: last.id, status: last.status, time: last.finished ?? last.started, lastPassed };
+    if (last.status === "running" || last.status === "queued") return { ...base, state: "running", progress: this.active.get(last.id)?.progress ?? null };
+    if (mine(last)) return { ...base, ...view(last), lastPassed };
+    if (entry(last)?.notTested) {
+      const prev = runs.find((r) => r.id !== last.id && mine(r));
+      return { ...base, state: "notReached", stoppedBy: rtOf(last)?.incomplete?.error ?? null, previous: prev ? view(prev) : null };
+    }
+    return { ...base, state: "notStarted", error: last.summary };
   }
 
   /** target is a subdirectory of restoreRoot (relative path); returns the absolute path. */
@@ -799,6 +833,7 @@ export class Service {
         skip: s.restoreTest === "skip",
         repo: { enabled: !!this.cfg.repos[s.repo]?.restoreTest?.enabled, schedule: this.restoreTestSettings(s.repo).schedule, next: this.cfg.repos[s.repo]?.restoreTest?.enabled ? this.nextAt(this.restoreTestSettings(s.repo).schedule) : null },
         last: this.sourceRestoreTest(name),
+        overdue: this.restoreTestOverdue(s.repo),
         running: [...this.active.values()].some((a) => a.kind === "restore-test" && a.repo === s.repo),
       },
       snapshots: snaps,
@@ -1120,9 +1155,18 @@ export class Service {
           if (a?.kind === "rejected") return { kind: "source" as const, name: s.name, status: s.status, summary: `Last upload rejected: ${a.summary}`, at: a.at, runId: a.runId };
           return { kind: "source" as const, name: s.name, status: s.status, summary: s.lastRun?.summary ?? "", at: s.lastRun?.finished ?? null, runId: s.lastRun?.id ?? null };
         }),
-      ...repos
-        .filter((r) => r.lastCheck?.status === "error")
-        .map((r) => ({ kind: "repo" as const, name: r.name, status: "error", summary: r.lastCheck!.summary ?? "", at: r.lastCheck!.finished, runId: r.lastCheck!.id })),
+      ...repos.flatMap((r) => {
+        const out: { kind: "repo"; what: "check" | "restore-test" | "restore-test-unfinished" | "prune"; name: string; status: string; summary: string; at: string | null; runId: number | null; picked?: number; mismatched?: number; prunePaused?: boolean }[] = [];
+        const checkBad = r.lastCheck?.status === "error";
+        if (checkBad) out.push({ kind: "repo", what: "check", name: r.name, status: "error", summary: r.lastCheck!.summary ?? "", at: r.lastCheck!.finished, runId: r.lastCheck!.id });
+        // A restore test that found damage, or one that stopped or did not start: the storage needs a look.
+        const rt = r.lastRestoreTest;
+        if (rt?.status === "error" && rt.errors)
+          out.push({ kind: "repo", what: "restore-test", name: r.name, status: "error", summary: rt.summary ?? "", at: rt.finished, runId: rt.id, picked: rt.picked, mismatched: rt.mismatched, prunePaused: !!r.prunePause });
+        else if (rt?.status === "error") out.push({ kind: "repo", what: "restore-test-unfinished", name: r.name, status: "warning", summary: rt.incomplete ?? rt.summary ?? "", at: rt.finished, runId: rt.id });
+        else if (r.prunePause && !checkBad) out.push({ kind: "repo", what: "prune", name: r.name, status: "warning", summary: r.prunePause, at: null, runId: null });
+        return out;
+      }),
     ];
     const upcoming: { at: string; kind: "backup" | "prune" | "check"; name: string }[] = [];
     for (const s of sources) if (s.next) upcoming.push({ at: s.next, kind: "backup", name: s.name });
