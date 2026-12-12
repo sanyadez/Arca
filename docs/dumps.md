@@ -132,7 +132,9 @@ anything else:
 hooks). Restart `arca-client` after changing the file. A refused command fails the run with the line to add.
 
 A database password for a dump on a client is kept on the client, never on the server. Put it in a file only root can
-read, and name the file in `dumpPasswords` under the same pattern as in `allowDumps`:
+read, and name the file in `dumpPasswords` under the same pattern as in `allowDumps`. The pattern is the dump target
+(`postgres:@host`, `postgres:<container>`), so there is one password per host or container: every database dumped
+there gets the same one.
 
 ```sh
 sudo sh -c 'umask 077; cat > /etc/arca/gitea-db.pass'   # type the password, Enter, Ctrl-D

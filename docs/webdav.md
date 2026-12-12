@@ -64,7 +64,19 @@ A renewed self-signed certificate has a new fingerprint: pin the new one in **Ed
 Each file is uploaded under a temporary name and moved into place, so a cut-off upload never looks finished. Requests
 that fail on the network, with 429 or with a 5xx (except 507) are tried again, after `Retry-After` when the server
 sends it. A refused login, no access or a full disk stop at once: they are reported as storage trouble, not as damaged
-data, by check and by the restore test. Details and the limits of locks on WebDAV: [FORMAT.md](../FORMAT.md).
+data, by check and by the restore test. An answer that breaks off in the middle, or a listing that arrives without its
+end, is tried again too; a listing is never taken as "fewer files". Details and the limits of locks on WebDAV:
+[FORMAT.md](../FORMAT.md).
+
+A server without `MOVE` (or a proxy in front of it that refuses it: Apache behind a TLS proxy answers 502 "different
+scheme") gets each file written straight under its name, and its size read back; Test connection says so. The limit:
+a process killed in the middle of an upload leaves a short file under the real name. Almost every file Arca writes is
+named after its contents and written once, so such a file is found by check as damaged, and the next backup uploads the
+data again after `repair-index`. The one file rewritten in place is a running process's lock, refreshed every few
+minutes: a refresh cut short leaves a lock others cannot read and ignore until the next refresh writes it again.
+
+Listings must name the address the server itself uses: a proxy that rewrites paths (`/dav/` outside, `/` inside)
+makes a listing error, not an empty repository. Put the server's own path in the address.
 
 ## Restoring without the server
 

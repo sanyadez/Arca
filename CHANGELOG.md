@@ -18,6 +18,13 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
   a button to pin its fingerprint. Edit connection handles WebDAV; the repository card shows how the certificate is
   pinned; the Recovery kit says the login (and a CA file) must be kept with the password. A missing repository folder
   is created on the first write.
+- WebDAV hardening: an answer cut off mid-body or a listing without its end is retried, never read as fewer files;
+  listing paths are compared decoded (`%7E` = `~`), and hrefs outside the address (a path-rewriting proxy) are an
+  error; a subfolder that answers 404 while its parent lists it is an error; a failed certificate read is not
+  remembered; a `MOVE` refused by a TLS proxy (502 "different scheme") switches to in-place writes at once, and
+  Test connection says so. docs/webdav.md lists what in-place writes cannot protect.
+- Dump passwords on a client: the wizard and docs say the password is one per host or container (the dump target),
+  shared by its databases. Ukrainian: «Дампи на хості дозволено».
 
 - Database passwords for dumps on a client: `dumpPasswords` in `client.json` maps a dump pattern to a password file
   on that machine (mode 600, refused otherwise). The client passes it in the dump's environment only; the server, its

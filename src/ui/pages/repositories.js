@@ -812,7 +812,8 @@ export function davResult(r, create) {
       <div class="mono small muted" style="margin-top:4px">PUT ${r.ms.write}ms · GET ${r.ms.read}ms · DELETE ${r.ms.delete}ms${u ? ` · ${t("{used} of {total}", { used: bytes(u.used), total: bytes(u.total) })}` : ""}</div>
       ${r.isRepo && create ? h`<div class="small" style="margin-top:4px">${t("Switch to Connect existing and enter its password.")}</div>` : ""}
       ${!r.isRepo && !r.empty ? h`<div class="small" style="margin-top:4px">${t("Choose another folder, or Connect existing.")}</div>` : ""}
-      ${r.insecure ? h`<div class="small" style="margin-top:4px">${t("Plain http: the login crosses the network unencrypted.")}</div>` : ""}</div></div>`;
+      ${r.insecure ? h`<div class="small" style="margin-top:4px">${t("Plain http: the login crosses the network unencrypted.")}</div>` : ""}
+      ${r.inPlace ? h`<div class="small" style="margin-top:4px">${t("This server (or a proxy in front of it) refuses MOVE: files are written in place and their size is read back. A cut-off upload can leave a short file under its real name; check finds it.")}</div>` : ""}</div></div>`;
   }
   const e = r.davError ?? {};
   const title = e.kind === "auth" ? t("Access denied") : e.kind === "full" ? t("No space on the server") : e.kind === "tls" ? t("Certificate not trusted") : e.kind === "network" ? t("Cannot connect") : e.http ? `${t("Error")}: HTTP ${e.http}` : t("Cannot connect");

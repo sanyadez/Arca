@@ -374,7 +374,7 @@ async function testWebdav(b: any) {
     const isRepo = await backend.exists("config");
     const files = isRepo ? [] : [...(await backend.list("data")), ...(await backend.list("snapshots")), ...(await backend.list("keys"))];
     const usage = await backend.usage?.().catch(() => null);
-    return { reachable: true, url: w.url, isRepo, empty: !isRepo && files.length === 0, usage: usage ?? null, insecure: w.insecure, ms };
+    return { reachable: true, url: w.url, isRepo, empty: !isRepo && files.length === 0, usage: usage ?? null, insecure: w.insecure, inPlace: (backend as { writesInPlace?: boolean }).writesInPlace === true, ms };
   } catch (e: any) {
     const { field, hint } = webdavAdvice(e, op);
     await backend.delete(name).catch(() => {});

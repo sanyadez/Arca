@@ -98,6 +98,73 @@ describe("WebDAV backend on a fake server", () => {
     }
   });
 
+  test("an answer that breaks off is tried again: a cut GET body, a listing without its end", async () => {
+    const d = dav();
+    try {
+      const b = open(d);
+      await b.put("data/aa/p1", new Uint8Array(1000).fill(7));
+      d.opts.cutGet = 2;
+      expect(await b.get("data/aa/p1")).toEqual(new Uint8Array(1000).fill(7));
+      expect(d.opts.cutGet).toBe(0);
+      d.opts.cutList = 2;
+      expect((await b.list("data")).map((f) => f.name)).toEqual(["data/aa/p1"]);
+      // Never whole: an error, not a shorter list or a short file.
+      d.opts.cutList = 99;
+      expect(await open(d, { attempts: 2 }).list("data").catch((e) => e)).toMatchObject({ name: "WebdavError", kind: "network" });
+      d.opts.cutList = 0;
+      d.opts.cutGet = 99;
+      expect(await open(d, { attempts: 2 }).get("data/aa/p1").catch((e) => e)).toMatchObject({ name: "WebdavError", kind: "network" });
+    } finally {
+      d.server.stop(true);
+    }
+  });
+
+  test("listing: %7E and ~ are the same path; hrefs outside the address or no folder itself are an error, not an empty list", async () => {
+    const d = dav({ root: "/~arca/dav/", encodeTilde: true });
+    try {
+      const b = open(d);
+      await b.put("snapshots/s1", new Uint8Array([1]));
+      expect((await b.list("snapshots")).map((f) => f.name)).toEqual(["snapshots/s1"]);
+      d.opts.hrefRoot = "/other/";
+      const e = await b.list("snapshots").catch((x) => x);
+      expect(e).toBeInstanceOf(WebdavError);
+      expect(e.message).toContain("proxy");
+    } finally {
+      d.server.stop(true);
+    }
+  });
+
+  test("a subfolder the parent lists but that answers 404 is an error; one really deleted meanwhile is skipped", async () => {
+    const d = dav();
+    try {
+      const b = open(d);
+      await b.put("data/aa/p1", new Uint8Array([1]));
+      await b.put("data/bb/p2", new Uint8Array([2]));
+      d.opts.lying404 = ["data/bb"];
+      expect(await b.list("data").catch((e) => e)).toMatchObject({ name: "WebdavError", http: 404 });
+      d.opts.lying404 = [];
+      expect((await b.list("data")).length).toBe(2);
+      // the top folder missing is just "nothing there yet"
+      expect(await b.list("index")).toEqual([]);
+    } finally {
+      d.server.stop(true);
+    }
+  });
+
+  test("MOVE refused by a TLS proxy (502 different scheme): written in place with the size read back, no 5 retries", async () => {
+    const d = dav({ moveProxy502: true });
+    try {
+      const b = open(d);
+      await b.put("data/aa/p1", new Uint8Array([1, 2, 3]));
+      expect(d.calls.filter((c) => c.startsWith("MOVE")).length).toBe(1);
+      expect(b.writesInPlace).toBe(true);
+      expect(await b.get("data/aa/p1")).toEqual(new Uint8Array([1, 2, 3]));
+      expect([...d.files.keys()].some((k) => k.includes(".arca-tmp-"))).toBe(false);
+    } finally {
+      d.server.stop(true);
+    }
+  });
+
   test("a cut-off upload leaves only a temporary name, which is never listed", async () => {
     const d = dav();
     try {
@@ -207,6 +274,23 @@ describe("WebDAV over TLS with the server's own certificate", () => {
       const wrong = await open(d, { fingerprint: "00".repeat(32) }).exists("config").catch((e) => e);
       expect(wrong).toMatchObject({ name: "WebdavError", kind: "tls" });
       expect(wrong.message).toContain(c.fp);
+    } finally {
+      d.server.stop(true);
+    }
+  });
+
+  test("a network failure while reading the certificate is not remembered: the next request reads it again", async () => {
+    const c = await certs();
+    if (!c) return;
+    const d0 = dav({ tls: { cert: c.cert, key: c.key } });
+    const port = Number(d0.server.port);
+    d0.server.stop(true);
+    const b = new WebdavBackend({ base: d0.base, username: "arca", password: "dav-secret", fingerprint: c.fp, attempts: 1 });
+    expect(await b.exists("config").catch((e) => e)).toMatchObject({ name: "WebdavError", kind: "network" });
+    const d = dav({ tls: { cert: c.cert, key: c.key }, port });
+    try {
+      await b.put("config", new Uint8Array([1]));
+      expect(await b.exists("config")).toBe(true);
     } finally {
       d.server.stop(true);
     }

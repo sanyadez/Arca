@@ -1014,7 +1014,8 @@ export async function page(el, params, { session, navigate }) {
 
   /**
    * A database password on a client stays on that machine: a file of its own, named in client.json. The server
-   * never gets it, so the wizard only says how, and whether the client has one for this database.
+   * never gets it, so the wizard only says how, and whether the client has one for this dump target (one per host or
+   * container, whatever the database).
    */
   function clientPassword() {
     const target = dumpTargetText();
@@ -1025,7 +1026,7 @@ export async function page(el, params, { session, navigate }) {
     const restart = "sudo systemctl restart arca-client";
     const copyCode = (x) => h`<div class="code wrap" style="padding-right:56px">${x}<button type="button" class="btn ghost sm icon copy" data-copy="${x}" aria-label="${t("Copy")}">${icon("copy")}</button></div>`;
     return h`<div class="field"><label>${t("Password")} <span class="muted">${t("optional")}</span></label>
-      ${fresh?.password ? h`<span class="hint">${icon("circle-check", "ok-ic")} ${t("{host} has a password file for this database. Arca passes it as {var}; the server never sees it.", { host: placeName(), var: st.cmd.preset === "postgres" ? "PGPASSWORD" : "MYSQL_PWD" })}</span>`
+      ${fresh?.password ? h`<span class="hint">${icon("circle-check", "ok-ic")} ${t("{host} has a password file for {target}: one for every database there. Arca passes it as {var}; the server never sees it.", { host: placeName(), target, var: st.cmd.preset === "postgres" ? "PGPASSWORD" : "MYSQL_PWD" })}</span>`
         : h`<span class="hint">${t("Usually not needed: the client logs in as its own local user. If the database asks for one, keep it on {host}, not here.", { host: placeName() })}</span>`}
       <details class="small" ${fresh && !fresh.password && st.test?.result?.advice?.includes("password") ? raw("open") : ""}><summary class="muted">${fresh?.password ? t("Change it") : t("Set a password on the client")}</summary>
         <div class="stack" style="gap:8px;margin-top:8px">
@@ -1046,7 +1047,7 @@ export async function page(el, params, { session, navigate }) {
     const target = dumpTargetText();
     const allowed = st.allowedFor === lineKey() && st.allowed?.ok && st.allowed.results.length && st.allowed.results.every((r) => r.allowed);
     const denied = st.allowedFor === lineKey() && st.allowed?.ok ? st.allowed.results.filter((r) => !r.allowed) : [];
-    const what = st.cmd.preset === "custom" ? t("{host} allows this command", { host }) : t("Dumps of {target} are allowed", { target: st.cmd.preset === "sqlite" ? st.cmd.file : container() === "@host" ? t("the host") : container() });
+    const what = st.cmd.preset === "custom" ? t("{host} allows this command", { host }) : st.cmd.preset !== "sqlite" && container() === "@host" ? t("Dumps on the host are allowed") : t("Dumps of {target} are allowed", { target: st.cmd.preset === "sqlite" ? st.cmd.file : container() });
     if (allowed && !st.showLine)
       return h`<div class="card pad" style="display:flex;align-items:center;gap:10px">${icon("circle-check", "ok-ic")}<span style="flex:1">${what}</span><button type="button" class="btn ghost sm" id="show-line">${icon("chevron-down")}${t("Show line")}</button></div>`;
     if (st.runOn === "client") {

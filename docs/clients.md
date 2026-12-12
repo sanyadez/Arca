@@ -72,7 +72,7 @@ offline. In the config file, the path of such a source is `client://<client>/<fo
 A client source can also be a command (a database dump) and have before/after commands. The client runs only what
 `/etc/arca/client.json` allows: `allowDumps` (patterns such as `postgres:gitea-db`) and `allowCommands` (exact command
 lines). A database password, if one is needed, stays on the client: `dumpPasswords` names a password file per
-dump pattern. See [dumps.md](dumps.md#commands-on-a-client).
+dump target (one per host or container, shared by its databases). See [dumps.md](dumps.md#commands-on-a-client).
 
 ## When the client is offline
 

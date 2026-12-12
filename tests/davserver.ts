@@ -17,6 +17,19 @@ export interface FakeDavOptions {
   /** Quota to report: total bytes. */
   quota?: number;
   tls?: { cert: string; key: string };
+  port?: number;
+  /** This many GETs send half the body, then break the connection. */
+  cutGet?: number;
+  /** This many PROPFINDs answer with the listing cut short (no closing multistatus). */
+  cutList?: number;
+  /** hrefs in listings start with this instead of the root (a proxy that rewrites paths). */
+  hrefRoot?: string;
+  /** hrefs spell ~ as %7E. */
+  encodeTilde?: boolean;
+  /** MOVE answers 502 "different scheme" (Apache behind a TLS proxy). */
+  moveProxy502?: boolean;
+  /** PROPFIND on these folders answers 404 though the parent lists them. */
+  lying404?: string[];
 }
 
 export function fakeDav(o: FakeDavOptions = {}) {
@@ -28,12 +41,12 @@ export function fakeDav(o: FakeDavOptions = {}) {
   const opts = { ...o };
   const parent = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
   const rel = (pathname: string) => decodeURIComponent(pathname).slice(root.length).replace(/\/+$/, "");
-  const href = (p: string, dir: boolean) => root + p.split("/").filter(Boolean).map(encodeURIComponent).join("/") + (dir && p ? "/" : "");
+  const href = (p: string, dir: boolean) => (opts.hrefRoot ?? root).replace(/~/g, opts.encodeTilde ? "%7E" : "~") + p.split("/").filter(Boolean).map(encodeURIComponent).join("/") + (dir && p ? "/" : "");
   const xmlEsc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
   const used = () => [...files.values()].reduce((a, f) => a + f.data.length, 0);
 
   const server = Bun.serve({
-    port: 0,
+    port: o.port ?? 0,
     hostname: "127.0.0.1",
     ...(o.tls ? { tls: o.tls } : {}),
     async fetch(req) {
@@ -74,6 +87,18 @@ export function fakeDav(o: FakeDavOptions = {}) {
             const part = f.data.slice(a, Number(r[2]) + 1);
             return new Response(req.method === "HEAD" ? null : part, { status: 206, headers: { "Content-Range": `bytes ${a}-${a + part.length - 1}/${f.data.length}` } });
           }
+          if (req.method === "GET" && (opts.cutGet ?? 0) > 0) {
+            opts.cutGet!--;
+            const half = f.data.slice(0, Math.max(1, f.data.length >> 1));
+            const body = new ReadableStream({
+              async pull(c) {
+                c.enqueue(half);
+                await Bun.sleep(5);
+                c.error(new Error("connection reset"));
+              },
+            });
+            return new Response(body, { status: 200, headers: { "Content-Length": String(f.data.length) } });
+          }
           return new Response(req.method === "HEAD" ? null : f.data, { status: 200, headers: { "Content-Length": String(f.data.length) } });
         }
         case "DELETE": {
@@ -87,6 +112,7 @@ export function fakeDav(o: FakeDavOptions = {}) {
         }
         case "MOVE": {
           if (opts.noMove) return new Response(null, { status: 405 });
+          if (opts.moveProxy502) return new Response("Destination URI refers to different scheme or port (https://host:443)", { status: 502 });
           const f = files.get(p);
           if (!f) return new Response(null, { status: 404 });
           const dest = rel(new URL(req.headers.get("destination") ?? "", req.url).pathname);
@@ -101,6 +127,7 @@ export function fakeDav(o: FakeDavOptions = {}) {
           const depth = req.headers.get("depth") ?? "infinity";
           if (depth === "infinity") return new Response(null, { status: 403 });
           if (!dirs.has(p) && !files.has(p)) return new Response(null, { status: 404 });
+          if (opts.lying404?.includes(p)) return new Response(null, { status: 404 });
           const entry = (q: string, dir: boolean) => {
             const f = files.get(q);
             const props = dir ? `<D:resourcetype><D:collection/></D:resourcetype>` : `<D:resourcetype/><D:getcontentlength>${f!.data.length}</D:getcontentlength><D:getlastmodified>${new Date(f!.mtime).toUTCString()}</D:getlastmodified>`;
@@ -112,6 +139,10 @@ export function fakeDav(o: FakeDavOptions = {}) {
             const pre = p ? `${p}/` : "";
             for (const d of dirs) if (d && parent(d) === p && d.startsWith(pre)) out.push(entry(d, true));
             for (const k of files.keys()) if (parent(k) === p) out.push(entry(k, false));
+          }
+          if ((opts.cutList ?? 0) > 0 && depth === "1") {
+            opts.cutList!--;
+            return new Response(`<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:">${out.slice(0, 1).join("")}`, { status: 207, headers: { "Content-Type": "application/xml; charset=utf-8" } });
           }
           return new Response(`<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:">${out.join("")}</D:multistatus>`, { status: 207, headers: { "Content-Type": "application/xml; charset=utf-8" } });
         }

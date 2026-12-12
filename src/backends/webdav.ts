@@ -115,7 +115,14 @@ export class WebdavBackend implements Backend {
 
   /** TLS options: the pinned CA, or the server's own certificate once its fingerprint matched. */
   private tlsOptions() {
-    if (!this.tls) this.tls = this.makeTls();
+    if (!this.tls) {
+      const p = this.makeTls();
+      this.tls = p;
+      // A failure is not kept: the next request reads the certificate again.
+      p.catch(() => {
+        if (this.tls === p) this.tls = undefined;
+      });
+    }
     return this.tls;
   }
 
@@ -125,6 +132,19 @@ export class WebdavBackend implements Backend {
     if (this.o.ca) return { ca: this.o.ca };
     if (!this.o.fingerprint) return undefined;
     const want = normFingerprint(this.o.fingerprint);
+    const attempts = this.o.attempts ?? 5;
+    for (let i = 0; ; i++) {
+      try {
+        return await this.pinnedTls(u, want);
+      } catch (e) {
+        // A wrong certificate is final; the network is tried again.
+        if (!(e instanceof WebdavError) || e.kind !== "network" || i >= attempts - 1) throw e;
+        await Bun.sleep(this.pause(i, null));
+      }
+    }
+  }
+
+  private async pinnedTls(u: URL, want: string): Promise<Record<string, unknown>> {
     // Read the certificate once, and trust exactly that certificate afterwards: every connection is then checked
     // against it by TLS itself, so a later connection to another server fails.
     const pem = await new Promise<string>((resolve, reject) => {
@@ -143,7 +163,7 @@ export class WebdavBackend implements Backend {
   }
 
   /** One request with retries for the network, 429 and 5xx (not 507); Retry-After is honoured. */
-  private async request(method: string, url: string, what: string, init: { body?: Uint8Array | string; headers?: Record<string, string> } = {}): Promise<Response> {
+  private async request(method: string, url: string, what: string, init: { body?: Uint8Array | string; headers?: Record<string, string>; noRetry?: number[] } = {}): Promise<Response> {
     const tls = await this.tlsOptions();
     const attempts = this.o.attempts ?? 5;
     let last: Error | undefined;
@@ -164,7 +184,7 @@ export class WebdavBackend implements Backend {
         await Bun.sleep(this.pause(i, null));
         continue;
       }
-      if (RETRY_STATUS.has(res.status) && i < attempts - 1) {
+      if (RETRY_STATUS.has(res.status) && i < attempts - 1 && !init.noRetry?.includes(res.status)) {
         await res.body?.cancel().catch(() => {});
         last = new WebdavError(`WebDAV ${what}: HTTP ${res.status}`, "http", res.status);
         await Bun.sleep(this.pause(i, res.headers.get("retry-after")));
@@ -181,6 +201,39 @@ export class WebdavBackend implements Backend {
       return res;
     }
     throw last ?? new WebdavError(`WebDAV ${what}: failed`, "network");
+  }
+
+  /**
+   * A request whose body is read too: a connection that breaks in the middle of the body (or a 207 cut short)
+   * is tried again like one that broke before the headers.
+   */
+  private async withBody<T>(what: string, fn: () => Promise<T>): Promise<T> {
+    const attempts = this.o.attempts ?? 5;
+    for (let i = 0; ; i++) {
+      try {
+        return await fn();
+      } catch (e: any) {
+        const cut = e instanceof BodyCut;
+        if (!cut || i >= attempts - 1) throw cut ? new WebdavError(`WebDAV ${what}: ${e.message}`, "network") : e;
+        await Bun.sleep(this.pause(i, null));
+      }
+    }
+  }
+
+  private async bytes(res: Response): Promise<Uint8Array> {
+    try {
+      return new Uint8Array(await res.arrayBuffer());
+    } catch (e: any) {
+      throw new BodyCut(`the answer broke off: ${e?.code ?? e?.message ?? e}`);
+    }
+  }
+
+  private async text(res: Response): Promise<string> {
+    try {
+      return await res.text();
+    } catch (e: any) {
+      throw new BodyCut(`the answer broke off: ${e?.code ?? e?.message ?? e}`);
+    }
   }
 
   /** 0.5 s, 1 s, 2 s…, or what Retry-After asks (seconds or a date), within the limit. */
@@ -259,25 +312,34 @@ export class WebdavBackend implements Backend {
     const tmp = `${path.slice(0, slash + 1)}${TMP}${randomBytes(6).toString("hex")}-${path.slice(slash + 1)}`;
     if (!this.noMove) {
       await this.putRaw(tmp, data);
-      const res = await this.request("MOVE", this.url(tmp), `put ${path}`, { headers: { Destination: this.url(path), Overwrite: "T" } });
+      let res = await this.request("MOVE", this.url(tmp), `put ${path}`, { headers: { Destination: this.url(path), Overwrite: "T" }, noRetry: [502] });
+      // Behind a TLS proxy Apache refuses a Destination with the outside scheme or port: 502 "Destination … different scheme".
+      const refused = res.status === 502 && /destination|scheme|different/i.test(await res.text().catch(() => ""));
+      if (res.status === 502 && !refused) res = await this.request("MOVE", this.url(tmp), `put ${path}`, { headers: { Destination: this.url(path), Overwrite: "T" } });
       await res.body?.cancel().catch(() => {});
       if (res.ok) return;
       // A retried MOVE after a lost answer finds its source gone: the first one went through if the file is whole.
       if (res.status === 404 && (await this.sizeOf(path)) === data.length) return;
       await this.delete(tmp).catch(() => {});
-      if (res.status !== 405 && res.status !== 501 && res.status !== 400) this.fail(res, `put ${path} (move into place)`);
-      this.noMove = true; // this server cannot move: write in place and read the size back
+      if (!refused && res.status !== 405 && res.status !== 501 && res.status !== 400) this.fail(res, `put ${path} (move into place)`);
+      this.noMove = true; // this server (or a proxy in front) cannot move: write in place and read the size back
     }
     await this.putRaw(path, data);
     const got = await this.sizeOf(path);
     if (got !== data.length) {
-      await this.delete(path).catch(() => {});
+      // Content-named files: an earlier copy had the same bytes and the PUT has replaced it already, so a short one
+      // goes. A lock is rewritten in place: keep it, the next refresh writes it again.
+      if (!path.startsWith("locks/")) await this.delete(path).catch(() => {});
       throw new WebdavError(`WebDAV put ${path}: the server kept ${got ?? "no"} bytes of ${data.length}`, "http");
     }
   }
 
   async get(path: string, range?: { offset: number; length: number }) {
     checkPath(path);
+    return this.withBody(`get ${path}`, () => this.getOnce(path, range));
+  }
+
+  private async getOnce(path: string, range?: { offset: number; length: number }) {
     const res = await this.request("GET", this.url(path), `get ${path}`, range ? { headers: { Range: `bytes=${range.offset}-${range.offset + range.length - 1}` } } : {});
     if (res.status === 404) {
       await res.body?.cancel().catch(() => {});
@@ -288,7 +350,9 @@ export class WebdavBackend implements Backend {
       throw new TruncatedError(path); // the file ends before the part asked for
     }
     if (!res.ok) this.fail(res, `get ${path}`);
-    const buf = new Uint8Array(await res.arrayBuffer());
+    const buf = await this.bytes(res);
+    const declared = Number(res.headers.get("content-length") ?? NaN);
+    if (Number.isFinite(declared) && !res.headers.get("content-encoding") && buf.length !== declared) throw new BodyCut(`got ${buf.length} of ${declared} bytes`);
     if (!range) return buf;
     if (res.status === 206) {
       if (buf.length !== range.length) throw new TruncatedError(path);
@@ -301,7 +365,11 @@ export class WebdavBackend implements Backend {
   }
 
   /** One PROPFIND Depth 1: files and folders right under a folder; null if the folder is not there. */
-  private async propfind(dir: string): Promise<{ files: (FileInfo & { mtime: number })[]; dirs: string[] } | null> {
+  private propfind(dir: string) {
+    return this.withBody(`list ${dir || "/"}`, () => this.propfindOnce(dir));
+  }
+
+  private async propfindOnce(dir: string): Promise<{ files: (FileInfo & { mtime: number })[]; dirs: string[] } | null> {
     const body = `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>`;
     const res = await this.request("PROPFIND", this.url(dir, true), `list ${dir || "/"}`, { body, headers: { Depth: "1", "Content-Type": "application/xml; charset=utf-8" } });
     if (res.status === 404) {
@@ -309,29 +377,39 @@ export class WebdavBackend implements Backend {
       return null;
     }
     if (res.status !== 207) this.fail(res, `list ${dir || "/"}`);
-    const xml = await res.text();
+    const xml = await this.text(res);
+    // A listing cut short must not read as "fewer files".
+    if (!/<\/(?:[A-Za-z0-9_-]+:)?multistatus\s*>\s*$/.test(xml)) throw new BodyCut("the listing is incomplete (no closing multistatus)");
     const self = this.relPath(this.url(dir, true));
     const files: (FileInfo & { mtime: number })[] = [];
     const dirs: string[] = [];
+    let sawSelf = false;
     for (const r of parseMultistatus(xml)) {
       const rel = this.relPath(r.href);
-      if (rel === null || rel === self || rel === "") continue;
+      if (rel === null)
+        throw new WebdavError(`WebDAV list ${dir || "/"}: the server answers with ${r.href}, outside ${this.basePath}: a proxy that rewrites paths? Use the address the server itself uses.`, "http", 207);
+      if (rel === self) {
+        sawSelf = true;
+        continue;
+      }
       if (r.collection) dirs.push(rel);
       else files.push({ name: rel, size: r.size, mtime: r.mtime });
     }
+    if (!sawSelf) throw new WebdavError(`WebDAV list ${dir || "/"}: the answer does not include the folder itself: a proxy that rewrites paths? Use the address the server itself uses.`, "http", 207);
     return { files, dirs };
   }
 
-  /** The storage path of an href (absolute URL or path), or null if it is outside the base. */
+  /** The storage path of an href (absolute URL or path), or null if it is outside the base. Compared decoded: %7E and ~ are one. */
   private relPath(href: string): string | null {
-    let p: string;
+    let p: string[];
     try {
-      p = new URL(href, this.o.base).pathname;
+      p = segments(new URL(href, this.o.base).pathname);
     } catch {
       return null;
     }
-    if (!p.startsWith(this.basePath)) return null;
-    return p.slice(this.basePath.length).split("/").filter(Boolean).map(decodeURIComponent).join("/");
+    const base = segments(this.basePath);
+    if (p.length < base.length || base.some((s, i) => s !== p[i])) return null;
+    return p.slice(base.length).join("/");
   }
 
   async list(dir: string): Promise<FileInfo[]> {
@@ -343,9 +421,14 @@ export class WebdavBackend implements Backend {
     while (level.length) {
       const next: string[] = [];
       for (let i = 0; i < level.length; i += 8) {
-        const got = await Promise.all(level.slice(i, i + 8).map((d) => this.propfind(d)));
-        for (const g of got) {
-          if (!g) continue;
+        const part = level.slice(i, i + 8);
+        const got = await Promise.all(part.map((d) => this.propfind(d)));
+        for (const [k, g] of got.entries()) {
+          if (!g) {
+            // A subfolder the parent just listed: gone only if the parent no longer lists it.
+            if (part[k] !== dir) await this.confirmGone(part[k]!);
+            continue;
+          }
           for (const d of g.dirs) {
             this.dirs.add(d);
             next.push(d);
@@ -365,6 +448,13 @@ export class WebdavBackend implements Backend {
     }
     for (const s of stale) await this.delete(s).catch(() => {});
     return out;
+  }
+
+  private async confirmGone(d: string) {
+    await Bun.sleep(this.pause(0, null));
+    if (await this.propfind(d)) throw new WebdavError(`WebDAV list ${d}: the folder answered 404, then was there`, "http", 404);
+    const parent = d.includes("/") ? d.slice(0, d.lastIndexOf("/")) : "";
+    if ((await this.propfind(parent))?.dirs.includes(d)) throw new WebdavError(`WebDAV list ${d}: the server lists this folder but answers 404 for it`, "http", 404);
   }
 
   async delete(path: string) {
@@ -397,8 +487,24 @@ export class WebdavBackend implements Backend {
     return { total: avail + used, used };
   }
 
+  /** True once writes go straight to the final name (the server or a proxy refused MOVE). */
+  get writesInPlace() {
+    return this.noMove;
+  }
+
   async close() {}
 }
+
+/** The body of an answer broke off (or a listing came cut short): the request is tried again. */
+class BodyCut extends Error {}
+
+const segments = (p: string) => p.split("/").filter(Boolean).map((x) => {
+  try {
+    return decodeURIComponent(x);
+  } catch {
+    return x;
+  }
+});
 
 // ── multistatus XML (namespace prefixes vary: d:, D:, lp1:, none) ──
 
