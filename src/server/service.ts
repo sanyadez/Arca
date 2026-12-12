@@ -233,7 +233,7 @@ export class Service {
       let stop: string | null = null;
       if (hooks.before) {
         ctl.log("before", `Before: ${hooks.before.command}`);
-        const h = await runHook(hookRunner!, "before", hooks.before, env);
+        const h = await runHook(hookRunner!, "before", hooks.before, env, ctl.signal);
         stages.push(h);
         ctl.log("before", h.error ? `Before command failed: ${h.error}` : `Before command finished in ${formatDuration(h.durationMs)}`);
         if (h.error && (hooks.before.onFail ?? "stop") === "stop") stop = `Before command failed: ${h.error}`;

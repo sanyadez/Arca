@@ -118,7 +118,7 @@ async function clientCommand(pos: string[], o: Record<string, unknown>, out: Out
     return;
   }
   if (sub === "list") {
-    const db = new RunsDb(join(raw.dataDir ?? "/var/lib/arca", "runs.sqlite"));
+    const db = new RunsDb(join(raw.dataDir ?? "/var/lib/arca", "runs.sqlite"), { owner: false });
     const rows = (raw.tokens ?? [])
       .filter((t: any) => t.scopes?.includes("client"))
       .map((t: any) => ({ name: t.name, lastSeen: db.getValue<{ at: number; host?: string; version?: string }>(`client:${t.name}`), sources: sourcesOf(t.name) }));

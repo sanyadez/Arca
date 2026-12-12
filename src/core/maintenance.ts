@@ -64,8 +64,16 @@ export interface PruneResult {
  */
 export async function prune(repo: Repository, o: { dryRun?: boolean; repackBelow?: number } = {}): Promise<PruneResult> {
   const repackBelow = o.repackBelow ?? 0.8;
-  await repo.loadIndex();
+  // Read again under the lock: an index loaded before it may miss what another process wrote since.
+  await repo.reloadIndex();
   const used = await reachableBlobs(repo);
+  // Every blob a snapshot uses must be in the index. One that is not means the view is incomplete (an index file left
+  // out of a listing, entries dropped by a repair) or the data is already lost: either way, deleting is unsafe.
+  const unindexed = [...used].filter((id) => !repo.lookup(id));
+  if (unindexed.length)
+    throw new Error(
+      `${unindexed.length} blob(s) used by snapshots are not in the index (e.g. ${unindexed[0]!.slice(0, 12)}): not pruning. Run check: back up again to restore lost data, or forget the snapshots it names`,
+    );
 
   const packSize = new Map((await repo.backend.list("data")).map((f) => [f.name.split("/").pop()!, f.size]));
   // The garbage fraction is computed from blobs, not file size: otherwise a small pack's header
@@ -111,7 +119,12 @@ export async function prune(repo: Repository, o: { dryRun?: boolean; repackBelow
     const need = (blobsByPack.get(pack) ?? []).filter((id) => used.has(id) && repo.lookup(id)?.pack === pack);
     repo.forgetBlobs(need);
     const needSet = new Set(need);
-    for await (const b of repo.packBlobs(pack)) if (needSet.has(b.id)) await repo.saveBlob(b.type, b.plain, b.id);
+    for await (const b of repo.packBlobs(pack)) if (needSet.has(b.id)) {
+      await repo.saveBlob(b.type, b.plain, b.id);
+      needSet.delete(b.id);
+    }
+    // A needed blob the pack did not yield would be lost with the pack: stop before anything is deleted.
+    if (needSet.size) throw new Error(`Pack ${pack.slice(0, 12)} lacks ${needSet.size} blob(s) the index places there: not pruning. Run check --read-data`);
   }
   await repo.flush();
 
@@ -363,14 +376,20 @@ export interface RepairResult {
  * every older snapshot that uses it. Call under an exclusive lock.
  */
 export async function repairIndex(repo: Repository, o: { badBlobs?: string[]; dryRun?: boolean } = {}): Promise<RepairResult> {
-  await repo.loadIndex();
+  await repo.reloadIndex();
   const present = new Set((await repo.backend.list("data")).map((f) => f.name.split("/").pop()!));
+  // A listing can come back short without an error: a pack is missing only if asking for it says so.
+  const gone = new Map<string, boolean>();
+  const isGone = async (pack: string) => {
+    if (!gone.has(pack)) gone.set(pack, !(await repo.backend.exists(packPath(pack))));
+    return gone.get(pack)!;
+  };
   const badSet = new Set(o.badBlobs ?? []);
   const drop = new Set<string>();
   const missing = new Set<string>();
   let damaged = 0;
   for (const [id, e] of repo.entries()) {
-    if (!present.has(e.pack)) {
+    if (!present.has(e.pack) && (await isGone(e.pack))) {
       drop.add(id);
       missing.add(e.pack);
     } else if (badSet.has(id)) {

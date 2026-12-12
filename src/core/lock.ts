@@ -3,6 +3,7 @@
  * exclusive for prune (it deletes packs, so nobody else may write meanwhile).
  * A lock is refreshed every 5 min; one older than 30 min is considered abandoned (the process died).
  */
+import { NotFoundError } from "../backends/types";
 import { hostname } from "node:os";
 import { randomHex } from "./crypto";
 import type { Repository } from "./repo";
@@ -50,8 +51,11 @@ export class Lock {
       let l: LockInfo;
       try {
         l = await repo.getSealed<LockInfo>(f.name);
-      } catch {
-        continue; // vanished between list and get, or foreign junk
+      } catch (e) {
+        if (e instanceof NotFoundError) continue; // released between list and get
+        // Unreadable (the storage failed, or the file is cut short): it may belong to a live process, so in doubt
+        // the repository is busy. A lock left by a dead process is removed under Repositories → Locks.
+        return new Error(`Repository is busy: lock ${f.name.split("/").pop()!.slice(0, 8)} cannot be read (${(e as Error)?.message ?? e}); if no process uses the repository, remove it`);
       }
       if (Date.now() - Date.parse(l.time) > STALE_MS) {
         await repo.backend.delete(f.name).catch(() => {});
@@ -63,13 +67,18 @@ export class Lock {
     return null;
   }
 
-  private async refresh() {
+  private refreshing: Promise<void> | undefined;
+
+  private refresh() {
     this.info.time = new Date().toISOString();
-    await this.repo.putSealedAt(this.path, this.info).catch(() => {});
+    this.refreshing = this.repo.putSealedAt(this.path, this.info).catch(() => {});
+    return this.refreshing;
   }
 
   async release() {
     clearInterval(this.timer);
+    // A refresh still on its way would write the lock back after the delete.
+    await this.refreshing;
     await this.repo.backend.delete(this.path).catch(() => {});
   }
 }

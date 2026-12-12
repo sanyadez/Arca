@@ -96,6 +96,8 @@ export async function backup(repo: Repository, o: BackupOptions): Promise<Backup
   if (!src) throw new Error("Nothing to back up was specified");
   const host = o.host ?? src.host ?? hostname();
   const source = o.source ?? src.label;
+  // Under the lock: an index read earlier may name packs a prune has removed since, and dedup must not trust those.
+  await repo.reloadIndex();
 
   let parentId: string | undefined;
   let parentTree: string | undefined;
@@ -224,6 +226,9 @@ export async function backup(repo: Repository, o: BackupOptions): Promise<Backup
     }
     const content: string[] = [];
     let size = 0;
+    // Cancel must not wait for the next chunk: a quiet dump would hold it for its whole timeout.
+    const stop = () => (item.reader as { cancel?: () => void } | undefined)?.cancel?.();
+    o.signal?.addEventListener("abort", stop);
     try {
       for await (const chunk of repo.chunker.chunksOfReader(item.reader)) {
         o.signal?.throwIfAborted();
@@ -239,7 +244,9 @@ export async function backup(repo: Repository, o: BackupOptions): Promise<Backup
         prog.bytesRead += chunk.length;
         progress();
       }
+      o.signal?.throwIfAborted();
     } catch (e: any) {
+      o.signal?.throwIfAborted();
       // A command source that failed (exit code, cut-off dump) must not become a snapshot at all.
       if (e?.name === "AbortError" || e?.fatal) throw e;
       errors.push({ path: item.path, error: e?.message ?? String(e) });
@@ -247,6 +254,8 @@ export async function backup(repo: Repository, o: BackupOptions): Promise<Backup
       log("read", `Cannot read ${item.path}: ${e?.message ?? e}`);
       prog.filesRead++;
       continue;
+    } finally {
+      o.signal?.removeEventListener("abort", stop);
     }
     node.content = content;
     node.size = size; // what was actually read (the file may have changed between passes)

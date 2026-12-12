@@ -1,5 +1,5 @@
 /** Shared by everything that goes through the system OpenSSH: options and one connection per host (ControlMaster). */
-import { mkdir } from "node:fs/promises";
+import { chmod, lstat, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -20,9 +20,21 @@ export function controlPath(): Promise<string> {
   ctlDir ??= (async () => {
     const base = join(tmpdir(), `arca-ssh-${process.getuid?.() ?? "u"}`);
     await mkdir(base, { recursive: true, mode: 0o700 });
+    await checkCtlDir(base);
     return base;
   })();
   return ctlDir.then((d) => join(d, "cm-%C"));
+}
+
+/**
+ * The folder of the connection sockets is in a shared /tmp: it must be ours and closed to others, or another user
+ * could have made it first and put a socket of theirs there (ssh would hand them its session, dump passwords included).
+ */
+export async function checkCtlDir(dir: string) {
+  const s = await lstat(dir);
+  const uid = process.getuid?.();
+  if (!s.isDirectory() || (uid !== undefined && s.uid !== uid)) throw new Error(`${dir} is not a folder of this user: remove it, Arca makes it again`);
+  if (s.mode & 0o077) await chmod(dir, 0o700);
 }
 
 /** `-o …` options for ssh and sftp (the caller adds the port: -p for ssh, -P for sftp). */
@@ -44,10 +56,13 @@ export function sshTarget(c: SshConn) {
   return c.user ? `${c.user}@${c.host}` : c.host;
 }
 
-/** Close the background connection to the host. */
+/**
+ * Retire the background connection to the host: it takes no new sessions (the next one connects afresh), while the
+ * sessions other jobs have open on it run to their end ("exit" would cut them off).
+ */
 export async function sshCloseMaster(c: SshConn) {
   const p = Bun.spawn(
-    ["ssh", "-O", "exit", "-o", `ControlPath=${await controlPath()}`, ...(c.port ? ["-p", String(c.port)] : []), sshTarget(c)],
+    ["ssh", "-O", "stop", "-o", `ControlPath=${await controlPath()}`, ...(c.port ? ["-p", String(c.port)] : []), sshTarget(c)],
     { stdout: "ignore", stderr: "ignore" },
   );
   await p.exited;

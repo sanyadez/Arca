@@ -251,7 +251,7 @@ export class ClientAgent {
     try {
       if (job.hooks?.before) {
         logs.push({ stage: "before", text: `Before: ${job.hooks.before.command}` });
-        const h = await runHook(runner, "before", job.hooks.before, env);
+        const h = await runHook(runner, "before", job.hooks.before, env, abort.signal);
         stages.push(h);
         logs.push({ stage: "before", text: h.error ? `Before command failed: ${h.error}` : "Before command finished" });
         if (h.error && (job.hooks.before.onFail ?? "stop") === "stop") throw new Error(`Before command failed: ${h.error}`);

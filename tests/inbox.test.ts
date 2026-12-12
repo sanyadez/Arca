@@ -106,6 +106,11 @@ describe("inbox and restore_get over MCP", () => {
     // nor sign in to the web UI
     const s = await handler(new Request("http://arca.test:7350/api/session", { method: "POST", body: JSON.stringify({ token: AGENT }) }));
     expect(s.status).toBe(401);
+    // and learns nothing about the server (version, paths, address)
+    const who = (await (await api(AGENT, "/api/session")).json()) as { name: string; server?: unknown };
+    expect(who.name).toBe("code-agent");
+    expect(who.server).toBeUndefined();
+    expect(((await (await api(READER, "/api/session")).json()) as { server?: unknown }).server).toBeDefined();
   });
 
   test("inbox_put: each upload is a snapshot tagged with the agent", async () => {

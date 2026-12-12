@@ -231,8 +231,26 @@ async function stderrTail(s: ReadableStream<Uint8Array>) {
   return out.slice(-STDERR_MAX);
 }
 
-function wrap(p: ReturnType<typeof Bun.spawn>): Proc {
-  return { stdout: p.stdout as ReadableStream<Uint8Array>, stderr: stderrTail(p.stderr as ReadableStream<Uint8Array>), exited: p.exited, kill: () => p.kill() };
+/** group: the process leads a group of its own (detached), and kill stops the whole group: a shell's pipeline too. */
+function wrap(p: ReturnType<typeof Bun.spawn>, group = false): Proc {
+  const kill = () => {
+    if (group && p.exitCode === null) {
+      try {
+        process.kill(-p.pid, "SIGTERM");
+        return;
+      } catch {}
+    }
+    p.kill();
+  };
+  return { stdout: p.stdout as ReadableStream<Uint8Array>, stderr: stderrTail(p.stderr as ReadableStream<Uint8Array>), exited: p.exited, kill };
+}
+
+/** The server's environment without the storage credentials it may hold: a hook or a dump has no use for them. */
+const SECRET_ENV = /^(AWS_(SECRET_ACCESS_KEY|ACCESS_KEY_ID|SESSION_TOKEN)|ARCA_(PASSWORD|NEW_PASSWORD|WEBDAV_USER|WEBDAV_PASSWORD|TOKEN))$/;
+export function childEnv(extra: Record<string, string> = {}): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !SECRET_ENV.test(k)) env[k] = v;
+  return { ...env, ...extra };
 }
 
 let bashPath: string | null | undefined;
@@ -256,13 +274,13 @@ export class LocalRunner implements Runner {
     checkDumpSpec(c);
     if (c.preset === "custom") return this.run(c.command!.trim());
     const tool = c.preset === "mysql" ? await mysqlTool(c, async (a) => Bun.spawn(a, { stdout: "ignore", stderr: "ignore" }).exited) : undefined;
-    const env: Record<string, string> = { ...(process.env as Record<string, string>) };
+    const env = childEnv();
     if (password) env[c.preset === "postgres" ? "PGPASSWORD" : "MYSQL_PWD"] = password;
-    return wrap(Bun.spawn(dumpArgv(c, { password: !!password, mysqlTool: tool }), { stdin: "ignore", stdout: "pipe", stderr: "pipe", env }));
+    return wrap(Bun.spawn(dumpArgv(c, { password: !!password, mysqlTool: tool }), { stdin: "ignore", stdout: "pipe", stderr: "pipe", env, detached: true } as Parameters<typeof Bun.spawn>[1]), true);
   }
 
   async run(command: string, env: Record<string, string> = {}) {
-    return wrap(Bun.spawn(shellArgv(command), { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...(process.env as Record<string, string>), ...env } }));
+    return wrap(Bun.spawn(shellArgv(command), { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: childEnv(env), detached: true } as Parameters<typeof Bun.spawn>[1]), true);
   }
 
   async containers() {
@@ -636,16 +654,26 @@ export interface HookResult {
 }
 
 /** Run a hook to the end (never throws): its exit code, time and the end of its output. */
-export async function runHook(runner: Runner, stage: "before" | "after", h: HookConf, env: Record<string, string>): Promise<HookResult> {
+export async function runHook(runner: Runner, stage: "before" | "after", h: HookConf, env: Record<string, string>, signal?: AbortSignal): Promise<HookResult> {
   const startedAt = new Date().toISOString();
   const t0 = performance.now();
   try {
+    signal?.throwIfAborted();
     const p = await runner.run(h.command, env);
     let timedOut = false;
     const timer = setTimeout(() => ((timedOut = true), p.kill()), (h.timeoutSec ?? HOOK_TIMEOUT) * 1000);
-    const out = await new Response(p.stdout).text();
-    const code = await p.exited;
-    clearTimeout(timer);
+    const onAbort = () => p.kill();
+    signal?.addEventListener("abort", onAbort);
+    let out: string;
+    let code: number;
+    try {
+      out = await new Response(p.stdout).text();
+      code = await p.exited;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    }
+    if (signal?.aborted) throw new Error("cancelled");
     const err = await p.stderr;
     const output = `${out}\n${err}`.trim().split("\n").slice(-20).join("\n").slice(-4000);
     const lastErr = err.trim().split("\n").filter(Boolean).at(-1) ?? out.trim().split("\n").filter(Boolean).at(-1);

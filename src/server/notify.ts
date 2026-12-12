@@ -424,7 +424,8 @@ export class Notifier {
       const secret = ch.secret ?? (ch.secretFile ? await readSecret(ch.secretFile) : "");
       if (secret) headers["X-Arca-Signature"] = "sha256=" + createHmac("sha256", secret).update(body).digest("hex");
       Object.assign(headers, parseHeaders(ch.headers ?? (ch.headersFile ? await readSecret(ch.headersFile) : "")));
-      const res = await fetch(ch.url, { method: "POST", body, headers, signal }).catch((e) => {
+      // No redirects: a redirect would carry the headers (an API key among them) to an address nobody configured.
+      const res = await fetch(ch.url, { method: "POST", body, headers, signal, redirect: "manual" }).catch((e) => {
         throw timeout(e);
       });
       if (!res.ok) {

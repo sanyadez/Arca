@@ -48,7 +48,8 @@ export interface Session {
 
 export class RunsDb {
   private db: Database;
-  constructor(path: string) {
+  /** owner: this process runs the jobs (the server). Only then is a run left "running" by a past process over. */
+  constructor(path: string, o: { owner?: boolean } = {}) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new Database(path, { create: true });
     this.db.exec("PRAGMA journal_mode = WAL");
@@ -64,8 +65,9 @@ export class RunsDb {
       created TEXT NOT NULL, last_seen TEXT NOT NULL, expires TEXT NOT NULL, persistent INTEGER NOT NULL
     )`);
     this.db.exec(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)`);
-    // Whatever was "running" when the process died is not running anymore.
-    this.db.run("UPDATE runs SET status = 'interrupted', finished = ?, summary = 'server restarted' WHERE status IN ('queued', 'running')", [
+    // Whatever was "running" when the server died is not running anymore. Another process (the CLI reading the
+    // same file) must not touch the server's live runs.
+    if (o.owner !== false) this.db.run("UPDATE runs SET status = 'interrupted', finished = ?, summary = 'server restarted' WHERE status IN ('queued', 'running')", [
       new Date().toISOString(),
     ]);
   }

@@ -183,6 +183,18 @@ describe("notifications", () => {
     expect(rx.got[0]!.body).toBe("Channel ntfy — phone works. Events: run-failed.");
   });
 
+  test("a webhook that redirects is not followed: its headers (an API key) stay with the configured address", async () => {
+    rx.got.length = 0;
+    const hop = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(null, { status: 302, headers: { Location: `${rx.url}/elsewhere` } }) });
+    try {
+      const r = await new Notifier(fakeHost([])).test({ name: "moved", type: "webhook", url: `http://127.0.0.1:${hop.port}/in`, headers: "X-Api-Key: k-123", events: [] }, false);
+      expect(r.ok).toBe(false);
+      expect(rx.got).toHaveLength(0);
+    } finally {
+      hop.stop(true);
+    }
+  });
+
   test("offline clients and full storage alert once per channel threshold; weekly summary only on Monday 09:00", async () => {
     rx.got.length = 0;
     const host = fakeHost([

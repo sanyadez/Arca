@@ -400,7 +400,7 @@ export function makeHandler(svc: Service) {
 
       if (url.pathname === "/api/session") {
         if (req.method === "GET")
-          return Response.json({ name: who.name, scopes: who.scopes, via: auth.via, server: svc.overview().server }, { headers: noStore });
+          return Response.json({ name: who.name, scopes: who.scopes, via: auth.via, ...(allowed(who, "read") ? { server: svc.overview().server } : {}) }, { headers: noStore });
         if (req.method === "DELETE") {
           if (auth.sessionId) svc.db.deleteSession(auth.sessionId);
           return Response.json({ ok: true }, { headers: { "Set-Cookie": clearCookie(req) } });
