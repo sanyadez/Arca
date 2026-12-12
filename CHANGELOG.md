@@ -5,6 +5,24 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ## Unreleased
 
+### Web UI fixes after the beta.6 review
+
+- The user menu (Sign out) opens again on a desktop; Back up again / Run again work again after a failure. A test
+  finds any event handler that reads `e.currentTarget` after an `await`.
+- The "Lost connection" banner no longer comes back after "Connection restored" when a slow retry finishes late.
+- Unsaved input is what differs from what the form started with: Edit source opened and left unchanged does not
+  ask, a change made with − / + or a preset does. Leaving is undone the way it came, so Stay keeps the wizard's step
+  and the browser history, and a second Back while the question is open does not open a second dialog.
+- After the connection comes back: a cron typed offline says "Could not check the schedule" (not "not valid") and is
+  checked again; Settings opened offline wait for the connection instead of drawing without fields.
+- Recovery kit: a new pinned fingerprint or CA, not only a new address, clears the "saved" mark, and the toast says
+  to print the sheet again.
+- Phone: on Review the "Back up now after saving" checkbox is a full-width row above Back and Create, so the footer
+  takes far less of the screen; a field reached with Tab scrolls clear of the footer and the bottom menu (the
+  Settings save bar too).
+- Compare on a dump: a What row shows each dump's command, with a yellow note when the other snapshot was made by
+  another command or is not a dump.
+
 ## 0.1.0-beta.6 — 2026-12-12
 
 ### Web UI audit fixes
