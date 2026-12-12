@@ -48,6 +48,23 @@ export function putBatch(local: string, tmp: string, dst: string): string[] {
   return [`put -f ${q(local)} ${q(tmp)}`, `-ls -ln ${q(tmp)}`, `rename ${q(tmp)} ${q(dst)}`];
 }
 
+/**
+ * The line of ssh/sftp output that says what went wrong. The last line is often only "Connection closed": the cause
+ * (an unknown host key, a refused key) comes before it. A host key or a key problem gets what to do about it.
+ */
+export function sftpErrorText(stderr: string, code: number, o: { user?: string; host: string; port?: number }): string {
+  const lines = stderr.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("sftp>"));
+  const target = `${o.user ? o.user + "@" : ""}${o.host}`;
+  const ssh = `sftp ${o.port ? `-P ${o.port} ` : ""}${target}`;
+  const hostKey = lines.find((l) => /Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED|No .* host key is known/i.test(l));
+  if (hostKey)
+    return `${o.host} is not in known_hosts (${hostKey}). Connect once with \`${ssh}\`, check the fingerprint and accept it, then try again`;
+  const denied = lines.find((l) => /Permission denied/i.test(l));
+  if (denied) return `${denied}: the SSH key is not accepted by ${target} (key files, ~/.ssh/config or ssh-agent)`;
+  const cause = lines.find((l) => /Could not resolve|Connection refused|Connection timed out|No route to host|Network is unreachable|Operation timed out/i.test(l));
+  return cause ?? lines.pop() ?? `exit code ${code}`;
+}
+
 export class SftpBackend implements Backend {
   readonly ranged = false;
   readonly label: string;
@@ -70,11 +87,17 @@ export class SftpBackend implements Backend {
     p.stdin.write(batch.join("\n") + "\n");
     await p.stdin.end();
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-    if (code !== 0) {
-      const msg = err.trim().split("\n").filter((l) => l && !l.startsWith("sftp>")).pop() ?? `exit code ${code}`;
-      throw new SftpError(msg);
-    }
+    if (code !== 0) throw new SftpError(sftpErrorText(code === 255 ? `${err}\n${await this.probe()}` : err, code, this.o));
     return out;
+  }
+
+  /** sftp -q hides why ssh could not connect ("Connection closed" only): ask ssh itself, without -q. */
+  private async probe(): Promise<string> {
+    const args = ["ssh", ...(await sshOptionArgs(this.o)), ...(this.o.port ? ["-p", String(this.o.port)] : []), "-s", sshTarget(this.o), "sftp"];
+    const p = Bun.spawn(args, { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+    const err = await new Response(p.stderr).text();
+    await p.exited;
+    return err;
   }
 
   private abs(path: string) {

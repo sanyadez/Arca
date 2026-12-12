@@ -156,7 +156,7 @@ export function integrityView(db: RunsDb, repo: string, sources: string[]) {
     },
     problems,
     steps,
-    prunePaused: c.errors.length > 0,
+    prunePaused: prunePause(db, repo) !== null,
   };
 }
 

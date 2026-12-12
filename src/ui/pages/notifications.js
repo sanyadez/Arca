@@ -20,6 +20,7 @@ function weeklyLong(expr) {
 const EVENTS = [
   { id: "run-failed", label: t("Run failed"), desc: () => t("A backup, prune or restore ends with Error. Warnings go to the weekly summary.") },
   { id: "check-failed", label: t("Check failed"), desc: () => t("A repository check finds damaged or missing data.") },
+  { id: "restore-test-failed", label: t("Restore test failed"), desc: () => t("A restore test finds files that do not restore as backed up, or cannot start. Once more when it passes again.") },
   { id: "client-offline", label: t("Client offline"), desc: (c) => t("A client has not called in for {n} h.", { n: c?.clientOfflineHours ?? 24 }) },
   { id: "repo-full", label: t("Repository almost full"), desc: (c) => t("The disk of a repository is above {n} %.", { n: c?.repoFullPercent ?? 85 }) },
   { id: "weekly-summary", label: t("Weekly summary"), desc: (c) => t("{when}: runs, warnings, what to check.", { when: weeklyLong(c?.weeklyAt ?? WEEKLY[0]) }) },
@@ -317,7 +318,7 @@ export async function page(el, _params, { session }) {
     let type = c?.type ?? "webhook";
     let chats = [];
     const body = () => {
-      const ev = c?.events ?? ["run-failed", "check-failed", "client-offline", "repo-full"];
+      const ev = c?.events ?? ["run-failed", "check-failed", "restore-test-failed", "client-offline", "repo-full"];
       const full = c?.repoFullPercent ?? 85;
       const weekly = c?.weeklyAt ?? WEEKLY[0];
       return h`

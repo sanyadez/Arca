@@ -50,7 +50,9 @@ backup, for example to stop an app while its folder is copied: [docs/dumps.md](d
 `arca-restore` is a separate binary in every release. Give it the repository address and the password, and
 it lists snapshots and restores them, with no server, config or database. It only reads the storage, so a
 read-only copy of the repository on a disk works too. Keep a copy of it and of the password away from the
-server. The format is documented in [FORMAT.md](FORMAT.md), so the data can be read even without Arca.
+server. The format is documented in [FORMAT.md](FORMAT.md), so the data can be read even without Arca. Step by step:
+[docs/disaster-recovery.md](docs/disaster-recovery.md). A scheduled [restore test](docs/restore-test.md) restores a
+sample of files and compares them with the snapshot, so a broken repository shows up before you need it.
 
 **Is there a web UI?**
 Yes, served by the same binary at the server's address (port 7350 by default). Sign in with a token; the

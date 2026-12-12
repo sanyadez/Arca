@@ -5,6 +5,20 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ## Unreleased
 
+- Restore test. On a schedule (off by default; monthly, 200 random files and up to 5 GiB per source) or on demand, a
+  repository restores files of the newest snapshot of each source from the storage into its own mode-700 folder,
+  compares content (chunk hashes), size, permissions, times and, as root, owners with the snapshot, and removes them
+  again, also on failure, cancel or a server restart. Different content or size, or data missing from the storage, is
+  an error with a `restore-test-failed` notification; different permissions only are a warning for the weekly summary.
+  Web UI: a row and a failure strip on the repository card, settings with the space it needs, a card on the source
+  page with As in / Skip, and a run page with the files that did not match and what to do. MCP: `restore_test_run`.
+  See [docs/restore-test.md](docs/restore-test.md).
+- Damage found by a restore test, or by a check that reads data, pauses prune until a clean Read all check; a clean
+  Quick or Read 10% check no longer lifts it.
+- `arca-restore` over SFTP says why it could not connect (an unknown host key, a refused key, a network error) instead
+  of "Connection closed". New: [docs/disaster-recovery.md](docs/disaster-recovery.md), restoring with only the
+  password and the storage access.
+
 - Web UI fixes from a second audit: an inbox with no uploads opens again (it stayed a skeleton), and a page whose own
   code fails now says so instead of waiting forever. A click outside an open list only closes the list: it no longer
   closes the dialog under it or opens the row under it. Tab from a list's search field goes on to the next field, and

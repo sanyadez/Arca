@@ -17,11 +17,12 @@ Every channel has its own list of events:
 | --- | --- |
 | `run-failed` | A backup, prune or restore ended with an error. Sent once; while it keeps failing, a reminder at most every 6 hours. |
 | `check-failed` | A repository check found damaged or missing data. Same rules as `run-failed`. |
+| `restore-test-failed` | A [restore test](restore-test.md) found files that do not restore as backed up, or could not start. Same rules as `run-failed`. |
 | `client-offline` | A client has not called in for `clientOfflineHours` (default 24). |
 | `repo-full` | The storage's disk is at least `repoFullPercent` full (default 85). Only storage that reports its size (SFTP, local). Sent again only after it drops 5 points below the limit and fills up again. |
 | `weekly-summary` | On the channel's `weeklyAt` schedule (cron, default `0 9 * * 1`: Mondays at 09:00 server time): the week's runs, warnings and what to check. Off unless chosen. |
 
-When a failing source, check or prune works again, or an offline client is back, the channels that got the alert
+When a failing source, check, prune or restore test works again, or an offline client is back, the channels that got the alert
 receive one `recovered` message. Restores alert on every failure and have no "works again". Interrupted runs and runs
 with warnings do not alert (warnings go to the weekly summary).
 
@@ -41,7 +42,7 @@ shows the last 7 days (and older ones on request); a failing channel is also sho
     "url": "https://n8n.example.org/webhook/arca",
     "secretFile": "/etc/arca/n8n-hook.secret",
     "headersFile": "/etc/arca/n8n-hook.headers",
-    "events": ["run-failed", "check-failed", "client-offline", "repo-full"]
+    "events": ["run-failed", "check-failed", "restore-test-failed", "client-offline", "repo-full"]
   },
   {
     "name": "ntfy",

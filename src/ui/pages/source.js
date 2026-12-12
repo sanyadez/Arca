@@ -2,6 +2,7 @@
 import { inboxPage } from "./inbox.js";
 import { api, badge, bytes, can, clientBadge, copyText, cronText, duration, esc, h, ht, icon, locale, menu, num, raw, rel, t, tn, toast, toastError, when, clock, stamp, zone, dayKey, dayName, dayKeyLabel, zoneTag, loadFailed } from "../lib.js";
 import { listOpenIn } from "../dropdown.js";
+import { sourceRestoreTestCard, startRestoreTest } from "../restoretest.js";
 
 export async function page(el, { name }, { session, navigate }) {
   name = decodeURIComponent(name);
@@ -59,6 +60,7 @@ export async function page(el, { name }, { session, navigate }) {
               <div class="grid3"><div><div class="l">${t("Size")}</div><div class="v">${bytes(s.stats?.bytes ?? null)}</div></div><div><div class="l">${t("Added")}</div><div class="v">${bytes(s.stats?.newBytes ?? null, { plus: true })}</div></div><div><div class="l">${t("Errors")}</div><div class="v">${s.stats?.errors ?? 0}</div></div></div></a>`)}</div>` : h`<div class="empty-ok">${icon("info")}${t("No snapshots yet.")}</div>`}
           </div>
           ${d.lastRun ? lastRunCard(d.lastRun) : ""}
+          ${sourceRestoreTestCard(d, { session })}
         </div>
         <div class="stack" style="gap:16px">
           <div class="card pad side-card"><h3>${t("Schedule")}</h3><dl class="kv">
@@ -101,6 +103,22 @@ export async function page(el, { name }, { session, navigate }) {
         { label: t("Runs of this source"), icon: "activity", onClick: () => navigate(`runs?source=${encodeURIComponent(d.name)}`) },
         { label: t("Snapshots"), icon: "camera", onClick: () => navigate(`snapshots?source=${encodeURIComponent(d.name)}`) },
       ]);
+    el.querySelectorAll("[data-rt-skip]").forEach((b) => (b.onclick = async () => {
+      const skip = b.dataset.rtSkip === "1";
+      if (skip === !!d.restoreTest?.skip) return;
+      try {
+        await api(`/api/sources/${encodeURIComponent(d.name)}/restore-test`, { method: "POST", body: { skip } });
+        toast(skip ? t("{name} is left out of restore tests", { name: d.name }) : t("{name} is tested as in {repo}", { name: d.name, repo: d.repo }), "ok");
+        load();
+      } catch (e) {
+        toastError(e);
+      }
+    }));
+    el.querySelector("[data-rt-now]")?.addEventListener("click", async (e) => {
+      e.currentTarget.disabled = true;
+      await startRestoreTest(d.repo, { sources: [d.name] });
+      load();
+    });
     el.querySelector("#tbl-toggle")?.addEventListener("click", () => ((tableView = !tableView), draw()));
     el.querySelectorAll("tr[data-snap]").forEach((r) => (r.onclick = (e) => {
       if (!e.target.closest("button")) navigate(`snapshots/${d.repo}/${r.dataset.snap}`);

@@ -1,7 +1,8 @@
 // One run: live progress with stages, counters and log (SSE), or the result with per-file errors.
 import { api, badge, bytes, can, clock, copyText, duration, h, ht, icon, num, raw, runDuration, t, tn, toast, toastError, trigger } from "../lib.js";
+import { restoreTestBanner, restoreTestMain, restoreTestProblems, restoreTestProves } from "../restoretest.js";
 
-const KIND_LABEL = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget") };
+const KIND_LABEL = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), "restore-test": t("Restore test") };
 
 export async function page(el, { id }, { session }) {
   const run = await api(`/api/runs/${id}`);
@@ -66,6 +67,7 @@ export async function page(el, { id }, { session }) {
     const p = state.progress;
     if ((r.kind === "backup" || r.kind === "upload") && (live() || p)) return drawBackupProgress(p);
     const st = r.details?.stats;
+    if (r.kind === "restore-test" && !live() && r.details?.restoreTest) return restoreTestMain($("#main"), r, { session });
     $("#main").innerHTML = h`<div class="run-main">
       ${state.status === "queued" ? h`<div class="notice info">${icon("clock")}<div>${ht("Waiting for the previous job on {repo} to finish.", { repo: h`<b>${r.repo}</b>` })}</div></div>`
         : h`<div class="notice ${state.status === "error" ? "danger" : state.status === "warning" ? "warn" : "info"}">${icon(state.status === "ok" ? "check" : state.status === "running" ? "loader-circle" : "info")}<div class="mono">${r.summary ?? t("In progress…")}</div></div>`}
@@ -129,6 +131,7 @@ export async function page(el, { id }, { session }) {
   }
 
   function drawErrors() {
+    if (state.run.kind === "restore-test") return restoreTestProblems($("#errors"), state.run);
     const errs = state.run.details?.errors ?? [];
     $("#errors").innerHTML = errs.length
       ? h`<h2 class="section">${t("Files that could not be read")} <span class="muted">${errs.length}</span></h2>
@@ -174,7 +177,8 @@ export async function page(el, { id }, { session }) {
     const ret = src?.retention ? Object.entries(src.retention).map(([k, v]) => `${k} ${v}`).join(", ") : "";
     $("#details").innerHTML = h`<b style="font-weight:600">${t("Details")}</b>
       <dl class="kv" style="margin-top:14px">${rows.map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl>
-      ${ret ? h`<p class="muted small" style="margin:14px 0 0">${t("After the snapshot, retention keeps: {rules}.", { rules: ret })}</p>` : ""}`.s;
+      ${ret ? h`<p class="muted small" style="margin:14px 0 0">${t("After the snapshot, retention keeps: {rules}.", { rules: ret })}</p>` : ""}
+      ${r.kind === "restore-test" ? restoreTestProves(r) : ""}`.s;
   }
 
   /** Before → Backup → After, each with its time, exit code and the end of its output. */
@@ -204,6 +208,7 @@ export async function page(el, { id }, { session }) {
   function drawBanner() {
     const d = state.run.details ?? {};
     const box = $("#banner");
+    if (state.run.kind === "restore-test") return (box.innerHTML = live() ? "" : restoreTestBanner(state.run).s);
     if (!d.afterFailed || live()) return (box.innerHTML = "");
     const stages = d.stages ?? [];
     const after = stages.filter((x) => x.stage === "after").at(-1);

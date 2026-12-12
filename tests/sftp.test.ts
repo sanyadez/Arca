@@ -6,7 +6,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { SftpBackend, parseSftpUrl, putBatch } from "../src/backends/sftp";
+import { SftpBackend, parseSftpUrl, putBatch, sftpErrorText } from "../src/backends/sftp";
 import { NotFoundError } from "../src/backends/types";
 import { Repository } from "../src/core/repo";
 import { backup } from "../src/core/backup";
@@ -76,4 +76,19 @@ suite("sftp", () => {
     expect(res.errors).toEqual([]);
     expect(Buffer.compare(await readFile(join(out, "big.bin")), await readFile(join(src, "big.bin")))).toBe(0);
   }, 120_000);
+});
+
+describe("sftp error text", () => {
+  const o = { user: "arca", host: "backup.example", port: 2222 };
+  test("an unknown host key says how to accept it, not just 'Connection closed'", () => {
+    const t = sftpErrorText("Host key verification failed.\nConnection closed\n", 255, o);
+    expect(t).toContain("is not in known_hosts");
+    expect(t).toContain("`sftp -P 2222 arca@backup.example`");
+  });
+  test("a refused key and a network error name the cause", () => {
+    expect(sftpErrorText("arca@backup.example: Permission denied (publickey).\r\nConnection closed\n", 255, o)).toContain("SSH key is not accepted");
+    expect(sftpErrorText("ssh: connect to host backup.example port 2222: Connection refused\nConnection closed\n", 255, o)).toContain("Connection refused");
+    expect(sftpErrorText("sftp> get x\nremote open(\"x\"): No such file or directory\n", 1, o)).toBe('remote open("x"): No such file or directory');
+    expect(sftpErrorText("", 1, o)).toBe("exit code 1");
+  });
 });

@@ -2,6 +2,7 @@
 import { adminTag, api, badge, bytes, can, copyText, cronText, duration, h, ht, icon, menu, modal, num, raw, rel, runDuration, shortAt, t, tn, toast, toastError, when, loadFailed } from "../lib.js";
 import { listOpenIn } from "../dropdown.js";
 import { checkMode, forgetUnreadable, PROBLEM, reasonText, short, who } from "../integrity.js";
+import { restoreTestFailed, restoreTestRow, restoreTestSettings, startRestoreTest } from "../restoretest.js";
 
 export async function page(el, _params, { session, navigate }) {
   const isAdmin = can(session, "admin");
@@ -13,7 +14,7 @@ export async function page(el, _params, { session, navigate }) {
 
   async function load() {
     try {
-      const [o, runs] = await Promise.all([api("/api/overview"), api("/api/runs?kind=check,prune&limit=8")]);
+      const [o, runs] = await Promise.all([api("/api/overview"), api("/api/runs?kind=check,prune,restore-test&limit=8")]);
       data = o;
       history = runs.runs;
       if (!stopped && !listOpenIn(el)) draw();
@@ -36,9 +37,9 @@ export async function page(el, _params, { session, navigate }) {
       </div>
       ${repos.length ? h`<div class="grid repo-grid">${repos.map((r) => repoCard(r))}${isAdmin ? h`<button type="button" class="card add-card" id="add2">${icon("plus")}<div class="grow" style="text-align:left"><b style="font-weight:500">${t("Add repository")}</b><div class="muted small">${t("Local folder, SFTP server or S3 bucket · an off-site copy protects from fire and theft")}</div></div>${icon("chevron-right")}</button>` : ""}</div>${repos.filter((r) => r.integrity && (r.integrity.errors || r.integrity.warnings)).map(checkResult)}` : h`<div class="card pad"><div class="notice info">${icon("info")}<div>${t("No repository yet. A repository is where encrypted backups live: a local disk, an SFTP server or an S3 bucket.")}</div></div></div>`}
       <div class="card" style="margin-top:24px">
-        <div class="card-head"><div>${t("Maintenance history")}<div class="muted small" style="font-weight:400">${t("Latest check and prune runs")}</div></div><a class="btn ghost" href="#/runs?kind=check">${icon("activity")}${t("View all runs")}</a></div>
+        <div class="card-head"><div>${t("Maintenance history")}<div class="muted small" style="font-weight:400">${t("Latest checks, prunes and restore tests")}</div></div><a class="btn ghost" href="#/runs?kind=check">${icon("activity")}${t("View all runs")}</a></div>
         ${history.length ? h`<div class="table-wrap"><table class="t"><thead><tr><th>${t("Status")}</th><th>${t("Operation")}</th><th>${t("Repository")}</th><th class="hide-phone">${t("Summary")}</th><th>${t("When · trigger")}</th><th class="right">${t("Duration")}</th></tr></thead>
-          <tbody>${history.map((r) => h`<tr class="click" data-run="${r.id}"><td>${badge(r.status)}</td><td>${r.kind === "check" ? t("Check") : t("Prune")}</td><td class="mono">${r.repo}</td>
+          <tbody>${history.map((r) => h`<tr class="click" data-run="${r.id}"><td>${badge(r.status)}</td><td class="nowrap">${r.kind === "check" ? t("Check") : r.kind === "prune" ? t("Prune") : t("Restore test")}</td><td class="mono">${r.repo}</td>
             <td class="hide-phone muted">${r.summary ?? ""}</td><td class="mono small nowrap">${when(r.started)} · ${r.trigger === "schedule" ? t("schedule") : r.trigger.split(":")[0]}</td><td class="num">${duration(runDuration(r))}</td></tr>`)}</tbody></table></div>`
           : h`<div class="empty-ok">${icon("info")}${t("No checks or prunes yet.")}</div>`}
       </div>
@@ -54,6 +55,7 @@ export async function page(el, _params, { session, navigate }) {
     el.querySelectorAll("[data-check]").forEach((b) => (b.onclick = () => checkMenu(b, b.dataset.check)));
     el.querySelectorAll("[data-prune]").forEach((b) => (b.onclick = () => pruneDialog(b.dataset.prune)));
     el.querySelectorAll("[data-more]").forEach((b) => (b.onclick = () => repoMenu(b, b.dataset.more)));
+    el.querySelectorAll("[data-rt-settings]").forEach((b) => (b.onclick = () => rtSettings(b.dataset.rtSettings)));
     el.querySelectorAll("[data-step]").forEach((b) => (b.onclick = () => step(b.dataset.repo, b.dataset.step, b)));
     if (focus) {
       el.querySelector(`[data-cr="${CSS.escape(focus)}"]`)?.scrollIntoView({ block: "start" });
@@ -79,11 +81,12 @@ export async function page(el, _params, { session, navigate }) {
     const conf = data.repoConf?.[r.name];
     const sources = data.sources.filter((s) => s.repo === r.name).length;
     const iv = r.integrity;
-    const paused = !!iv?.prunePaused;
+    const paused = !!iv?.prunePaused || !!r.prunePause;
+    const rtFailed = r.lastRestoreTest?.status === "error";
     const full = pct >= 85 ? h`<span class="badge warning"><span class="dot"></span>${t("Warning: disk {pct}% full", { pct })}</span>` : "";
-    return h`<div class="card pad" style="display:flex;flex-direction:column;gap:14px;${iv?.errors ? "border-color:var(--danger)" : ""}">
+    return h`<div class="card pad" style="display:flex;flex-direction:column;gap:14px;${iv?.errors || rtFailed ? "border-color:var(--danger)" : ""}">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="display:flex;gap:8px;align-items:center"><b style="font-size:18px">${r.name}</b><span class="tag">${s3 ? "S3" : sftp ? "SFTP" : t("Local folder")}</span></div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">${iv?.errors ? h`${full}<span class="badge error"><span class="dot"></span>${problemCounts(iv)}</span>` : full || badge(status)}</div></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">${iv?.errors ? h`${full}<span class="badge error"><span class="dot"></span>${problemCounts(iv)}</span>` : rtFailed ? h`${full}<span class="badge error"><span class="dot"></span>${t("Restore test failed")}</span>` : full || badge(status)}</div></div>
       <div class="path" style="max-width:100%;margin-top:-8px">${r.url}</div>
       ${s3 ? h`<div class="muted small" style="margin-top:-10px">${[providerOf(r.url)?.name ?? t("S3-compatible"), r.s3?.region, r.s3?.pathStyle ? t("path-style") : t("virtual-hosted")].filter(Boolean).join(" · ")}</div>` : ""}
       ${s3 && !u ? h`<div><div style="display:flex;justify-content:space-between;font-size:var(--text-sm)"><span class="muted">${t("Space")}</span><span class="mono small">${t("no limit set")}</span></div>
@@ -95,14 +98,16 @@ export async function page(el, _params, { session, navigate }) {
         ${big(t("Snapshots"), st ? num(st.snapshots) : "—")}${big(t("Sources"), num(sources))}${big(t("Packs"), st ? num(st.packs) : "—")}
       </div>
       <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;flex-direction:column;gap:8px;font-size:var(--text-sm)">
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${icon("shield")}<b style="min-width:52px;font-weight:500">${t("Check")}</b><span class="mono small">${cronText(r.schedules?.check)}</span>
+        <div class="rrow">${icon("shield")}<b class="rl">${t("Check")}</b><span class="mono small">${cronText(r.schedules?.check)}</span>
           ${r.lastCheck ? h`<span class="muted small">· ${ht("last {when}", { when: when(r.lastCheck.finished) })}</span> ${badge(r.lastCheck.status)}` : h`<span class="muted small">· ${t("never ran")}</span>`}</div>
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${icon("scissors")}<b style="min-width:52px;font-weight:500">${t("Prune")}</b><span class="mono small">${cronText(r.schedules?.prune)}</span>
-          ${paused ? h`<span class="warn-text" style="display:inline-flex;gap:4px;align-items:center">${icon("pause")}${t("paused until a clean check")}</span>` : ""}</div>
+        <div class="rrow">${icon("scissors")}<b class="rl">${t("Prune")}</b><span class="mono small">${cronText(r.schedules?.prune)}</span>
+          ${paused ? h`<span class="warn-text" style="display:inline-flex;gap:4px;align-items:center" title="${r.prunePause ?? ""}">${icon("pause")}${r.damage ? t("paused until a clean Read all check") : t("paused until a clean check")}</span>` : ""}</div>
+        ${restoreTestRow(r, { isAdmin })}
       </div>
+      ${restoreTestFailed(r)}
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <button class="btn secondary" data-check="${r.name}" ${can(session, "backup") ? "" : "disabled"}>${icon("shield-check")}${t("Check now")}${icon("chevron-down")}</button>
-        <button class="btn secondary ${paused ? "paused" : ""}" data-prune="${r.name}" ${isAdmin && !paused ? "" : "disabled"} title="${paused ? t("Prune is paused until a clean check") : ""}">${icon("scissors")}${t("Prune now")}</button>${isAdmin ? "" : adminTag()}
+        <button class="btn secondary ${paused ? "paused" : ""}" data-prune="${r.name}" ${isAdmin && !paused ? "" : "disabled"} title="${paused ? (r.damage ? t("Prune is paused until a clean Read all check") : t("Prune is paused until a clean check")) : ""}">${icon("scissors")}${t("Prune now")}</button>${isAdmin ? "" : adminTag()}
         <span style="flex:1"></span><button class="btn secondary icon" data-more="${r.name}" aria-label="${t("More")}">${icon("ellipsis")}</button>
       </div>
     </div>`;
@@ -317,13 +322,35 @@ export async function page(el, _params, { session, navigate }) {
       { label: t("Quick — metadata only"), icon: "check", onClick: () => run(0, (p) => ht("Quick check of {name} queued · {link}", p)) },
       { label: st ? t("Read 10% ({size})", { size: bytes(st.stored * 0.1) }) : t("Read 10%"), icon: "shield", onClick: () => run(0.1, (p) => ht("Check of {name} queued · {link}", p)) },
       { label: st ? t("Read all ({size})", { size: bytes(st.stored) }) : t("Read all"), icon: "database", onClick: () => run(1, (p) => ht("Full check of {name} queued · {link}", p)) },
+      "-",
+      ...restoreTestItems(name),
     ]);
+  }
+
+  function restoreTestItems(name) {
+    const r = data.repos.find((x) => x.name === name);
+    const rt = r.restoreTest ?? {};
+    const meta = rt.mode === "full" ? t("whole snapshot") : t("{n} per source", { n: rt.files ?? 200 });
+    const tag = isAdmin ? undefined : "admin";
+    return [
+      { label: t("Test restore now"), icon: "archive-restore", meta, disabled: !isAdmin, disabledTag: tag, onClick: async () => (await startRestoreTest(name), load()) },
+      { label: t("Restore test settings…"), icon: "sliders-horizontal", disabled: !isAdmin, disabledTag: tag, onClick: () => rtSettings(name) },
+    ];
+  }
+
+  async function rtSettings(name) {
+    const r = data.repos.find((x) => x.name === name);
+    if (!r) return;
+    const sources = data.sources.filter((s) => s.repo === name).map((s) => ({ name: s.name }));
+    const v = await restoreTestSettings(r, sources, { isAdmin });
+    if (v) load();
   }
 
   function repoMenu(anchor, name) {
     const r = data.repos.find((x) => x.name === name);
     const s3 = /^s3(\+https?)?:\/\//.test(r.url);
     menu(anchor, [
+      { label: t("Restore test settings…"), icon: "sliders-horizontal", disabled: !isAdmin, disabledTag: isAdmin ? undefined : "admin", onClick: () => rtSettings(name) },
       ...(s3 && isAdmin ? [{ label: t("Set soft limit…"), icon: "gauge", onClick: () => softLimitDialog(r) }] : []),
       { label: t("Copy address"), icon: "copy", onClick: () => copyText(r.url) },
       { label: t("Snapshots"), icon: "camera", onClick: () => navigate(`snapshots?repo=${encodeURIComponent(name)}`) },

@@ -318,6 +318,10 @@ textarea.input:focus { padding: 7px 11px; }
 .menu button { display: flex; width: 100%; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: transparent; cursor: pointer; font-size: var(--text-sm); text-align: left; }
 .menu button:hover { background: var(--surface-2); }
 .menu button.danger { color: var(--danger); }
+.menu button .grow { flex: 1; }
+.menu button .m-meta { margin-left: 16px; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-muted); }
+.menu button[disabled] { color: var(--text-muted); cursor: default; }
+.menu button[disabled]:hover { background: transparent; }
 .menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
 .scrim { position: fixed; inset: 0; z-index: 40; background: var(--scrim); display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 16px; }
 /* the title and the buttons stay put; only the body scrolls */
@@ -1051,3 +1055,45 @@ table.t tr.click:focus-visible td { background: var(--surface-2); }
 .dump-size .right { text-align: right; }
 @media (max-width: 1100px) { .dump-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 767px) { .dump-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* restore test */
+.rrow { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.rrow .rl { min-width: 84px; font-weight: 500; }
+.linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; font-size: var(--text-sm); }
+.linkish:hover { text-decoration: underline; }
+.rt-fail { display: flex; gap: 10px; align-items: center; padding: 10px 12px; margin-top: -4px; border-radius: var(--radius-md); background: var(--danger-soft); color: var(--text); font-size: var(--text-sm); text-decoration: none; }
+.rt-fail > .i { color: var(--danger); flex: none; }
+.rt-fail:hover { text-decoration: none; filter: brightness(.98); }
+.rt-fail .nowrap { display: inline-flex; gap: 4px; align-items: center; color: var(--accent); }
+.modal.rt-modal { width: 620px; max-height: calc(100dvh - 64px); }
+.rt-modal .m-foot .m-left { margin-right: 0; }
+.rt-modal .rt-hint { margin-right: auto; align-self: center; }
+.rt-form { display: flex; flex-direction: column; gap: 18px; }
+.rt-form .field { margin: 0; }
+.rt-toggle { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.rt-sched { display: grid; grid-template-columns: 1.3fr 1fr 110px; gap: 8px; }
+.rt-sched:has(> :nth-child(2):last-child) { grid-template-columns: 1.3fr 1fr; }
+.rt-opts { display: flex; flex-direction: column; gap: 8px; }
+.rt-opt { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); cursor: pointer; }
+.rt-opt.on { border-color: var(--accent); }
+.rt-opt.off { cursor: default; }
+.rt-opt.off b { color: var(--text-muted); }
+.rt-opt input { margin-top: 3px; accent-color: var(--accent); }
+.rt-limits { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.rt-nofit { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+.rt-sources { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 6px; }
+.rt-seg { margin-top: 2px; }
+.rt-seg button { width: auto; padding: 0 10px; font-size: var(--text-sm); color: var(--text); white-space: nowrap; }
+.rt-state { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.rt-kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 4px 0 0; font-size: var(--text-sm); }
+.rt-kv dt { color: var(--text-muted); }
+.rt-kv dd { margin: 0; }
+@media (max-width: 640px) {
+  .rt-sched, .rt-sched:has(> :nth-child(2):last-child), .rt-limits { grid-template-columns: 1fr; }
+  .rt-modal .rt-hint { display: none; }
+}
+.rt-table .rt-total td { border-top: 1px solid var(--border-strong); font-weight: 600; }
+.rt-proves { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; color: var(--text-muted); }
+.rt-problems { table-layout: fixed; }
+.rt-problems td { overflow-wrap: anywhere; vertical-align: top; }
+@media (max-width: 640px) { .rt-problems { table-layout: auto; } }

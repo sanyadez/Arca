@@ -392,14 +392,14 @@ export function modal({ title, body, actions = [{ label: t("OK"), kind: "primary
 
 // ── menu ──
 
-/** A popup menu under `anchor`: items [{label, icon, danger, onClick}] or "-" for a divider. */
+/** A popup menu under `anchor`: items [{label, icon, danger, meta, disabled, onClick}] or "-" for a divider. */
 export function menu(anchor, items) {
   document.querySelector(".menu")?.remove();
   const el = document.createElement("div");
   el.className = "menu";
   el.setAttribute("role", "menu");
   el.innerHTML = items
-    .map((it, i) => (it === "-" ? "<hr>" : h`<button role="menuitem" data-i="${i}" class="${it.danger ? "danger" : ""}">${it.icon ? icon(it.icon) : ""}${it.label}</button>`.s))
+    .map((it, i) => (it === "-" ? "<hr>" : h`<button role="menuitem" data-i="${i}" class="${it.danger ? "danger" : ""}" ${it.disabled ? raw("disabled") : ""}>${it.icon ? icon(it.icon) : ""}<span class="grow">${it.label}</span>${it.meta ? h`<span class="m-meta">${it.meta}</span>` : ""}${it.disabled && it.disabledTag ? h`<span class="tag">${it.disabledTag}</span>` : ""}</button>`.s))
     .join("");
   document.body.append(el);
   const r = anchor.getBoundingClientRect();
@@ -407,7 +407,7 @@ export function menu(anchor, items) {
   el.style.top = `${Math.min(r.bottom + 4, innerHeight - el.offsetHeight - 8)}px`;
   el.style.left = `${Math.max(8, Math.min(r.right - w, innerWidth - w - 8))}px`;
   anchor.setAttribute("aria-expanded", "true");
-  const buttons = [...el.querySelectorAll("button[data-i]")];
+  const buttons = [...el.querySelectorAll("button[data-i]:not([disabled])")];
   const close = (refocus = true) => {
     if (!el.isConnected) return;
     el.remove();

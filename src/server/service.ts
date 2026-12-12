@@ -8,7 +8,7 @@ import { Repository, type Snapshot } from "../core/repo";
 import { backup } from "../core/backup";
 import { restore } from "../core/restore";
 import { check, forget, prune, repairIndex } from "../core/maintenance";
-import { integrityView, loadCheck, noteDamage, noteForgotten, noteRepaired, prunePause, saveCheck, snapshotMarks } from "./integrity";
+import { integrityView, loadCheck, loadDamage, noteDamage, noteForgotten, noteRepaired, prunePause, saveCheck, snapshotMarks } from "./integrity";
 import { RESTORE_TEST_DEFAULTS, checkScratch, freeBytes, makeRunDir, newSeed, removeRunDir, testSnapshot, type RestoreTestProblem, type SourceTestResult } from "../core/restoretest";
 import { withLock } from "../core/lock";
 import { findNode, walkTree, type ListedNode } from "../core/tree";
@@ -1066,6 +1066,12 @@ export class Service {
         integrity: integrityView(this.db, name, Object.keys(this.cfg.sources)),
         ...(r.s3 ? { s3: { region: r.s3.region ?? null, pathStyle: !!r.s3.pathStyle } } : {}),
         softLimit: r.softLimit ?? null,
+        prunePause: prunePause(this.db, name),
+        damage: loadDamage(this.db, name),
+        restoreTest: { ...this.restoreTestSettings(name), sources: this.restoreTestSources(name, r.restoreTest?.sources ?? "all") },
+        lastRestoreTest: this.lastRestoreTest(name),
+        nextRestoreTest: r.restoreTest?.enabled ? this.nextAt(r.restoreTest.schedule ?? RESTORE_TEST_DEFAULTS.schedule) : null,
+        restoreTestOverdue: this.restoreTestOverdue(name),
       };
     });
     const attention = [

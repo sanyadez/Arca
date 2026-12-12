@@ -23,6 +23,7 @@ let base = "";
 let snapId = "";
 let dumpSnap = "";
 let hookRun = 0;
+let rtRun = 0;
 let browser: Browser;
 let serverZone = "";
 
@@ -138,6 +139,7 @@ beforeAll(async () => {
   const dump = await svc.runBackup("app-dump", "manual").done;
   dumpSnap = dump.snapshot!;
   hookRun = dump.id;
+  rtRun = (await svc.runRestoreTest("main", "manual").done).id;
   const handler = makeHandler(svc);
   // The server's zone as the web UI sees it can be set by a test (the process zone cannot change at run time).
   server = Bun.serve({
@@ -169,7 +171,7 @@ afterAll(async () => {
 });
 
 describe.skipIf(!CHROME)("web UI in a browser", () => {
-  const PHONE_PAGES = () => ["", "sources", "sources/documents-with-a-rather-long-name", "sources/agent-reports", "sources/empty-inbox", "sources/never-run", "sources/new", "snapshots", `snapshots/main/${snapId}`, "runs", "clients", "repositories", "access", "recovery", "settings", "settings/notifications", "more", `snapshots/main/${dumpSnap}`, `runs/${hookRun}`];
+  const PHONE_PAGES = () => ["", "sources", "sources/documents-with-a-rather-long-name", "sources/agent-reports", "sources/empty-inbox", "sources/never-run", "sources/new", "snapshots", `snapshots/main/${snapId}`, "runs", "clients", "repositories", "access", "recovery", "settings", "settings/notifications", "more", `snapshots/main/${dumpSnap}`, `runs/${hookRun}`, `runs/${rtRun}`];
 
   /** Pages wider than a 390 px phone, or stuck on their skeleton. */
   async function widePages() {
@@ -252,6 +254,34 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     const r = await browser.eval(`(() => ({ banner: document.querySelector(".after-banner b")?.textContent, steps: document.querySelectorAll(".after-step").length, stages: [...document.querySelectorAll(".stage-top b")].map((b) => b.textContent.trim()) }))()`);
     expect(r).toEqual({ banner: "After command failed: app-dump may still be stopped", steps: 2, stages: ["Before", "Backup", "After"] });
   }, 30_000);
+
+  test("a restore test: its run, the card row, the menu and the settings dialog", async () => {
+    browser.errors = [];
+    await browser.viewport(1440, 900);
+    await browser.go(`runs/${rtRun}`);
+    const run = await browser.eval(`(() => ({ h1: document.querySelector("#h1").textContent.trim(), banner: document.querySelector("#banner .notice b")?.textContent, rows: document.querySelectorAll(".rt-table tbody tr").length }))()`);
+    expect(run.h1).toStartWith("Restore test · main");
+    expect(run.banner).toBe("The files restored exactly as backed up");
+    expect(run.rows).toBeGreaterThan(1);
+    await browser.go("repositories");
+    const r = await browser.eval(`(async () => {
+      const row = [...document.querySelectorAll(".rrow")].map((x) => x.textContent.replace(/\\s+/g, " ").trim()).find((x) => x.startsWith("Restore test"));
+      document.querySelector("[data-check=main]").click();
+      const items = [...document.querySelectorAll(".menu button")].map((b) => b.textContent.trim());
+      [...document.querySelectorAll(".menu button")].find((b) => b.textContent.includes("Restore test settings")).click();
+      await new Promise((ok) => setTimeout(ok, 800));
+      const m = document.querySelector(".rt-modal");
+      const out = { row, items, modal: !!m, space: m?.querySelector("#rt-space")?.textContent.trim() ?? "", footer: [...(m?.querySelectorAll(".m-foot button") ?? [])].map((b) => b.textContent.trim()) };
+      m?.closest(".scrim").querySelector("[data-v=__cancel]").click();
+      return out;
+    })()`);
+    expect(r.row).toContain("Off");
+    expect(r.items).toEqual(expect.arrayContaining(["Test restore now200 per source", "Restore test settings…"]));
+    expect(r.modal).toBe(true);
+    expect(r.space).toContain("this test needs up to");
+    expect(r.footer).toEqual(["Test restore now", "Cancel", "Save"]);
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
 
   test("the ⋯ menu works from the keyboard and gives focus back", async () => {
     await browser.viewport(1440, 900);
