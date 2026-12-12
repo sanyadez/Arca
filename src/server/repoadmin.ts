@@ -80,6 +80,11 @@ async function target(svc: Service, name: string, b: any) {
     const kept = !(typeof b.password === "string" && b.password);
     if (kept && (!isWebdavUrl(r.url) || hostOf(parseWebdavUrl(dav.url).base) !== hostOf(parseWebdavUrl(r.url).base)))
       throw new HttpError(400, "The address is on another host: enter the password again (the saved one is not sent there)");
+    // Same host, weaker protection: the saved password is not sent in clear text or to a server no longer verified.
+    if (kept && dav.insecure && !r.url.startsWith("webdav+http://"))
+      throw new HttpError(400, "The address is now plain http: enter the password again (the saved one is not sent unencrypted)");
+    if (kept && (r.webdav?.fingerprint || r.webdav?.caFile) && !dav.fingerprint && !dav.ca)
+      throw new HttpError(400, "The pinned certificate is removed: enter the password again (the saved one is not sent to a server Arca cannot verify)");
     return { url: dav.url, s3: null, dav, backend: dav.backend() };
   }
   const url = typeof b?.url === "string" ? b.url.trim() : "";

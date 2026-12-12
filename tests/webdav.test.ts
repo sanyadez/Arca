@@ -302,6 +302,13 @@ describe("WebDAV over TLS with the server's own certificate", () => {
       expect(r).toMatchObject({ reachable: false, davError: { kind: "tls", field: "certificate" }, certificate: { fingerprint: c.fp }, pinned });
       // Add repository says the same about a changed certificate
       expect(await admin.testStorage("", { ...body, fingerprint: pinned })).toMatchObject({ davError: { kind: "tls" }, certificate: { fingerprint: c.fp }, pinned });
+      // The saved password is not sent over plain http on the same host, nor with the pin removed: typed again, it is.
+      const refused = (b: any) => repoadmin.testConnection(svc, "nas", b).then(() => null, (e: any) => [e.status, e.message]);
+      expect(await refused({ ...body, address: d.base.replace("https://", "http://"), password: "", fingerprint: "" })).toEqual([400, expect.stringContaining("plain http")]);
+      expect(await refused({ ...body, password: "", fingerprint: "", keepCa: false })).toEqual([400, expect.stringContaining("pinned certificate is removed")]);
+      expect(await refused({ ...body, password: "", fingerprint: "" })).toEqual([400, expect.stringContaining("pinned certificate is removed")]);
+      expect(await refused({ ...body, password: "" })).toBeNull();
+      expect(await refused({ ...body, fingerprint: "" })).toBeNull(); // a typed password: the user chose this
     } finally {
       await svc.stop();
       d.server.stop(true);
