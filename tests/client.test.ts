@@ -1,6 +1,6 @@
 // Clients (`arca client`): jobs over long poll, backup through the storage proxy, the proxy's append-only rules.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { validateConfig } from "../src/server/config";
 import { Service } from "../src/server/service";
@@ -190,6 +190,128 @@ describe("client end to end", () => {
       svc.applyConfig({ ...svc.cfg, sources: rest });
       agent.cfg.allowCommands = undefined;
       agent.cfg.allowDumps = undefined;
+    }
+  }, 30_000);
+
+  /** The wizard's streamed test: progress lines, then done / error / cancelled. `stopAt` cancels once it holds. */
+  async function streamTest(body: unknown, stopAt?: (p: { bytes: number; seconds: number }) => boolean) {
+    const ctl = new AbortController();
+    const r = await fetch(`${base}/api/commands/test?stream=1`, { method: "POST", signal: ctl.signal, body: JSON.stringify(body), headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" } });
+    expect(r.headers.get("content-type")).toContain("ndjson");
+    const lines: any[] = [];
+    const reader = r.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let buf = "";
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += value;
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          const line = JSON.parse(buf.slice(0, i));
+          buf = buf.slice(i + 1);
+          lines.push(line);
+          if (stopAt && line.progress && stopAt(line.progress)) {
+            ctl.abort();
+            return lines;
+          }
+        }
+      }
+    } catch (e: any) {
+      if (e.name !== "AbortError") throw e;
+    }
+    return lines;
+  }
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  test("a command test streams its progress, and Cancel stops the process on the client and on the server", async () => {
+    const loop = (f: string) => `sh -c 'echo $$ > ${f}; while :; do echo some-output-line; sleep 0.1; done'`;
+    for (const [where, pidFile] of [["client://laptop/", join(root, "client-test.pid")], ["command://local", join(root, "local-test.pid")]] as const) {
+      const command = loop(pidFile);
+      agent.cfg.allowCommands = [command];
+      try {
+        const lines = await streamTest({ path: where, command: { preset: "custom", command } }, (p) => p.bytes > 0 && p.seconds >= 1.5);
+        const last = lines.at(-1).progress;
+        expect(last.bytes).toBeGreaterThan(0);
+        expect(last.seconds).toBeGreaterThanOrEqual(1.5);
+        const pid = Number((await readFile(pidFile, "utf8")).trim());
+        // The client hears it at its next progress report (every second).
+        const until = Date.now() + 5000;
+        while (alive(pid) && Date.now() < until) await Bun.sleep(100);
+        expect(alive(pid)).toBe(false);
+      } finally {
+        agent.cfg.allowCommands = undefined;
+      }
+    }
+    // Run to the end: the last line is the result.
+    agent.cfg.allowCommands = ["seq 1 3000"];
+    try {
+      const lines = await streamTest({ path: "client://laptop/", command: { preset: "custom", command: "seq 1 3000" } });
+      expect(lines[0].progress).toBeDefined();
+      expect(lines.at(-1).done.result).toMatchObject({ exitCode: 0, error: null, lines: 3000 });
+    } finally {
+      agent.cfg.allowCommands = undefined;
+    }
+  }, 30_000);
+
+  test("a database password on a client stays in its own file: in the environment of the dump only", async () => {
+    // A stand-in pg_dump that says where it got the password from.
+    const bin = join(root, "fake-bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "pg_dump"), `#!/bin/sh
+echo "-- PostgreSQL database dump"
+echo "-- args: $*"
+[ "$PGPASSWORD" = "s3cret-Pa55-word" ] && echo "-- password: right" || echo "-- password: wrong"
+i=0; while [ $i -lt 60 ]; do echo "INSERT INTO t VALUES ($i, 'padding padding padding');"; i=$((i+1)); done
+echo "-- PostgreSQL database dump complete"
+`);
+    await chmod(join(bin, "pg_dump"), 0o755);
+    const oldPath = process.env.PATH;
+    process.env.PATH = `${bin}:${oldPath}`;
+    const secret = "s3cret-Pa55-word";
+    const pwFile = join(root, "client-db.pass");
+    await writeFile(pwFile, `${secret}\n`, { mode: 0o644 });
+    const command = { preset: "postgres" as const, container: "@host", db: "app", user: "app" };
+    agent.cfg.allowDumps = ["postgres:@host"];
+    agent.cfg.dumpPasswords = { "postgres:@host": pwFile };
+    const pgbox = { path: "client://laptop/", repo: "main", command };
+    svc.applyConfig({ ...svc.cfg, sources: { ...svc.cfg.sources, pgbox } });
+    try {
+      // Readable by others: refused, and the error names the file, not the password.
+      await chmod(pwFile, 0o644);
+      const loose = await streamTest({ path: "client://laptop/", command });
+      expect(loose.at(-1).error).toContain("chmod 600");
+      await chmod(pwFile, 0o600);
+
+      const check = (await call("POST", "/api/commands/check", ADMIN, JSON.stringify({ path: "client://laptop/", dump: command }))).body;
+      expect(check.results[0]).toMatchObject({ allowed: true, password: true });
+      const lines = await streamTest({ path: "client://laptop/", command });
+      const done = lines.at(-1).done;
+      expect(done.result).toMatchObject({ exitCode: 0, error: null });
+      expect(done.result.head).toContain("-- password: right"); // the dump got it…
+      expect(done.result.head).toContain("-- args: -U app -d app --no-owner"); // …and argv has none
+      const run = await svc.runBackup("pgbox", "test").done;
+      expect(run.status).toBe("ok");
+      // The server never had it: not in the API answers, the run, its log.
+      const everything = JSON.stringify([loose, lines, check, run, (await call("GET", `/api/runs/${run.id}`, ADMIN)).body]);
+      expect(everything).not.toContain(secret);
+      // A server request with a password for a client is refused.
+      const refused = await call("POST", "/api/commands/test", ADMIN, JSON.stringify({ path: "client://laptop/", command, password: "x" }));
+      expect(refused.status).toBe(400);
+      expect(refused.body.error).toContain("dumpPasswords");
+    } finally {
+      process.env.PATH = oldPath;
+      const { pgbox: _, ...rest } = svc.cfg.sources;
+      svc.applyConfig({ ...svc.cfg, sources: rest });
+      agent.cfg.allowDumps = undefined;
+      agent.cfg.dumpPasswords = undefined;
     }
   }, 30_000);
 

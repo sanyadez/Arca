@@ -77,6 +77,8 @@ interface PendingRequest {
   settle: (a: ClientRequestAnswer | Error) => void;
   /** Starts the time the client has to answer, once it has taken the request. */
   taken: () => void;
+  /** What the client reports while it works (a command test: bytes so far). */
+  onProgress?: (p: { bytes: number }) => void;
 }
 
 interface Pending {
@@ -171,7 +173,13 @@ export class ClientHub {
   }
 
   /** Ask the client something (a folder, its containers, a command test). Throws on its error or silence. */
-  ask(client: string, req: DistributiveOmit<ClientRequest, "id">, what: string, answerMs = REQUEST_ANSWER_MS): Promise<Record<string, any>> {
+  ask(
+    client: string,
+    req: DistributiveOmit<ClientRequest, "id">,
+    what: string,
+    answerMs = REQUEST_ANSWER_MS,
+    o: { onProgress?: (p: { bytes: number }) => void; signal?: AbortSignal } = {},
+  ): Promise<Record<string, any>> {
     if (!this.names().includes(client)) throw new Error(`Unknown client "${client}"`);
     const st = this.state(client);
     if (!st.online) throw new Error(`Client ${client} is offline${st.lastSeen ? ` (last seen ${st.lastSeen})` : " (it has never connected)"}`);
@@ -202,12 +210,28 @@ export class ClientHub {
           clearTimeout(timer);
           timer = setTimeout(() => fail(`Client ${client} took too long to ${what}`), answerMs);
         },
+        onProgress: o.onProgress,
       };
+      // Cancelled here: the request is dropped, and the client's next progress report is told to stop.
+      o.signal?.addEventListener("abort", () => {
+        if (!this.requests.has(id)) return;
+        leave();
+        reject(new DOMException("Cancelled", "AbortError"));
+      }, { once: true });
       timer = setTimeout(() => fail(`Client ${client} did not answer. It may be busy, or its Arca may be older than the server's: update it if this repeats.`), this.requestPickupMs);
       this.requests.set(id, pending);
       this.requestQueue.set(client, [...(this.requestQueue.get(client) ?? []), pending]);
       this.wake(client);
     });
+  }
+
+  /** Progress of a request the client is working on; `cancel` when nobody waits for it any more. */
+  progress(client: string, id: number, p: { bytes?: unknown }) {
+    this.touch(client);
+    const r = this.requests.get(id);
+    if (!r || r.client !== client) return { cancel: true };
+    if (typeof p.bytes === "number" && Number.isFinite(p.bytes)) r.onProgress?.({ bytes: p.bytes });
+    return { cancel: false };
   }
 
   answer(client: string, id: number, a: ClientRequestAnswer) {

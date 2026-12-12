@@ -5,7 +5,7 @@
  * token are kept on disk; the repository password comes with each job and stays in memory.
  */
 import { hostname } from "node:os";
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { RemoteBackend } from "../backends/remote";
 import { Repository } from "../core/repo";
@@ -15,6 +15,7 @@ import { LocalSource, summarizeListing } from "../core/source";
 import { CommandSource, LocalRunner, checkDumpSpec, defaultFileName, dumpTarget, runHook, testCommand, type CommandResult, type Runner, type Stage } from "../sources/command";
 import { VERSION_STRING } from "../version";
 import type { ClientBackupResult, ClientJob, ClientRequest, ClientRequestAnswer } from "../server/clients";
+import type { DumpSpec } from "../sources/command";
 
 export const DEFAULT_CLIENT_CONFIG = "/etc/arca/client.json";
 
@@ -28,6 +29,11 @@ export interface ClientConfig {
   allowDumps?: string[];
   /** Exact command lines this machine allows: custom commands and hooks. */
   allowCommands?: string[];
+  /**
+   * Database passwords, kept on this machine only: dump pattern (as in allowDumps) → file whose first line is the
+   * password, readable by its owner only. The dump gets it as PGPASSWORD / MYSQL_PWD; the server never sees it.
+   */
+  dumpPasswords?: Record<string, string>;
 }
 
 export async function loadClientConfig(path = DEFAULT_CLIENT_CONFIG): Promise<ClientConfig> {
@@ -38,7 +44,24 @@ export async function loadClientConfig(path = DEFAULT_CLIENT_CONFIG): Promise<Cl
     if (!Array.isArray(raw[k]) || raw[k].some((x: unknown) => typeof x !== "string")) throw new Error(`${path}: ${k} is a list of strings`);
     return raw[k] as string[];
   };
-  return { server: raw.server.replace(/\/+$/, ""), token: raw.token, allowDumps: list("allowDumps"), allowCommands: list("allowCommands") };
+  let dumpPasswords: Record<string, string> | undefined;
+  if (raw.dumpPasswords !== undefined) {
+    const m = raw.dumpPasswords;
+    if (!m || typeof m !== "object" || Array.isArray(m) || Object.values(m).some((x) => typeof x !== "string" || !String(x).startsWith("/")))
+      throw new Error(`${path}: dumpPasswords maps a dump pattern to the absolute path of a password file`);
+    dumpPasswords = m;
+  }
+  return { server: raw.server.replace(/\/+$/, ""), token: raw.token, allowDumps: list("allowDumps"), allowCommands: list("allowCommands"), dumpPasswords };
+}
+
+/** The first line of a password file that only its owner can read. */
+export async function readPasswordFile(file: string): Promise<string> {
+  const st = await stat(file).catch(() => null);
+  if (!st?.isFile()) throw new Error(`password file ${file} is missing`);
+  if (st.mode & 0o077) throw new Error(`password file ${file} can be read by others: run chmod 600 ${file}`);
+  const pw = (await readFile(file, "utf8")).split("\n")[0]!.replace(/\r$/, "");
+  if (!pw) throw new Error(`password file ${file} is empty`);
+  return pw;
 }
 
 /** Writes the config; the allow lists already in the file stay (a new enrolment only changes server and token). */
@@ -46,7 +69,7 @@ export async function saveClientConfig(path: string, c: ClientConfig) {
   const p = resolve(path);
   await mkdir(dirname(p), { recursive: true });
   const old = await loadClientConfig(p).catch(() => null);
-  const out = { ...c, allowDumps: c.allowDumps ?? old?.allowDumps, allowCommands: c.allowCommands ?? old?.allowCommands };
+  const out = { ...c, allowDumps: c.allowDumps ?? old?.allowDumps, allowCommands: c.allowCommands ?? old?.allowCommands, dumpPasswords: c.dumpPasswords ?? old?.dumpPasswords };
   const tmp = `${p}.tmp-${process.pid}`;
   await writeFile(tmp, JSON.stringify(out, null, 2) + "\n", { mode: 0o600 });
   await chmod(tmp, 0o600);
@@ -132,12 +155,46 @@ export class ClientAgent {
         checkDumpSpec(c);
         if (c.preset === "custom") runOk(c.command!.trim());
         else if (!allowDumps.includes(dumpTarget(c))) throw new Error(`dump not allowed: ${dumpTarget(c)} (add it to allowDumps in ${DEFAULT_CLIENT_CONFIG} on ${hostname()})`);
-        return local.dump(c, password);
+        // The password comes from this machine's own file, never from the server.
+        const file = this.passwordFile(c);
+        return local.dump(c, file ? await readPasswordFile(file) : password);
       },
       run: async (cmd, env) => (runOk(cmd), local.run(cmd, env)),
       containers: () => local.containers(),
       defaults: (c) => local.defaults(c),
     };
+  }
+
+  /** The password file client.json names for a PostgreSQL or MySQL dump, if any. */
+  private passwordFile(c: DumpSpec): string | undefined {
+    return c.preset === "postgres" || c.preset === "mysql" ? this.cfg.dumpPasswords?.[dumpTarget(c)] : undefined;
+  }
+
+  /** A command test that reports its bytes every second and stops when the server says nobody waits any more. */
+  private async test(r: Extract<ClientRequest, { kind: "test" }>) {
+    const stop = new AbortController();
+    let bytes = 0;
+    let busy = false;
+    const tick = setInterval(async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const a = await this.call<{ cancel?: boolean }>("POST", `/requests/${r.id}/progress`, { bytes });
+        if (a.cancel && !stop.signal.aborted) {
+          this.log(`request #${r.id}: test cancelled on the server`);
+          stop.abort();
+        }
+      } catch {
+        // an older server has no progress: the test runs to the end
+      } finally {
+        busy = false;
+      }
+    }, 1000);
+    try {
+      return await testCommand(this.runner(), r.command, undefined, stop.signal, (n) => (bytes = n));
+    } finally {
+      clearInterval(tick);
+    }
   }
 
   /** A question from the server (the source wizard). A failure is an answer too. */
@@ -147,12 +204,12 @@ export class ClientAgent {
       if (r.kind === "list") a = { ok: true, ...summarizeListing(await new LocalSource(r.path).list()) };
       else if (r.kind === "containers") a = { ok: true, containers: await this.runner().containers() };
       else if (r.kind === "defaults") a = { ok: true, ...(await this.runner().defaults(r.container)) };
-      else if (r.kind === "test") a = { ok: true, result: await testCommand(this.runner(), r.command) };
+      else if (r.kind === "test") a = { ok: true, result: await this.test(r), password: !!this.passwordFile(r.command) };
       else if (r.kind === "check") {
         const allowed = r.dump
           ? r.dump.preset === "custom" ? (this.cfg.allowCommands ?? []).includes(r.dump.command!.trim()) : (this.cfg.allowDumps ?? []).includes(dumpTarget(r.dump))
           : (this.cfg.allowCommands ?? []).includes(r.run ?? "");
-        a = { ok: true, allowed, allowDumps: this.cfg.allowDumps ?? [], allowCommands: this.cfg.allowCommands ?? [] };
+        a = { ok: true, allowed, allowDumps: this.cfg.allowDumps ?? [], allowCommands: this.cfg.allowCommands ?? [], ...(r.dump ? { password: !!this.passwordFile(r.dump) } : {}) };
       } else return; // a newer server: stay silent, it says the client is too old
     } catch (e: any) {
       a = { ok: false, error: e?.message ?? String(e) };

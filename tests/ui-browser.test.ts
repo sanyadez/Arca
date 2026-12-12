@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateConfig } from "../src/server/config";
 import { Service } from "../src/server/service";
@@ -246,6 +247,76 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     })()`);
     expect(r).toEqual({ nextBefore: true, nextAfter: false, ok: true, width: 390 });
     expect(browser.errors).toEqual([]);
+  }, 60_000);
+
+  test("a running test shows time and output so far; Cancel stops the command", async () => {
+    await browser.viewport(1280, 900);
+    await browser.go("sources/new");
+    const pidFile = join(tmpdir(), `arca-ui-test-${process.pid}.pid`);
+    const r = await browser.eval(`(async () => {
+      const w = (ms) => new Promise((r) => setTimeout(r, ms));
+      const q = (s) => document.querySelector(s);
+      const type = (s, v) => { const e = q(s); e.value = v; e.dispatchEvent(new Event("input", { bubbles: true })); };
+      q("[data-type=command]").click();
+      await w(200);
+      type("#f-name", "loop-dump");
+      q("#next").click();
+      await w(300);
+      q("[data-preset-kind=custom]").click();
+      await w(200);
+      type("#f-command", ${JSON.stringify(`sh -c 'echo $$ > ${pidFile}; while :; do echo line; sleep 0.1; done'`)});
+      q("#run-test").click();
+      for (let i = 0; i < 40 && !/received/.test(q("#test-progress")?.textContent ?? ""); i++) await w(100);
+      await w(1200);
+      const progress = q("#test-progress")?.textContent ?? "";
+      q("#cancel-test").click();
+      for (let i = 0; i < 30 && !q("#run-test"); i++) await w(100);
+      return { progress, back: !!q("#run-test"), result: !!q(".test-stats") };
+    })()`);
+    expect(r.progress).toMatch(/^0:0[1-9] · [\d.,]+ (B|KiB) received$/);
+    expect(r).toMatchObject({ back: true, result: false });
+    const pid = Number(await Bun.file(pidFile).text());
+    let alive = true;
+    for (let i = 0; i < 30 && alive; i++) {
+      try {
+        process.kill(pid, 0);
+        await Bun.sleep(100);
+      } catch {
+        alive = false;
+      }
+    }
+    expect(alive).toBe(false);
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
+
+  test("SSH hosts other sources use are offered in a list; New host gives the fields", async () => {
+    const saved = svc.cfg.sources;
+    svc.applyConfig({ ...svc.cfg, sources: { ...saved, "db-over-ssh": { path: "ssh://arca-src@db.example.lan:2222", repo: "main", ssh: { forced: true }, command: { preset: "postgres", container: "pg", db: "app", user: "app" } } } });
+    try {
+      await browser.viewport(1280, 900);
+      await browser.go("sources/new");
+      const r = await browser.eval(`(async () => {
+        const w = (ms) => new Promise((r) => setTimeout(r, ms));
+        const q = (s) => document.querySelector(s);
+        q("[data-type=command]").click();
+        await w(200);
+        q("[data-run-on=ssh]").click();
+        await w(300);
+        const sel = q("#f-known-host");
+        const first = { options: [...sel.options].map((o) => o.textContent.trim()), meta: sel.options[0].dataset.meta, hostField: !!q("#f-host") };
+        sel.value = "__new";
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+        await w(300);
+        return { first, after: { hostField: !!q("#f-host"), host: q("#f-host")?.value, user: q("#f-user")?.value, port: q("#f-port")?.value } };
+      })()`);
+      expect(r.first.options).toEqual(["arca-src@db.example.lan:2222", "New host…"]);
+      expect(r.first.meta).toBe("db-over-ssh");
+      expect(r.first.hostField).toBe(false);
+      expect(r.after).toEqual({ hostField: true, host: "", user: "arca-src", port: "22" });
+      expect(browser.errors).toEqual([]);
+    } finally {
+      svc.applyConfig({ ...svc.cfg, sources: saved });
+    }
   }, 60_000);
 
   test("a run whose After command failed offers to run it again", async () => {

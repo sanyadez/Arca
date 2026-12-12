@@ -296,6 +296,44 @@ export async function api(path, { method = "GET", body, signal } = {}) {
   return data;
 }
 
+/**
+ * A POST whose answer is JSON lines (a command test): each line goes to onLine; returns the last one. An error
+ * before the stream starts throws like api().
+ */
+export async function apiStream(path, { body, signal, onLine }) {
+  let res;
+  try {
+    res = await fetch(path, { method: "POST", signal, credentials: "same-origin", headers: { "X-Arca-Request": "1", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch (e) {
+    if (e.name === "AbortError") throw e;
+    setOffline(true);
+    throw new ApiError(0, t("Lost connection to the server"));
+  }
+  setOffline(false);
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) for (const fn of listeners.unauthorized) fn(data.reason);
+    throw new ApiError(res.status, data.error ?? `HTTP ${res.status}`, data);
+  }
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  let last = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (!line) continue;
+      last = JSON.parse(line);
+      onLine?.(last);
+    }
+  }
+  return last;
+}
+
 export const isOffline = () => offline;
 
 let serverHost = null;

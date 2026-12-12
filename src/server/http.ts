@@ -80,7 +80,7 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
   ["GET", "/api/problems", "read", async (s) => s.problems()],
   ["GET", "/api/ssh/key", "admin", async (s, _p, r) => ({ ...(await admin.sshKey(s)), arcaSrc: { version: commands.arcaSrc.version, sha256: commands.arcaSrc.sha256, install: commands.installCommand(publicOrigin(r)) } })],
   ["POST", "/api/commands/connect", "admin", async (s, _p, r) => commands.connect(s, await jsonBody(r), publicOrigin(r))],
-  ["POST", "/api/commands/test", "admin", async (s, _p, r) => commands.test(s, await jsonBody(r), r.signal)],
+  ["POST", "/api/commands/test", "admin", async (s, _p, r) => (new URL(r.url).searchParams.get("stream") === "1" ? commands.testStream(s, await jsonBody(r), r.signal) : commands.test(s, await jsonBody(r), r.signal))],
   ["POST", "/api/commands/containers", "admin", async (s, _p, r) => commands.containers(s, await jsonBody(r))],
   ["POST", "/api/commands/defaults", "admin", async (s, _p, r) => commands.defaults(s, await jsonBody(r))],
   ["POST", "/api/commands/check", "admin", async (s, _p, r) => commands.check(s, await jsonBody(r))],
@@ -334,6 +334,8 @@ async function clientApi(svc: Service, who: TokenConf, req: Request, url: URL): 
   }
   const answer = /^\/requests\/(\d+)$/.exec(p);
   if (answer && req.method === "POST") return Response.json(svc.clients.answer(name, Number(answer[1]), await jsonBody(req)));
+  const prog = /^\/requests\/(\d+)\/progress$/.exec(p);
+  if (prog && req.method === "POST") return Response.json(svc.clients.progress(name, Number(prog[1]), await jsonBody(req)));
   const run = /^\/runs\/(\d+)\/(events|finish)$/.exec(p);
   if (run && req.method === "POST") {
     const b = await jsonBody(req);

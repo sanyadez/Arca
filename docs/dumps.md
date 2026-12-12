@@ -38,7 +38,7 @@ A run fails, and no snapshot is made, when:
 PostgreSQL in its official image trusts local connections, so usually no password is needed. When one is, the wizard
 keeps it on the server in a file of its own (mode 600) next to the config. It is passed only in an environment variable
 (`PGPASSWORD`, `MYSQL_PWD`, forwarded with `docker exec -e`), never in argv or the logs. Over SSH it is the first line
-of stdin. A client source cannot have a password yet: allow a password-less local login on the client instead.
+of stdin. On a client the password stays on that machine, see [Commands on a client](#commands-on-a-client).
 
 ### Restoring a dump
 
@@ -130,6 +130,22 @@ anything else:
 
 `allowDumps` takes the same patterns as `--dump`; `allowCommands` takes exact command lines (custom commands and
 hooks). Restart `arca-client` after changing the file. A refused command fails the run with the line to add.
+
+A database password for a dump on a client is kept on the client, never on the server. Put it in a file only root can
+read, and name the file in `dumpPasswords` under the same pattern as in `allowDumps`:
+
+```sh
+sudo sh -c 'umask 077; cat > /etc/arca/gitea-db.pass'   # type the password, Enter, Ctrl-D
+```
+
+```json
+"dumpPasswords": { "postgres:gitea-db": "/etc/arca/gitea-db.pass" }
+```
+
+The client reads the first line at each run and passes it as `PGPASSWORD` / `MYSQL_PWD` (to Docker with `-e NAME`,
+without the value), so it is not in the command, the process list, the server's API or its logs. A file that others can
+read is refused (`chmod 600`). The wizard shows these steps and, after **Check** or **Test**, whether the client has a
+password file for that database.
 
 ## Hooks: before and after
 

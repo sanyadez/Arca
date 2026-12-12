@@ -5,6 +5,15 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ## Unreleased
 
+- Database passwords for dumps on a client: `dumpPasswords` in `client.json` maps a dump pattern to a password file
+  on that machine (mode 600, refused otherwise). The client passes it in the dump's environment only; the server, its
+  API and logs never get it. The wizard shows how to set it and whether the client has one (docs/dumps.md).
+- The source wizard offers the SSH hosts other sources already use (user, host, port, with their sources) in a list;
+  **New host…** gives the fields as before.
+- Test command shows how long it has run and how much output came so far, and Cancel stops the command where it runs,
+  on a client too (`POST /api/commands/test?stream=1` answers JSON lines; clients report progress through
+  `POST /api/client/requests/:id/progress` and stop when told to). Older clients finish the test on their own.
+
 ## 0.1.0-beta.4 — 2026-12-12
 
 - Installer: an upgrade also restarts `arca-client` where it runs (it stayed on the old version), and on a machine set

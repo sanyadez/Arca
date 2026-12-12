@@ -516,13 +516,18 @@ function isUtf8(b: Uint8Array) {
 export const fmtSeconds = (s: number) => (s % 3600 === 0 ? `${s / 3600} h` : s % 60 === 0 ? `${s / 60} min` : `${s} s`);
 
 /** Run the command to the end without storing anything: what the wizard's Test shows. */
-export async function testCommand(runner: Runner, c: CommandConf, password?: string, signal?: AbortSignal): Promise<CommandResult> {
+export async function testCommand(runner: Runner, c: CommandConf, password?: string, signal?: AbortSignal, onBytes?: (bytes: number) => void): Promise<CommandResult> {
+  signal?.throwIfAborted();
   const p = await runner.dump(c, password);
   const w = new Watch(p, c, { timeoutSec: c.timeoutSec ?? COMMAND_DEFAULTS.timeoutSec, minBytes: c.minBytes ?? COMMAND_DEFAULTS.minBytes, mysqlTool: undefined });
   const onAbort = () => p.kill();
   signal?.addEventListener("abort", onAbort);
+  if (signal?.aborted) p.kill();
   try {
-    for await (const chunk of p.stdout as any as AsyncIterable<Uint8Array>) w.feed(chunk);
+    for await (const chunk of p.stdout as any as AsyncIterable<Uint8Array>) {
+      w.feed(chunk);
+      onBytes?.(w.bytes);
+    }
   } finally {
     signal?.removeEventListener("abort", onAbort);
   }

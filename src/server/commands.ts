@@ -82,19 +82,65 @@ export async function connect(svc: Service, b: any, origin: string) {
   return { ok: true, where: place.host, arcaSrc: { ...v, install: installCommand(origin), current: arcaSrc.version } };
 }
 
+/**
+ * The test as a stream of JSON lines for the wizard: `{"progress":{"bytes":…,"seconds":…}}` about twice a second,
+ * then `{"done":<what test returns>}` or `{"error":"…"}`. Closing the stream (Cancel) stops the command, on a
+ * client too: its next progress report is told to stop.
+ */
+export function testStream(svc: Service, b: any, signal: AbortSignal): Response {
+  const ctl = new AbortController();
+  signal.addEventListener("abort", () => ctl.abort(), { once: true });
+  const t0 = Date.now();
+  let bytes = 0;
+  const enc = new TextEncoder();
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const body = new ReadableStream<Uint8Array>({
+    start(out) {
+      const send = (x: unknown) => {
+        try {
+          out.enqueue(enc.encode(JSON.stringify(x) + "\n"));
+        } catch {
+          // closed: Cancel
+        }
+      };
+      const tick = () => send({ progress: { bytes, seconds: Math.round((Date.now() - t0) / 100) / 10 } });
+      tick();
+      timer = setInterval(tick, 500);
+      test(svc, b, ctl.signal, (n) => (bytes = n))
+        .then((r) => send({ done: r }), (e: any) => send(e?.name === "AbortError" ? { cancelled: true } : { error: e?.message ?? String(e), status: e instanceof HttpError ? e.status : 500 }))
+        .finally(() => {
+          clearInterval(timer);
+          try {
+            out.close();
+          } catch {
+            // already closed
+          }
+        });
+    },
+    cancel() {
+      clearInterval(timer);
+      ctl.abort();
+    },
+  });
+  return new Response(body, { headers: { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" } });
+}
+
 /** Run the command of a draft once: the output is counted and checked, nothing is stored. */
-export async function test(svc: Service, b: any, signal: AbortSignal) {
+export async function test(svc: Service, b: any, signal: AbortSignal, onBytes?: (bytes: number) => void) {
   const { place, ssh } = draftPlace(b);
   const c = commandFromBody(b.command);
   if (place.kind === "client") {
-    if (typeof b.password === "string" && b.password) throw new HttpError(400, "A password is not supported for commands on a client yet");
-    const a = await svc.clients.ask(place.client, { kind: "test", command: c }, "test the command", (c.timeoutSec ?? 3600) * 1000 + 30_000);
-    return { ok: true, command: commandText(c), result: a.result };
+    if (typeof b.password === "string" && b.password) throw new HttpError(400, "A client keeps the database password itself: name a password file in dumpPasswords in its client.json");
+    const a = await svc.clients.ask(place.client, { kind: "test", command: c }, "test the command", (c.timeoutSec ?? 3600) * 1000 + 30_000, {
+      signal,
+      onProgress: (p) => onBytes?.(p.bytes),
+    });
+    return { ok: true, command: commandText(c, { password: !!a.password }), result: a.result, password: !!a.password };
   }
   const password = typeof b.password === "string" && b.password ? b.password : await savedPassword(svc, b.source);
   const runner = await wizardRunner(svc, place, ssh, b.source);
   try {
-    const result = await testCommand(runner, c, password, signal);
+    const result = await testCommand(runner, c, password, signal, onBytes);
     return { ok: true, command: commandText(c, { password: !!password }), result };
   } finally {
     await runner.close?.().catch(() => {});
@@ -140,7 +186,7 @@ export async function check(svc: Service, b: any) {
     if (place.kind === "client") {
       for (const i of items) {
         const a = await svc.clients.ask(place.client, { kind: "check", ...i }, "check the command");
-        results.push({ what: label(i), allowed: !!a.allowed, reason: a.reason ?? "" });
+        results.push({ what: label(i), allowed: !!a.allowed, reason: a.reason ?? "", ...("dump" in i && typeof a.password === "boolean" ? { password: a.password } : {}) });
       }
     } else {
       const r = (await wizardRunner(svc, place, ssh, b.source)) as SshRunner;
