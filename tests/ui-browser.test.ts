@@ -919,8 +919,30 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(r).not.toBeNull();
     expect(r.text).toContain(`Compared with ${dumpSnap.slice(0, 8)}`);
     expect(r.text).toContain(second.slice(0, 8));
-    expect(r.rows).toBe(3);
-    expect(r.text.match(/3\D?000/g)?.length).toBe(2); // lines of seq 1 3000, both sides
+    expect(r.rows).toBe(4);
+    expect(r.text.match(/3\D?000/g)?.length).toBe(4); // lines of seq 1 3000 both sides, and the command in What
+    // What: each one's command; the same here, so no warning
+    const what = () => browser.eval(`({ what: [...(document.querySelector("#compare-what")?.cells ?? [])].map((c) => c.textContent.trim()).join(" ") || null, warn: document.querySelector("#compare-differs")?.textContent.trim() ?? null })`);
+    expect(await what()).toEqual({ what: "What seq 1 3000 seq 1 3000 same", warn: null });
+    // against a folder snapshot: not a dump
+    await browser.go(`snapshots/main/${second}?against=${snapId}`);
+    const folder = await what();
+    expect(folder.what).toBe("What — seq 1 3000 different");
+    expect(folder.warn).toContain(`${snapId.slice(0, 8)} is not a dump but a snapshot of the folder`);
+    // a dump made by another command
+    const saved = svc.cfg;
+    const src = saved.sources["app-dump"]!;
+    svc.applyConfig({ ...saved, sources: { ...saved.sources, "app-dump": { ...src, command: { ...src.command!, command: "seq 1 2000" } } } });
+    let third = "";
+    try {
+      third = (await svc.runBackup("app-dump", "manual").done).snapshot!;
+    } finally {
+      svc.applyConfig(saved);
+    }
+    await browser.go(`snapshots/main/${third}?against=${second}`);
+    const other = await what();
+    expect(other.what).toBe("What seq 1 3000 seq 1 2000 different");
+    expect(other.warn).toContain("was made by another command");
     expect(browser.errors).toEqual([]);
   }, 60_000);
 

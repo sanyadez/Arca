@@ -255,8 +255,20 @@ export async function page(el, { repo, id }, { session, navigate }) {
     const oLines = other.made?.run?.command?.lines ?? null;
     const diff = (a, b, fmt) => (a === null || b === null || a === undefined || b === undefined ? "—" : fmt(a - b));
     const row = (label, mine, theirs, change) => h`<tr><td>${label}</td><td class="mono right">${theirs}</td><td class="mono right">${mine}</td><td class="mono right">${change}</td></tr>`;
+    // What each one dumped: the command line kept in the snapshot (command://<where>/<command>), never a password.
+    const what = (s) => (s.root?.startsWith("command://") ? s.root.replace(/^command:\/\/[^/]*\//, "") : null);
+    const mineWhat = what(snap), theirWhat = what(other);
+    const same = mineWhat === theirWhat;
+    const whatCell = (w) => h`<td class="mono small" style="white-space:normal;word-break:break-all;min-width:120px">${w ?? "—"}</td>`;
+    const warn = theirWhat === null
+      ? t("{id} is not a dump but a snapshot of the folder {root}: the numbers below compare different things.", { id: other.id.slice(0, 8), root: other.root.replace(/^ssh:\/\/[^/]+/, "") })
+      : !same
+        ? t("{id} was made by another command: the numbers below compare different dumps, not one database over time.", { id: other.id.slice(0, 8) })
+        : "";
     return h`<div class="card" id="dump-compare"><div class="card-head" style="font-weight:400"><div><b style="font-weight:600;display:block">${t("Compared with {id}", { id: other.id.slice(0, 8) })}</b><span class="muted small">${dayTime(other.time)}${zoneTag()}</span></div></div>
+      ${warn ? h`<div class="notice warn" id="compare-differs" style="margin:0 16px 12px">${icon("triangle-alert")}<div>${warn}</div></div>` : ""}
       <div class="table-wrap"><table class="t"><thead><tr><th></th><th class="right">${other.id.slice(0, 8)}</th><th class="right">${snap.id.slice(0, 8)}</th><th class="right">${t("Change")}</th></tr></thead><tbody>
+        <tr id="compare-what"><td>${t("What")}</td>${whatCell(theirWhat)}${whatCell(mineWhat)}<td class="right">${same ? h`<span class="muted">${t("same")}</span>` : h`<span style="color:var(--warn)">${t("different")}</span>`}</td></tr>
         ${row(t("Size"), bytes(st.bytes ?? null), bytes(os.bytes ?? null), diff(st.bytes, os.bytes, (d) => bytes(d, { plus: true })))}
         ${row(t("Lines"), lines === null ? "—" : num(lines), oLines === null ? "—" : num(oLines), diff(lines, oLines, (d) => `${d > 0 ? "+" : ""}${num(d)}`))}
         ${row(t("Took"), duration(st.seconds), duration(os.seconds), diff(st.seconds, os.seconds, (d) => `${d > 0 ? "+" : d < 0 ? "−" : ""}${duration(Math.abs(d))}`))}
