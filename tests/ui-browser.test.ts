@@ -904,6 +904,19 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(browser.errors).toEqual([]);
   }, 60_000);
 
+  test("Compare on two dumps shows size, lines and time side by side", async () => {
+    const second = (await svc.runBackup("app-dump", "manual").done).snapshot!;
+    await browser.viewport(1440, 900);
+    await browser.go(`snapshots/main/${second}?against=${dumpSnap}`);
+    const r = await browser.eval(`(() => { const c = document.querySelector("#dump-compare"); return c ? { text: c.textContent, rows: c.querySelectorAll("tbody tr").length } : null; })()`);
+    expect(r).not.toBeNull();
+    expect(r.text).toContain(`Compared with ${dumpSnap.slice(0, 8)}`);
+    expect(r.text).toContain(second.slice(0, 8));
+    expect(r.rows).toBe(3);
+    expect(r.text.match(/3\D?000/g)?.length).toBe(2); // lines of seq 1 3000, both sides
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
+
   test("a wrong or empty time keeps Next and Save off", async () => {
     await browser.viewport(1440, 900);
     await browser.go("sources/documents-with-a-rather-long-name/edit");

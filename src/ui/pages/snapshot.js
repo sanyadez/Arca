@@ -247,11 +247,29 @@ export async function page(el, { repo, id }, { session, navigate }) {
   }
 
   /** A snapshot of a database / command source: one file, how it was made and how to load it back. */
+  /** Two dumps compared: what changed in size, lines and time to make. */
+  function compareCard(other, res) {
+    if (!other) return h`<div class="notice danger">${icon("triangle-alert")}<div>${t("Snapshot {id} to compare with is not in {repo}.", { id: against.slice(0, 8), repo })}</div></div>`;
+    const os = other.stats ?? {};
+    const lines = res?.lines ?? null;
+    const oLines = other.made?.run?.command?.lines ?? null;
+    const diff = (a, b, fmt) => (a === null || b === null || a === undefined || b === undefined ? "—" : fmt(a - b));
+    const row = (label, mine, theirs, change) => h`<tr><td>${label}</td><td class="mono right">${theirs}</td><td class="mono right">${mine}</td><td class="mono right">${change}</td></tr>`;
+    return h`<div class="card" id="dump-compare"><div class="card-head" style="font-weight:400"><div><b style="font-weight:600;display:block">${t("Compared with {id}", { id: other.id.slice(0, 8) })}</b><span class="muted small">${dayTime(other.time)}${zoneTag()}</span></div></div>
+      <div class="table-wrap"><table class="t"><thead><tr><th></th><th class="right">${other.id.slice(0, 8)}</th><th class="right">${snap.id.slice(0, 8)}</th><th class="right">${t("Change")}</th></tr></thead><tbody>
+        ${row(t("Size"), bytes(st.bytes ?? null), bytes(os.bytes ?? null), diff(st.bytes, os.bytes, (d) => bytes(d, { plus: true })))}
+        ${row(t("Lines"), lines === null ? "—" : num(lines), oLines === null ? "—" : num(oLines), diff(lines, oLines, (d) => `${d > 0 ? "+" : ""}${num(d)}`))}
+        ${row(t("Took"), duration(st.seconds), duration(os.seconds), diff(st.seconds, os.seconds, (d) => `${d > 0 ? "+" : d < 0 ? "−" : ""}${duration(Math.abs(d))}`))}
+      </tbody></table></div></div>`;
+  }
+
   async function dumpPage() {
     const [list, history] = await Promise.all([
       api(`/api/repos/${encodeURIComponent(repo)}/snapshots/${encodeURIComponent(snap.id)}/browse?path=&limit=5`),
       api(`/api/snapshots?repo=${encodeURIComponent(repo)}&source=${encodeURIComponent(snap.source)}`).catch(() => []),
     ]);
+    // Compare in Snapshots with two dumps: size, lines and time side by side.
+    const other = against ? await api(`/api/repos/${encodeURIComponent(repo)}/snapshots/${encodeURIComponent(against)}`).catch(() => null) : null;
     const file = list.items.find((i) => i.type === "file") ?? list.items[0];
     const res = snap.made.run?.command ?? null;
     const c = snap.made.command;
@@ -275,6 +293,7 @@ export async function page(el, { repo, id }, { session, navigate }) {
       </div>
       <div class="side-grid dump-grid">
         <div class="stack" style="gap:20px;min-width:0">
+          ${against ? compareCard(other, res) : ""}
           <div class="card pad stack">
             <div style="display:flex;gap:14px;align-items:center"><span class="choice-ic">${icon("file-code")}</span><div style="min-width:0"><b class="mono" style="font-size:var(--text-lg)">${name}</b><div class="muted small">${res?.lines ? t("The only file in this snapshot · {n} lines", { n: num(res.lines) }) : t("The only file in this snapshot")}</div></div></div>
             <div class="dump-stats">
