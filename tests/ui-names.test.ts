@@ -35,3 +35,18 @@ test("every icon the web UI names is in the sprite", async () => {
   expect(used.size).toBeGreaterThan(50);
   expect([...used].filter(([name]) => !have.has(name)).map(([name, f]) => `${name} (${f})`)).toEqual([]);
 });
+
+test("no event handler reads e.currentTarget after an await (it is null by then)", async () => {
+  const bad: string[] = [];
+  for await (const f of new Bun.Glob("src/ui/**/*.js").scan(ROOT)) {
+    const src = await Bun.file(join(ROOT, f)).text();
+    for (const m of src.matchAll(/\be\.currentTarget\b/g)) {
+      const before = src.slice(0, m.index);
+      // the function opened most recently before the read; only an async one can have awaited
+      const start = Math.max(before.lastIndexOf("(e) =>"), before.lastIndexOf("function "));
+      if (start < 0 || !/async\s*$/.test(before.slice(Math.max(0, start - 8), start))) continue;
+      if (/\bawait\b/.test(before.slice(start))) bad.push(`${f}:${before.split("\n").length}`);
+    }
+  }
+  expect(bad).toEqual([]);
+});

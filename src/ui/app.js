@@ -119,8 +119,9 @@ function renderShell() {
     if (t) setTheme(t.dataset.themeSet);
   });
   document.getElementById("user-menu").onclick = async (e) => {
+    const anchor = e.currentTarget; // null once the import below has awaited
     const { menu } = await import("./lib.js");
-    menu(e.currentTarget, [
+    menu(anchor, [
       { label: t("Sign out"), icon: "log-out", onClick: signOut },
       { label: t("Sign out everywhere"), icon: "log-out", onClick: () => signOut(true) },
     ]);

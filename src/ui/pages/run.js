@@ -61,13 +61,14 @@ export async function page(el, { id }, { session, navigate }) {
       : h`${r.snapshot && (r.kind === "backup" || r.kind === "upload") ? h`<a class="btn secondary" href="#/snapshots/${encodeURIComponent(r.repo)}/${r.snapshot}">${icon("camera")}${t("Open snapshot")}</a>` : ""}
         ${again ? h`<button class="btn primary" id="again" ${can(session, "backup") ? "" : "disabled"}>${icon("play")}${t("Back up again")}</button>` : ""}`.s;
     $("#again")?.addEventListener("click", async (e) => {
-      e.currentTarget.disabled = true;
+      const btn = e.currentTarget; // null after an await
+      btn.disabled = true;
       try {
         const n = await api(`/api/sources/${encodeURIComponent(r.source)}/backup`, { method: "POST" });
         navigate(`runs/${n.runId}`);
       } catch (err) {
         toastError(err);
-        e.currentTarget.disabled = false;
+        btn.disabled = false;
       }
     });
     $("#cancel")?.addEventListener("click", async () => {
@@ -254,10 +255,11 @@ export async function page(el, { id }, { session, navigate }) {
     if (state.run.kind === "restore-test") {
       box.innerHTML = live() ? "" : restoreTestBanner(state.run, { session }).s;
       box.querySelector("[data-rt-again]")?.addEventListener("click", async (e) => {
-        e.currentTarget.disabled = true;
+        const btn = e.currentTarget; // null after an await
+        btn.disabled = true;
         const r = await startRestoreTest(state.run.repo);
         if (r) location.hash = `#/runs/${r.runId}`;
-        else e.currentTarget.disabled = false;
+        else btn.disabled = false;
       });
       return;
     }

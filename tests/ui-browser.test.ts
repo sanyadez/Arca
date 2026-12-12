@@ -924,6 +924,17 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(browser.errors).toEqual([]);
   }, 60_000);
 
+  test("the user menu opens on a desktop and offers Sign out", async () => {
+    await browser.viewport(1440, 900);
+    await browser.go("");
+    const b = JSON.parse(await browser.eval(`(() => { const r = document.querySelector("#user-menu").getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`));
+    await browser.click(b.x, b.y);
+    await Bun.sleep(300);
+    expect(await browser.eval(`[...document.querySelectorAll('[role=menuitem]')].map((x) => x.textContent.trim())`)).toEqual(["Sign out", "Sign out everywhere"]);
+    await browser.key("Escape");
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
+
   test("a wrong or empty time keeps Next and Save off", async () => {
     await browser.viewport(1440, 900);
     await browser.go("sources/documents-with-a-rather-long-name/edit");
