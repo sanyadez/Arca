@@ -120,6 +120,7 @@ export async function page(el, _params, { session, navigate }) {
         <div style="display:flex;gap:6px;flex-wrap:wrap">${iv?.errors ? h`${full}<span class="badge error"><span class="dot"></span>${problemCounts(iv)}</span>` : rtFailed ? h`${full}<span class="badge error"><span class="dot"></span>${t("Restore test failed")}</span>` : rtStopped && status === "ok" ? h`${full}<span class="badge warning"><span class="dot"></span>${r.lastRestoreTest.incomplete ? t("Restore test not finished") : t("Restore test did not start")}</span>` : full || badge(status)}</div></div>
       <div class="path" style="max-width:100%;margin-top:-8px">${r.url}</div>
       ${s3 ? h`<div class="muted small" style="margin-top:-10px">${[providerOf(r.url)?.name ?? t("S3-compatible"), r.s3?.region, r.s3?.pathStyle ? t("path-style") : t("virtual-hosted")].filter(Boolean).join(" · ")}</div>` : ""}
+      ${s3 && st?.protection ? h`<div class="small" style="margin-top:-10px">${protectionLine(st.protection)}</div>` : ""}
       ${dav ? h`<div class="muted small" style="margin-top:-10px">${r.url.startsWith("webdav+http://") ? t("plain http: the login is not encrypted") : r.webdav?.pinned === "fingerprint" ? t("https · certificate pinned by fingerprint") : r.webdav?.pinned === "ca" ? t("https · certificate pinned by its CA") : "https"}</div>` : ""}
       ${s3 && !u ? h`<div><div style="display:flex;justify-content:space-between;font-size:var(--text-sm)"><span class="muted">${t("Space")}</span><span class="mono small">${t("no limit set")}<span class="show-phone-inline"> · ${t("quota unknown")}</span></span></div>
         <div class="space-note hide-phone" style="margin-top:8px">${icon("infinity")}<span>${t("Quota unknown: the provider bills per GiB. Set a soft limit in ⋯ to get “Repository almost full” alerts.")}</span></div></div>` : ""}
@@ -728,6 +729,7 @@ export async function repoDialog() {
           if (r.empty || r.isRepo) s3Tested = JSON.stringify(body);
           box.innerHTML = h`<div class="notice ${ok ? "ok" : "warn"}">${icon(ok ? "circle-check" : "triangle-alert")}<div><b style="font-weight:500">${head}</b>
             <div class="mono small muted" style="margin-top:4px">PUT ${r.ms.write}ms · GET ${r.ms.read}ms · DELETE ${r.ms.delete}ms${body.region ? ` · ${t("region")} ${body.region}` : ""}</div>
+            ${r.protection ? h`<div class="small" style="margin-top:4px">${protectionLine(r.protection)}</div>` : ""}
             ${r.isRepo && create ? h`<div class="small" style="margin-top:4px">${t("Switch to Connect existing and enter its password.")}</div>` : ""}
             ${!r.isRepo && !r.empty ? h`<div class="small" style="margin-top:4px">${t("Prefix already has files: choose another prefix, or Connect existing.")}</div>` : ""}
             ${ok ? h`<div class="small" style="margin-top:4px">${t("Space is billed by the provider; Arca cannot see a quota. Set a soft limit later to get “almost full” alerts.")}</div>` : ""}</div></div>`.s;
@@ -888,3 +890,16 @@ function s3Hint(field) {
 }
 
 export { raw };
+
+/**
+ * S3 deletion protection of a bucket, in one line: versioning and object lock (mode, default retention). "unknown"
+ * when the key may not read the setting. With neither, the key Arca holds can delete every backup.
+ */
+export function protectionLine(p) {
+  const v = { enabled: t("Versioning on"), suspended: t("Versioning suspended"), off: t("Versioning off"), unknown: t("Versioning: unknown") }[p.versioning] ?? t("Versioning: unknown");
+  const l = p.lock === "off" ? t("Object lock off") : p.lock === "unknown" || !p.lock ? t("Object lock: unknown") : p.lock.mode
+    ? t("Object lock: {mode}, {period}", { mode: p.lock.mode.toLowerCase(), period: p.lock.years ? tn("{n} year", "{n} years", p.lock.years) : tn("{n} day", "{n} days", p.lock.days ?? 0) })
+    : t("Object lock on, no default retention");
+  const none = p.versioning === "off" && p.lock === "off";
+  return h`<span style="display:inline-flex;gap:6px;align-items:flex-start;${none ? "color:var(--warn)" : ""}" data-protection>${icon(none ? "triangle-alert" : "shield")}<span>${v} · ${l}${none ? h` — ${t("the key Arca holds can delete every backup")}` : ""}</span></span>`;
+}

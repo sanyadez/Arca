@@ -17,6 +17,7 @@ import { isEmptyPolicy, applyRetention } from "../core/retention";
 import { Differ, searchSnapshots } from "../core/diff";
 import { loadTree } from "../core/tree";
 import { formatBytes, formatDuration } from "../util";
+import { S3Backend, keepsDeleted, type BucketProtection } from "../backends/s3";
 import { homedir, hostname } from "node:os";
 import { existsSync } from "node:fs";
 import { VERSION_STRING } from "../version";
@@ -387,7 +388,9 @@ export class Service {
       if (paused) throw new Error(paused);
       await repo.reloadIndex();
       const p = await withLock(repo, true, "prune", () => prune(repo));
-      return { summary: `${formatBytes(p.bytesFreed)} freed (${p.packsDeleted} packs deleted, ${p.packsRepacked} repacked)`, details: p };
+      // Versioning or object lock: a delete leaves the old version in the bucket until its lifecycle rule removes it.
+      const prot = repo.backend instanceof S3Backend ? await repo.backend.protection().catch(() => null) : null;
+      return pruneResult(p, prot);
     });
   }
 
@@ -993,10 +996,11 @@ export class Service {
     this.statsPending.add(name);
     try {
       const repo = await this.repo(name);
-      const [packs, snaps, usage0] = await Promise.all([
+      const [packs, snaps, usage0, protection] = await Promise.all([
         repo.backend.list("data"),
         repo.listSnapshots(),
         repo.backend.usage?.().catch(() => null) ?? null,
+        repo.backend instanceof S3Backend ? repo.backend.protection().catch(() => null) : null,
       ]);
       let usage = usage0;
       const latest = new Map<string, number>();
@@ -1013,6 +1017,7 @@ export class Service {
         protected: protectedBytes,
         dedup: stored > 0 ? Math.round((protectedBytes / stored) * 10) / 10 : null,
         usage,
+        ...(protection ? { protection } : {}),
         computed: new Date().toISOString(),
       };
       this.db.setValue(`repo-stats:${name}`, stats);
@@ -1454,6 +1459,16 @@ async function findNodeOrThrow(repo: Repository, tree: string, path: string) {
   return n;
 }
 
+/** A prune's summary: with versioning or object lock the deleted packs stay as old versions until the lifecycle rule. */
+export function pruneResult(p: { bytesFreed: number; packsDeleted: number; packsRepacked: number }, prot: BucketProtection | null) {
+  const later = keepsDeleted(prot) && p.packsDeleted > 0;
+  const summary = `${formatBytes(p.bytesFreed)} ${later ? "to be freed later" : "freed"} (${p.packsDeleted} packs deleted, ${p.packsRepacked} repacked)`;
+  return {
+    summary: later ? `${summary}; the bucket keeps old versions, so the space is freed when its lifecycle rule removes them` : summary,
+    details: { ...p, ...(prot ? { protection: prot, freedLater: later } : {}) },
+  };
+}
+
 export interface RepoStats {
   /** Bytes of pack files in the storage. */
   stored: number;
@@ -1463,6 +1478,8 @@ export interface RepoStats {
   protected: number;
   dedup: number | null;
   usage: { total: number; used: number } | null;
+  /** S3: versioning and object lock of the bucket. */
+  protection?: BucketProtection;
   computed: string;
 }
 

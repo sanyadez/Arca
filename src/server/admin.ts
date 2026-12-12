@@ -10,7 +10,7 @@ import { readFile, rm, stat } from "node:fs/promises";
 import { hostname, networkInterfaces } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { openBackend } from "../backends";
-import { s3Url } from "../backends/s3";
+import { S3Backend, s3Url } from "../backends/s3";
 import { WebdavError, normFingerprint, parseWebdavUrl, peerCertificate, webdavUrl } from "../backends/webdav";
 import { Repository } from "../core/repo";
 import { prune } from "../core/maintenance";
@@ -291,7 +291,8 @@ async function testS3(b: any) {
     op = "list";
     const isRepo = await backend.exists("config");
     const files = isRepo ? [] : [...(await backend.list("data")), ...(await backend.list("snapshots")), ...(await backend.list("keys"))];
-    return { reachable: true, url: s3.url, isRepo, empty: !isRepo && files.length === 0, usage: null, ms };
+    const protection = backend instanceof S3Backend ? await backend.protection().catch(() => null) : null;
+    return { reachable: true, url: s3.url, isRepo, empty: !isRepo && files.length === 0, usage: null, ms, protection };
   } catch (e: any) {
     const code = String(e?.code ?? e?.cause?.code ?? e?.name ?? "Error");
     const http = e?.http ?? null;

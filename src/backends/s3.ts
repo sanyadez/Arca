@@ -8,6 +8,7 @@
  * A PUT in S3 is atomic (the object is either there in full or not at all), and every provider listed above is
  * strongly consistent for read-after-write and list, which is what the lock files (locks/…) rely on.
  */
+import { createHash, createHmac } from "node:crypto";
 import { type Backend, type FileInfo, NotFoundError, TruncatedError, checkPath } from "./types";
 
 export interface S3Location {
@@ -61,6 +62,24 @@ export class S3StorageError extends Error {
     this.name = "S3StorageError";
   }
 }
+
+/**
+ * What keeps the objects of a bucket from being destroyed with the key Arca holds. "unknown": the key may not read
+ * the setting (or the provider does not answer it), which is not an error.
+ */
+export interface BucketProtection {
+  /** enabled: a delete leaves the old version behind; suspended: it did once, new writes have no versions. */
+  versioning: "enabled" | "suspended" | "off" | "unknown";
+  /** Object lock: off, unknown, or on with the default retention new objects get (none: only per-object holds). */
+  lock: "off" | "unknown" | { mode: "GOVERNANCE" | "COMPLIANCE" | null; days: number | null; years: number | null };
+}
+
+/** Old versions or locked objects stay after a delete: space is freed later, by the bucket's lifecycle rule. */
+export function keepsDeleted(p: BucketProtection | null | undefined) {
+  return !!p && (p.versioning === "enabled" || p.versioning === "suspended" || typeof p.lock === "object");
+}
+
+const tag = (xml: string, name: string) => new RegExp(`<${name}>([^<]*)</${name}>`).exec(xml)?.[1]?.trim() ?? null;
 
 const RETRYABLE = /SlowDown|InternalError|ServiceUnavailable|RequestTimeout|ECONNRESET|ETIMEDOUT|ECONNREFUSED|socket|network/i;
 
@@ -146,6 +165,58 @@ export class S3Backend implements Backend {
   async exists(path: string) {
     const key = this.key(path);
     return this.retry(`exists ${path}`, () => this.client.exists(key));
+  }
+
+  /** Versioning and object lock of the bucket: two signed GETs of bucket settings (Bun's client has no call for them). */
+  async protection(): Promise<BucketProtection> {
+    const versioning = await this.bucketGet("versioning").then(
+      (r) => {
+        if (r.status !== 200) return "unknown" as const;
+        const st = tag(r.body, "Status");
+        return st === "Enabled" ? ("enabled" as const) : st === "Suspended" ? ("suspended" as const) : ("off" as const);
+      },
+      () => "unknown" as const,
+    );
+    const lock = await this.bucketGet("object-lock").then(
+      (r): BucketProtection["lock"] => {
+        // No configuration: S3 answers 404 ObjectLockConfigurationNotFoundError (MinIO too)
+        if (r.status === 404 && /ObjectLockConfigurationNotFound/i.test(r.body)) return "off";
+        if (r.status !== 200) return "unknown";
+        if (tag(r.body, "ObjectLockEnabled") !== "Enabled") return "off";
+        const mode = tag(r.body, "Mode");
+        const n = (x: string | null) => (x && /^\d+$/.test(x) ? Number(x) : null);
+        return { mode: mode === "GOVERNANCE" || mode === "COMPLIANCE" ? mode : null, days: n(tag(r.body, "Days")), years: n(tag(r.body, "Years")) };
+      },
+      () => "unknown" as const,
+    );
+    return { versioning, lock };
+  }
+
+  /** GET /<bucket>?<sub> signed with AWS Signature V4. */
+  private async bucketGet(sub: string): Promise<{ status: number; body: string }> {
+    const o = this.o;
+    const ep = new URL(o.endpoint);
+    const host = o.pathStyle ? ep.host : `${o.bucket}.${ep.host}`;
+    const path = o.pathStyle ? `/${encodeURIComponent(o.bucket)}` : "/";
+    const region = o.region || "us-east-1";
+    const now = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+    const day = now.slice(0, 8);
+    const empty = createHash("sha256").update("").digest("hex");
+    const canonical = ["GET", path, `${sub}=`, `host:${host}`, `x-amz-content-sha256:${empty}`, `x-amz-date:${now}`, "", "host;x-amz-content-sha256;x-amz-date", empty].join("\n");
+    const scope = `${day}/${region}/s3/aws4_request`;
+    const toSign = ["AWS4-HMAC-SHA256", now, scope, createHash("sha256").update(canonical).digest("hex")].join("\n");
+    const hmac = (k: string | Buffer, v: string) => createHmac("sha256", k).update(v).digest();
+    const key = hmac(hmac(hmac(hmac(`AWS4${o.secretAccessKey}`, day), region), "s3"), "aws4_request");
+    const sig = createHmac("sha256", key).update(toSign).digest("hex");
+    const res = await fetch(`${ep.protocol}//${host}${path}?${sub}=`, {
+      headers: {
+        "x-amz-date": now,
+        "x-amz-content-sha256": empty,
+        authorization: `AWS4-HMAC-SHA256 Credential=${o.accessKeyId}/${scope}, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=${sig}`,
+      },
+      signal: AbortSignal.timeout(15_000),
+    });
+    return { status: res.status, body: await res.text() };
   }
 
   async close() {}

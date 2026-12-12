@@ -1,6 +1,6 @@
 // Repository upkeep: a new address for the same storage, its passwords, and locks left by a process that died.
 import { api, badFingerprint, copyText, exact, h, ht, icon, modal, raw, rel, t, tn, toast, toastError } from "./lib.js";
-import { davResult, passphrase } from "./pages/repositories.js";
+import { davResult, passphrase, protectionLine } from "./pages/repositories.js";
 
 const short = (id) => (id ?? "").slice(0, 12);
 
@@ -99,7 +99,7 @@ export async function editConnection(repo) {
                 <div class="mono small muted" style="word-break:break-all">${r.url}</div>
                 <label class="check" style="margin-top:8px"><input type="checkbox" id="ec-confirm" /> ${t("I know this is the storage of {name} (id {id})", { name: repo.name, id: short(r.id) })}</label></div></div>`
             : r.same
-            ? h`<div class="notice ok">${icon("circle-check")}<div><b style="font-weight:500">${t("The same repository")}</b><div class="small">${t("id {id} · the password opens it", { id: short(r.id) })}</div><div class="mono small muted" style="word-break:break-all">${r.url}</div></div></div>`
+            ? h`<div class="notice ok">${icon("circle-check")}<div><b style="font-weight:500">${t("The same repository")}</b><div class="small">${t("id {id} · the password opens it", { id: short(r.id) })}</div><div class="mono small muted" style="word-break:break-all">${r.url}</div>${r.protection ? h`<div class="small" style="margin-top:4px">${protectionLine(r.protection)}</div>` : ""}</div></div>`
             : r.davError
             ? davResult(r, false)
             : h`<div class="notice danger">${icon("circle-x")}<div><b style="font-weight:500">${r.reachable ? t("Not this repository") : t("Cannot connect")}</b><div class="small" style="overflow-wrap:anywhere">${r.error}</div>${r.url ? h`<div class="mono small muted" style="word-break:break-all">${r.url}</div>` : ""}</div></div>`).s;

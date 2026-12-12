@@ -15,7 +15,7 @@ import { FAST_KDF, SMALL_CHUNKER, cleanup, makeTree, tmp } from "./helpers";
 afterAll(cleanup);
 
 /** In-memory S3: objects by "bucket/key"; a wrong secret answers SignatureDoesNotMatch like real S3. */
-function fakeS3(o: { page?: number } = {}) {
+function fakeS3(o: { page?: number; versioning?: "Enabled" | "Suspended"; lock?: string; denySettings?: boolean } = {}) {
   const objects = new Map<string, Uint8Array>();
   const calls: string[] = [];
   const xml = (status: number, body: string) => new Response(`<?xml version="1.0" encoding="UTF-8"?>${body}`, { status, headers: { "Content-Type": "application/xml" } });
@@ -32,6 +32,14 @@ function fakeS3(o: { page?: number } = {}) {
       if (/Credential=wrong-key\//.test(req.headers.get("authorization") ?? "")) return error(403, "InvalidAccessKeyId");
       if (bucket !== "bkt") return error(404, "NoSuchBucket");
       const id = `${bucket}/${key}`;
+      // bucket settings: versioning and object lock (a key without the right gets AccessDenied)
+      if (req.method === "GET" && !key && (u.searchParams.has("versioning") || u.searchParams.has("object-lock"))) {
+        if (!/^AWS4-HMAC-SHA256 Credential=test-key\/\d{8}\/us-east-1\/s3\/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$/.test(req.headers.get("authorization") ?? ""))
+          return error(403, "SignatureDoesNotMatch");
+        if (o.denySettings) return error(403, "AccessDenied");
+        if (u.searchParams.has("versioning")) return xml(200, `<VersioningConfiguration>${o.versioning ? `<Status>${o.versioning}</Status>` : ""}</VersioningConfiguration>`);
+        return o.lock ? xml(200, `<ObjectLockConfiguration>${o.lock}</ObjectLockConfiguration>`) : error(404, "ObjectLockConfigurationNotFoundError");
+      }
       if (req.method === "PUT") {
         objects.set(id, new Uint8Array(await req.arrayBuffer()));
         return new Response(null, { status: 200, headers: { ETag: '"x"' } });
@@ -183,6 +191,57 @@ describe("S3 backend on a fake server", () => {
   });
 });
 
+describe("S3 bucket protection: versioning and object lock", () => {
+  test("read from the bucket settings; a key that may not read them gives unknown, not an error", async () => {
+    const cases: [Parameters<typeof fakeS3>[0], unknown][] = [
+      [{}, { versioning: "off", lock: "off" }],
+      [{ versioning: "Enabled" }, { versioning: "enabled", lock: "off" }],
+      [{ versioning: "Suspended" }, { versioning: "suspended", lock: "off" }],
+      [
+        { versioning: "Enabled", lock: "<ObjectLockEnabled>Enabled</ObjectLockEnabled><Rule><DefaultRetention><Mode>GOVERNANCE</Mode><Days>30</Days></DefaultRetention></Rule>" },
+        { versioning: "enabled", lock: { mode: "GOVERNANCE", days: 30, years: null } },
+      ],
+      [{ versioning: "Enabled", lock: "<ObjectLockEnabled>Enabled</ObjectLockEnabled>" }, { versioning: "enabled", lock: { mode: null, days: null, years: null } }],
+      [{ denySettings: true }, { versioning: "unknown", lock: "unknown" }],
+    ];
+    for (const [opts, want] of cases) {
+      const s3 = fakeS3(opts);
+      try {
+        expect(await s3.backend().protection()).toEqual(want as any);
+      } finally {
+        s3.server.stop(true);
+      }
+    }
+    // a server that does not answer at all: unknown too
+    const gone = new S3Backend({ endpoint: "http://127.0.0.1:1", bucket: "bkt", prefix: "", pathStyle: true, accessKeyId: "k", secretAccessKey: "s" });
+    expect(await gone.protection()).toEqual({ versioning: "unknown", lock: "unknown" });
+  });
+
+  test("prune says the space is freed later when the bucket keeps old versions", async () => {
+    const { pruneResult } = await import("../src/server/service");
+    const p = { bytesFreed: 5 * 1024 ** 2, packsDeleted: 3, packsRepacked: 1 };
+    expect(pruneResult(p, { versioning: "off", lock: "off" }).summary).toBe("5.0 MiB freed (3 packs deleted, 1 repacked)");
+    expect(pruneResult(p, null).summary).toBe("5.0 MiB freed (3 packs deleted, 1 repacked)");
+    const kept = pruneResult(p, { versioning: "enabled", lock: "off" });
+    expect(kept.summary).toBe("5.0 MiB to be freed later (3 packs deleted, 1 repacked); the bucket keeps old versions, so the space is freed when its lifecycle rule removes them");
+    expect(kept.details).toMatchObject({ freedLater: true, protection: { versioning: "enabled" } });
+    expect(pruneResult(p, { versioning: "unknown", lock: { mode: "COMPLIANCE", days: 7, years: null } }).details.freedLater).toBe(true);
+    expect(pruneResult({ ...p, packsDeleted: 0 }, { versioning: "enabled", lock: "off" }).details.freedLater).toBe(false);
+  });
+
+  test("a whole repository life on a versioned bucket: prune does not fail, and the connection test and stats show it", async () => {
+    const s3 = fakeS3({ versioning: "Enabled" });
+    try {
+      await repositoryLife(s3.backend("versioned"));
+      const admin = await import("../src/server/admin");
+      const body = { type: "s3", endpoint: s3.endpoint, bucket: "bkt", prefix: "versioned", pathStyle: true, accessKeyId: "test-key", secretAccessKey: "test-secret" };
+      expect(await admin.testStorage("", body)).toMatchObject({ reachable: true, isRepo: true, protection: { versioning: "enabled", lock: "off" } });
+    } finally {
+      s3.server.stop(true);
+    }
+  });
+});
+
 describe("admin API: S3 connection test and a new repository", () => {
   test("write, read and delete a test object; then create a repository with its keys in a file", async () => {
     const s3 = fakeS3();
@@ -222,6 +281,7 @@ describe("admin API: S3 connection test and a new repository", () => {
       expect(svc.repoStats("cloud")?.usage).toEqual({ used: 0, total: 1024 ** 3 });
       await admin.updateRepo(svc, "cloud", { softLimit: null });
       expect(svc.repoStats("cloud")?.usage).toBeNull();
+      expect(svc.repoStats("cloud")?.protection).toEqual({ versioning: "off", lock: "off" });
 
       // A blank secret keeps the saved one only on the same host: it is never sent to another.
       const repoadmin = await import("../src/server/repoadmin");
@@ -234,6 +294,7 @@ describe("admin API: S3 connection test and a new repository", () => {
         expect(seen).toEqual([]);
         // the same host with another prefix keeps it
         expect(await repoadmin.testConnection(svc, "cloud", { ...body, prefix: "/elsewhere/", secretAccessKey: "" })).toMatchObject({ reachable: true });
+        expect(await repoadmin.testConnection(svc, "cloud", { ...body, secretAccessKey: "" })).toMatchObject({ same: true, protection: { versioning: "off", lock: "off" } });
       } finally {
         other.stop(true);
       }

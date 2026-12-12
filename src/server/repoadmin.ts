@@ -5,7 +5,7 @@
 import { readFile, rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { openBackend, isS3Url } from "../backends";
-import { parseS3Url } from "../backends/s3";
+import { S3Backend, parseS3Url } from "../backends/s3";
 import { NotFoundError } from "../backends/types";
 import { listLocks, removeLock } from "../core/lock";
 import { Repository } from "../core/repo";
@@ -144,7 +144,8 @@ export async function testConnection(svc: Service, name: string, b: any) {
     // Without a known id only the password matched, and another repository made with the same password would too
     if (!known)
       return { reachable: true, url: t.url, same: false, unconfirmed: true, id, expected: null, error: `Cannot confirm it is the same repository: this server has no record of the id of ${name} and its old address does not answer. The password opens repository ${id.slice(0, 12)}.` };
-    return { reachable: true, url: t.url, same: true, id, expected: known, error: null };
+    const protection = t.backend instanceof S3Backend ? await t.backend.protection().catch(() => null) : undefined;
+    return { reachable: true, url: t.url, same: true, id, expected: known, error: null, ...(protection !== undefined ? { protection } : {}) };
   } finally {
     await t.backend.close().catch(() => {});
   }
