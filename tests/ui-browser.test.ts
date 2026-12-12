@@ -1176,6 +1176,31 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(browser.errors).toEqual([]);
   }, 60_000);
 
+  test("S3 protection line: off, or suspended without a lock, is a yellow warning; versioning or a lock is not", async () => {
+    await browser.viewport(1440, 900);
+    await browser.go("repositories");
+    const r = await browser.eval(`import("/assets/pages/repositories.js").then(({ protectionLine }) => {
+      const show = (p) => { const d = document.createElement("div"); d.innerHTML = protectionLine(p).s; document.body.append(d); const el = d.querySelector("[data-protection]"); const out = { text: el.textContent.trim(), warn: el.getAttribute("style").includes("--warn") }; d.remove(); return out; };
+      return {
+        off: show({ versioning: "off", lock: "off" }),
+        suspended: show({ versioning: "suspended", lock: "off" }),
+        suspendedLocked: show({ versioning: "suspended", lock: { mode: "GOVERNANCE", days: 1, years: null } }),
+        on: show({ versioning: "enabled", lock: "off" }),
+        locked: show({ versioning: "enabled", lock: { mode: "COMPLIANCE", days: null, years: 2 } }),
+        unknown: show({ versioning: "unknown", lock: "unknown" }),
+      };
+    })`);
+    expect(r).toEqual({
+      off: { text: "Versioning off · Object lock off — the key Arca holds can delete every backup", warn: true },
+      suspended: { text: "Versioning suspended · Object lock off — new backups are not protected: deleting them is final", warn: true },
+      suspendedLocked: { text: "Versioning suspended · Object lock: governance, 1 day", warn: false },
+      on: { text: "Versioning on · Object lock off", warn: false },
+      locked: { text: "Versioning on · Object lock: compliance, 2 years", warn: false },
+      unknown: { text: "Versioning: unknown · Object lock: unknown", warn: false },
+    });
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
+
   test("a wrong or empty time keeps Next and Save off", async () => {
     await browser.viewport(1440, 900);
     await browser.go("sources/documents-with-a-rather-long-name/edit");

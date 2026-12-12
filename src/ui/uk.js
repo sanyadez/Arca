@@ -1202,6 +1202,7 @@ export const UK = {
   "Object lock on, no default retention": "Object lock увімкнено, без типового строку",
   "the key Arca holds can delete every backup": "ключ, що є в Arca, може видалити всі бекапи",
   "{n} years": ["{n} рік", "{n} роки", "{n} років"],
+  "new backups are not protected: deleting them is final": "нові бекапи не захищені: їх видалення остаточне",
   "Stop signing (remove the saved secret)": "Не підписувати (видалити збережений секрет)",
   "Telegram does not know this bot token: copy it from @BotFather again.": "Telegram не знає цього токена бота: скопіюйте його з @BotFather ще раз.",
   "Test failed: {error}": "Тест не вдався: {error}",

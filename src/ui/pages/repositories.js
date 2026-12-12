@@ -900,6 +900,9 @@ export function protectionLine(p) {
   const l = p.lock === "off" ? t("Object lock off") : p.lock === "unknown" || !p.lock ? t("Object lock: unknown") : p.lock.mode
     ? t("Object lock: {mode}, {period}", { mode: p.lock.mode.toLowerCase(), period: p.lock.years ? tn("{n} year", "{n} years", p.lock.years) : tn("{n} day", "{n} days", p.lock.days ?? 0) })
     : t("Object lock on, no default retention");
+  // Suspended: versions written before are kept, but new deletes are final, so new backups have no protection.
   const none = p.versioning === "off" && p.lock === "off";
-  return h`<span style="display:inline-flex;gap:6px;align-items:flex-start;${none ? "color:var(--warn)" : ""}" data-protection>${icon(none ? "triangle-alert" : "shield")}<span>${v} · ${l}${none ? h` — ${t("the key Arca holds can delete every backup")}` : ""}</span></span>`;
+  const suspended = p.versioning === "suspended" && p.lock === "off";
+  const warn = none ? t("the key Arca holds can delete every backup") : suspended ? t("new backups are not protected: deleting them is final") : "";
+  return h`<span style="display:inline-flex;gap:6px;align-items:flex-start;${warn ? "color:var(--warn)" : ""}" data-protection>${icon(warn ? "triangle-alert" : "shield")}<span>${v} · ${l}${warn ? h` — ${warn}` : ""}</span></span>`;
 }
