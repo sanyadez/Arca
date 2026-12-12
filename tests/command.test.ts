@@ -172,7 +172,7 @@ describe("commands through arca-src", () => {
   test("version, dump by pattern, exact commands, refusals", async () => {
     const ssh = await fakeSsh("ssh-a", ["--dump", "postgres:@host", "--dump", `sqlite:${db}`, "--run", "echo before $ARCA_SOURCE", "/srv"]);
     const r = new SshRunner({ user: "arca-src", host: "h" }, [ssh]);
-    expect(await r.version()).toMatchObject({ state: "ok", version: "3" });
+    expect(await r.version()).toMatchObject({ state: "ok", version: "4" });
 
     const pg = await testCommand(r, { preset: "postgres", container: "@host", db: "app", user: "app" }, "pw");
     expect(pg).toMatchObject({ exitCode: 0, complete: true, error: null });
@@ -217,7 +217,7 @@ describe("commands through arca-src", () => {
     await writeFile(v2, `#!/bin/sh\necho "arca-src 2 list read dump run check containers defaults"\n`);
     await chmod(v2, 0o755);
     expect(await new SshRunner({ host: "h" }, [v2]).version()).toEqual({ state: "old", version: "2" });
-    expect(Number(/^VERSION=(\d+)/m.exec(await Bun.file(SCRIPT).text())![1])).toBe(ARCA_SRC_MIN);
+    expect(Number(/^VERSION=(\d+)/m.exec(await Bun.file(SCRIPT).text())![1])).toBeGreaterThanOrEqual(ARCA_SRC_MIN);
     const broken = join(dir, "ssh-broken");
     await writeFile(broken, `#!/bin/sh\necho "ssh: connect to host h port 22: Connection refused" >&2\nexit 255\n`);
     await chmod(broken, 0o755);

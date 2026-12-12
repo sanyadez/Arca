@@ -19,6 +19,7 @@
  * A password never goes into argv or a log: it is an environment variable of the dump process (Docker gets
  * `-e PGPASSWORD` without a value and takes it from its own environment); over SSH it is the first line of stdin.
  */
+import { randomBytes } from "node:crypto";
 import type { ByteReader, ListResult, ReadItem, Source } from "../core/source";
 import { type SshConn, sshCloseMaster, sshOptionArgs, sshTarget } from "../ssh";
 import { formatBytes } from "../util";
@@ -72,7 +73,8 @@ export interface Hooks {
 export const COMMAND_DEFAULTS = { timeoutSec: 3600, minBytes: 1024 };
 export const HOOK_TIMEOUT = 600;
 /** The oldest arca-src the server works with for commands: 2 compared allowed commands with grep (a line break in a
- *  request let a second command through), 3 compares them as strings and refuses multi-line requests. */
+ *  request let a second command through), 3 compares them as strings and refuses multi-line requests. 4 also stops a
+ *  container's dump when the connection goes; 3 still works and leaves it running. */
 export const ARCA_SRC_MIN = 3;
 
 const CONTAINER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
@@ -115,9 +117,21 @@ export function dumpProgram(c: DumpSpec, mysqlTool = "mariadb-dump"): string | n
   return null;
 }
 
-/** argv of a preset (the same that arca-src and the client build). */
-export function dumpArgv(c: DumpSpec, o: { password?: boolean; mysqlTool?: "mariadb-dump" | "mysqldump" } = {}): string[] {
-  const docker = (envVar: string) => (inDocker(c) ? ["docker", "exec", ...(o.password ? ["-e", envVar] : []), c.container!] : []);
+/**
+ * In a container the dump runs under these two scripts (arca-src has the same, a test keeps them equal). `docker exec`
+ * does not stop what it started when its client goes, so the dump's pid goes into a file named by a tag of this run,
+ * and a cancel stops exactly that process and its children: nothing is stopped by name.
+ */
+export const IN_CONTAINER_RUN = 'f=/tmp/arca-dump-$1.pid; shift; "$@" & p=$!; echo $p >"$f"; wait $p; c=$?; rm -f "$f"; exit $c';
+export const IN_CONTAINER_STOP =
+  'f=/tmp/arca-dump-$1.pid; [ -f "$f" ] || exit 0; p=$(cat "$f"); k=$p; for s in /proc/[0-9]*/stat; do set -- $(sed "s/.*) //" "$s" 2>/dev/null); if [ "${2:-}" = "$p" ]; then d=${s#/proc/}; k="$k ${d%/stat}"; fi; done; kill $k 2>/dev/null; rm -f "$f"';
+export const DUMP_TAG_RE = /^[0-9a-f]{16}$/;
+
+/** argv of a preset (the same that arca-src and the client build); with a tag, a container's dump can be stopped. */
+export function dumpArgv(c: DumpSpec, o: { password?: boolean; mysqlTool?: "mariadb-dump" | "mysqldump"; tag?: string } = {}): string[] {
+  if (o.tag !== undefined && !DUMP_TAG_RE.test(o.tag)) throw new Error("invalid dump tag");
+  const docker = (envVar: string) =>
+    inDocker(c) ? ["docker", "exec", ...(o.password ? ["-e", envVar] : []), c.container!, ...(o.tag ? ["sh", "-c", IN_CONTAINER_RUN, "arca-dump", o.tag] : [])] : [];
   if (c.preset === "postgres") {
     const prog = c.db === "all" ? ["pg_dumpall", "-U", c.user!] : ["pg_dump", "-U", c.user!, "-d", c.db!, "--no-owner"];
     return [...docker("PGPASSWORD"), ...prog];
@@ -231,9 +245,14 @@ async function stderrTail(s: ReadableStream<Uint8Array>) {
   return out.slice(-STDERR_MAX);
 }
 
-/** group: the process leads a group of its own (detached), and kill stops the whole group: a shell's pipeline too. */
-function wrap(p: ReturnType<typeof Bun.spawn>, group = false): Proc {
+/**
+ * group: the process leads a group of its own (detached), and kill stops the whole group: a shell's pipeline too.
+ * stop: what else a kill (or a failure) must stop, such as a dump in a container; the process counts as ended after it.
+ */
+function wrap(p: ReturnType<typeof Bun.spawn>, group = false, stop?: () => Promise<unknown>): Proc {
+  let killed = false;
   const kill = () => {
+    killed = true;
     if (group && p.exitCode === null) {
       try {
         process.kill(-p.pid, "SIGTERM");
@@ -242,7 +261,20 @@ function wrap(p: ReturnType<typeof Bun.spawn>, group = false): Proc {
     }
     p.kill();
   };
-  return { stdout: p.stdout as ReadableStream<Uint8Array>, stderr: stderrTail(p.stderr as ReadableStream<Uint8Array>), exited: p.exited, kill };
+  const exited = !stop
+    ? p.exited
+    : p.exited.then(async (code) => {
+        if (killed || code !== 0) await stop().catch(() => {});
+        return code;
+      });
+  return { stdout: p.stdout as ReadableStream<Uint8Array>, stderr: stderrTail(p.stderr as ReadableStream<Uint8Array>), exited, kill };
+}
+
+/** Stop the dump of a tag in a container (IN_CONTAINER_STOP); gives up after 20 s. */
+async function stopInContainer(container: string, tag: string) {
+  const p = Bun.spawn(["docker", "exec", container, "sh", "-c", IN_CONTAINER_STOP, "arca-stop", tag], { stdin: "ignore", stdout: "ignore", stderr: "ignore", env: childEnv() });
+  const t = setTimeout(() => p.kill("SIGKILL"), 20_000);
+  await p.exited.finally(() => clearTimeout(t));
 }
 
 /** The server's environment without the storage credentials it may hold: a hook or a dump has no use for them. */
@@ -277,7 +309,9 @@ export class LocalRunner implements Runner {
     const tool = c.preset === "mysql" ? await mysqlTool(c, async (a) => Bun.spawn(a, { stdout: "ignore", stderr: "ignore" }).exited) : undefined;
     const env = childEnv();
     if (password) env[c.preset === "postgres" ? "PGPASSWORD" : "MYSQL_PWD"] = password;
-    return wrap(Bun.spawn(dumpArgv(c, { password: !!password, mysqlTool: tool }), { stdin: "ignore", stdout: "pipe", stderr: "pipe", env, detached: true } as Parameters<typeof Bun.spawn>[1]), true);
+    const tag = inDocker(c) ? randomBytes(8).toString("hex") : undefined;
+    const p = Bun.spawn(dumpArgv(c, { password: !!password, mysqlTool: tool, tag }), { stdin: "ignore", stdout: "pipe", stderr: "pipe", env, detached: true } as Parameters<typeof Bun.spawn>[1]);
+    return wrap(p, true, tag ? () => stopInContainer(c.container!, tag) : undefined);
   }
 
   async run(command: string, env: Record<string, string> = {}) {

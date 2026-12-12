@@ -25,7 +25,7 @@
 #   arca-src defaults <container>          its POSTGRES_DB / POSTGRES_USER (or MySQL / MariaDB) variables only
 # Everything else is rejected with exit code 2.
 set -eu
-VERSION=3
+VERSION=4
 # The checks below compare bytes: character ranges must not depend on the locale. The caller's locale is given back
 # to the commands that are run (own_locale).
 if [ "${LC_ALL+set}" = set ]; then caller_lc_all=$LC_ALL; caller_lc_set=1; else caller_lc_all=; caller_lc_set=; fi
@@ -179,10 +179,23 @@ case "$cmd" in
     fi
     own_locale
     if [ -n "$pw" ]; then export "$var=$pw"; fi
-    if [ "$c" != "@host" ]; then
-      if [ -n "$pw" ]; then set -- docker exec -e "$var" "$c" "$@"; else set -- docker exec "$c" "$@"; fi
+    [ "$c" != "@host" ] || exec "$@"
+    # docker exec does not stop what it started when its client goes (a cancel, a dropped connection): the dump's pid
+    # goes into a file named by a tag of this run, and if the dump did not end well exactly that process is stopped.
+    tag=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+    in_run='f=/tmp/arca-dump-$1.pid; shift; "$@" & p=$!; echo $p >"$f"; wait $p; c=$?; rm -f "$f"; exit $c'
+    in_stop='f=/tmp/arca-dump-$1.pid; [ -f "$f" ] || exit 0; p=$(cat "$f"); k=$p; for s in /proc/[0-9]*/stat; do set -- $(sed "s/.*) //" "$s" 2>/dev/null); if [ "${2:-}" = "$p" ]; then d=${s#/proc/}; k="$k ${d%/stat}"; fi; done; kill $k 2>/dev/null; rm -f "$f"'
+    if [ -n "$pw" ]; then set -- docker exec -e "$var" "$c" sh -c "$in_run" arca-dump "$tag" "$@"; else set -- docker exec "$c" sh -c "$in_run" arca-dump "$tag" "$@"; fi
+    "$@" &
+    p=$!
+    trap 'kill "$p" 2>/dev/null || true' HUP INT TERM PIPE
+    st=0
+    wait "$p" || st=$?
+    if [ "$st" != 0 ]; then
+      wait "$p" 2>/dev/null || true
+      docker exec "$c" sh -c "$in_stop" arca-stop "$tag" </dev/null >/dev/null 2>&1 || true
     fi
-    exec "$@" ;;
+    exit "$st" ;;
 
   "arca-src list "*) op=list; enc=${cmd#arca-src list } ;;
   "arca-src read "*) op=read; enc=${cmd#arca-src read } ;;

@@ -102,6 +102,11 @@ compared allowed commands as grep patterns (a request with a line break could ru
 wizard says the script is old and offers the same command. Update version 2 wherever it is installed. The new script reads folders exactly as the old one did, so
 replacing it does not break folder sources.
 
+A dump in a container runs under a small `sh` wrapper that keeps its pid in `/tmp/arca-dump-<tag>.pid` inside the
+container (`<tag>` is random per run). `docker exec` does not stop what it started when its client goes, so a cancel
+(or a dropped SSH connection) then stops exactly that process and its children, and nothing else. Version 3 of
+`arca-src` still works but leaves such a dump running in the container until it ends; version 4 stops it.
+
 ### Docker
 
 For `docker exec` the `arca-src` user must be in the `docker` group: `usermod -aG docker arca-src`. **Membership in
