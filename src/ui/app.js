@@ -1,7 +1,7 @@
 // Arca web UI: shell (sidebar / phone tab bar), hash router, session, theme, sign-in, connection banner.
 import { SPRITE } from "./icons.js";
 import { close as closeDropdown, watch as watchDropdowns } from "./dropdown.js";
-import { api, ApiError, bindLang, confirmLeave, h, historyIndex, historyReplace, ht, icon, langSelect, leaveGuard, setHistoryIndex, unsaved, num, offlineWait, onApi, raw, setServerHost, setZone, t, tn, toast } from "./lib.js";
+import { api, ApiError, bindLang, confirmLeave, h, historyIndex, historyReplace, ht, icon, langSelect, leaveGuard, setHistoryIndex, unsaved, num, offlineWait, onApi, raw, setServerHost, setZone, t, tn, toast, unloadOk } from "./lib.js";
 
 const NAV = [
   { path: "", label: t("Overview"), icon: "layout-grid" },
@@ -414,6 +414,6 @@ window.addEventListener("hashchange", async () => {
   route();
 });
 window.addEventListener("beforeunload", (e) => {
-  if (session && unsaved()) e.preventDefault();
+  if (session && !unloadOk.now && unsaved()) e.preventDefault();
 });
 start();

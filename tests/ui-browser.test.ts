@@ -929,6 +929,8 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     const folder = await what();
     expect(folder.what).toBe("What — seq 1 3000 different");
     expect(folder.warn).toContain(`${snapId.slice(0, 8)} is not a dump but a snapshot of the folder`);
+    // the note keeps the same space above it (from the line under the title) as below
+    expect(await browser.eval(`(() => { const s = getComputedStyle(document.querySelector("#compare-differs")); return [s.marginTop, s.marginBottom]; })()`)).toEqual(["12px", "12px"]);
     // a dump made by another command
     const saved = svc.cfg;
     const src = saved.sources["app-dump"]!;
@@ -1155,6 +1157,24 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(hidden).toEqual([]);
     await browser.viewport(1440, 900);
   }, 120_000);
+
+  test("a language switch with unsaved input asks first; Stay keeps the old language", async () => {
+    await browser.viewport(1440, 900);
+    await browser.go("sources/documents-with-a-rather-long-name/edit");
+    await browser.eval(`document.querySelector("[data-go='3']").click()`);
+    await Bun.sleep(400);
+    await browser.eval(`document.querySelector("[data-inc]").click()`);
+    await Bun.sleep(200);
+    await browser.eval(`import("/assets/lib.js").then((l) => { window.__lang = l.setLang("uk"); })`);
+    await Bun.sleep(400);
+    const asked = await browser.eval(`({ dialog: document.querySelector(".scrim .modal h2, .scrim .modal .m-title")?.textContent ?? document.querySelector(".scrim .modal")?.textContent.slice(0, 40) ?? null, saved: localStorage.getItem("arca-lang") })`);
+    expect(asked.saved).toBeNull(); // nothing saved before the answer
+    expect(asked.dialog).toContain("Leave without saving?");
+    await browser.eval(`document.querySelector(".scrim [data-v=__cancel]").click()`);
+    expect(await browser.eval(`window.__lang.then((r) => ({ r, saved: localStorage.getItem("arca-lang"), lang: document.documentElement.lang, step: document.querySelector(".stepper .stp.cur")?.dataset.go }))`)).toEqual({ r: false, saved: null, lang: "en", step: "3" });
+    await browser.eval(`document.querySelector("[data-dec]").click()`);
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
 
   test("a wrong or empty time keeps Next and Save off", async () => {
     await browser.viewport(1440, 900);

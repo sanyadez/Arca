@@ -78,10 +78,20 @@ export const lang = pickLang();
 export const locale = lang === "uk" ? "uk-UA" : /^en\b/i.test(navigator.language ?? "") ? navigator.language : "en-GB";
 document.documentElement.lang = lang;
 
-export function setLang(code) {
+/**
+ * Switch the language: the page reloads in it. With unsaved input, "Leave without saving?" comes first and nothing is
+ * saved before the answer: Stay keeps the old language (false). Leave reloads without asking a second time.
+ */
+export async function setLang(code) {
+  if (code === lang) return true;
+  if (unsaved() && !(await confirmLeave())) return false;
   localStorage.setItem(LANG_KEY, code);
+  unloadOk.now = true;
   location.reload();
+  return true;
 }
+/** Set when leaving was already confirmed: the browser's own "Leave site?" is not asked again. */
+export const unloadOk = { now: false };
 
 const fill = (s, params) => (params ? s.replace(/\{(\w+)\}/g, (m, k) => (k in params ? String(params[k]) : m)) : s);
 
@@ -723,7 +733,10 @@ export const langField = (id = "lang") =>
   h`<select class="input" id="${id}" aria-label="${t("Language")}" data-note="${t("Dates and numbers follow the language")}">${LANGS.map(([v, l]) => h`<option value="${v}" data-meta="${v}" data-icon="languages" ${v === lang ? raw("selected") : ""}>${l}</option>`)}</select>`;
 export function bindLang(root, id = "lang") {
   const s = root.querySelector(`#${id}`);
-  if (s) s.onchange = () => setLang(s.value);
+  if (s)
+    s.onchange = async () => {
+      if (!(await setLang(s.value))) s.value = lang; // Stay: the picker shows the language still in use
+    };
 }
 
 export function escapeRe(s) {

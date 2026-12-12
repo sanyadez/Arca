@@ -33,7 +33,9 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
   takes far less of the screen; a field reached with Tab scrolls clear of the footer and the bottom menu (the
   Settings save bar too).
 - Compare on a dump: a What row shows each dump's command, with a yellow note when the other snapshot was made by
-  another command or is not a dump.
+  another command or is not a dump. The change in Took is the difference of the times as shown (8s and 1s: +7s).
+- A language switch with unsaved input asks "Leave without saving?" before saving the language; Stay keeps the old
+  one, Leave reloads without a second question from the browser.
 
 ## 0.1.0-beta.6 — 2026-12-12
 
