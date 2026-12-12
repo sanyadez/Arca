@@ -13,6 +13,7 @@ export async function editConnection(repo) {
     return toastError(e);
   }
   let tested = null; // the body of the last test that found the same repository
+  let initial = ""; // the form as it opened: closing with changes asks first
   let unsure = null; // {body, id}: the password opens it, but nothing tells whether it is the same repository
   let m;
   const body = () => {
@@ -63,8 +64,10 @@ export async function editConnection(repo) {
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="btn secondary" id="ec-test">${icon("plug")}${t("Test connection")}</button><span class="muted small">${t("Reads the repository's id and opens it with its password; writes nothing")}</span></div>
       <div id="ec-res" aria-live="polite"></div>`,
     actions: [{ label: t("Save"), kind: "primary", icon: "check", onClick: save }],
+    dirty: () => !!m && JSON.stringify(body()) !== initial,
     onMount: (el) => {
       m = el;
+      initial = JSON.stringify(body());
       m.classList.add("tall");
       const go = m.querySelector(".m-foot .btn.primary");
       const sync = () => {

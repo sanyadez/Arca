@@ -1,7 +1,7 @@
 // Arca web UI: shell (sidebar / phone tab bar), hash router, session, theme, sign-in, connection banner.
 import { SPRITE } from "./icons.js";
 import { close as closeDropdown, watch as watchDropdowns } from "./dropdown.js";
-import { api, ApiError, bindLang, h, ht, icon, langSelect, num, offlineWait, onApi, raw, setServerHost, setZone, t, tn, toast } from "./lib.js";
+import { api, ApiError, bindLang, confirmLeave, h, ht, icon, langSelect, leaveGuard, unsaved, num, offlineWait, onApi, raw, setServerHost, setZone, t, tn, toast } from "./lib.js";
 
 const NAV = [
   { path: "", label: t("Overview"), icon: "layout-grid" },
@@ -154,7 +154,9 @@ async function route() {
   // Back, Forward or a typed address leave the page: its dialogs, menus and open lists go with it
   closeDropdown(false);
   document.querySelector(".menu")?.remove();
-  document.querySelectorAll(".scrim .m-foot [data-v='__cancel']").forEach((b) => b.click());
+  document.querySelectorAll(".scrim").forEach((s) => (s.forceClose ? s.forceClose() : s.querySelector(".m-foot [data-v='__cancel']")?.click()));
+  leaveGuard.dirty = null;
+  shownHash = location.hash;
   cleanup?.();
   cleanup = null;
   const pageEl = document.getElementById("page");
@@ -372,5 +374,21 @@ async function start() {
 }
 
 document.body.insertAdjacentHTML("afterbegin", SPRITE);
-window.addEventListener("hashchange", route);
+// Leaving a page with unsaved input asks first; Stay puts the address back without reloading the page.
+let shownHash = location.hash;
+window.addEventListener("hashchange", async () => {
+  const target = location.hash;
+  if (target === shownHash) return;
+  if (session && unsaved()) {
+    history.replaceState(history.state, "", shownHash || "#/");
+    if (!(await confirmLeave())) return;
+    leaveGuard.dirty = null;
+    history.pushState(null, "", target);
+  }
+  shownHash = target;
+  route();
+});
+window.addEventListener("beforeunload", (e) => {
+  if (session && unsaved()) e.preventDefault();
+});
 start();

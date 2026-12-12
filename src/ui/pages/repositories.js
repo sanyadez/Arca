@@ -546,6 +546,7 @@ function s3Preview(endpoint, bucket, prefix) {
 export async function repoDialog() {
   let mEl;
   let pass = passphrase();
+  let typed = false; // closing after typing asks first
   let s3Tested = null; // the S3 settings of the last successful test (JSON), for "Create" to be allowed
   const v = await modal({
     title: t("Add repository"),
@@ -597,8 +598,10 @@ export async function repoDialog() {
     // The request runs with the dialog open: a refusal (a wrong password, a name in use) shows in it, next to its field,
     // and nothing typed is lost.
     actions: [{ label: t("Create repository"), kind: "primary", icon: "plus", onClick: (m, done, btn) => submit(m, done, btn) }],
+    dirty: () => typed,
     onMount: (m) => {
       mEl = m;
+      m.addEventListener("input", () => (typed = true));
       m.classList.add("tall");
       const $ = (s) => m.querySelector(s);
       const go = $(".m-foot .btn.primary");

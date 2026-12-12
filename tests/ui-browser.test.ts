@@ -535,6 +535,44 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(browser.errors).toEqual([]);
   }, 60_000);
 
+  test("leaving unsaved input asks first; Stay keeps it; Back in the wizard goes to the previous step", async () => {
+    await browser.viewport(1280, 900);
+    await browser.go("settings");
+    const w = (ms: number) => Bun.sleep(ms);
+    await browser.eval(`(() => { const i = document.querySelector("#set-name"); i.value = "renamed"; i.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+    await browser.eval(`location.hash = "#/sources"`);
+    await w(300);
+    expect(await browser.eval(`document.querySelector(".scrim .modal")?.textContent ?? ""`)).toContain("Leave without saving?");
+    await browser.eval(`document.querySelector(".scrim [data-v=__cancel]").click()`); // Stay
+    await w(200);
+    expect(await browser.eval(`({ hash: location.hash, name: document.querySelector("#set-name")?.value })`)).toEqual({ hash: "#/settings", name: "renamed" });
+    await browser.eval(`location.hash = "#/sources"`);
+    await w(300);
+    await browser.eval(`document.querySelector(".scrim .m-foot .btn.danger").click()`); // Leave
+    await w(500);
+    expect(await browser.eval(`location.hash`)).toBe("#/sources");
+    expect(await browser.eval(`!!document.querySelector("#set-name")`)).toBe(false);
+
+    // the wizard: Next adds a history entry, Back returns to the step before
+    await browser.go("sources/new");
+    await browser.eval(`(() => { const i = document.querySelector("#f-path"); i.value = "/tmp"; i.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+    await w(200);
+    await browser.eval(`document.querySelector("#next")?.click()`);
+    await w(600);
+    const step1 = await browser.eval(`!!document.querySelector("#f-path")`);
+    await browser.eval(`history.back()`);
+    await w(500);
+    expect(step1).toBe(false);
+    expect(await browser.eval(`({ hash: location.hash, path: document.querySelector("#f-path")?.value ?? null, dialog: !!document.querySelector(".scrim .modal") })`)).toEqual({ hash: "#/sources/new", path: "/tmp", dialog: false });
+    // leaving it now asks; Leave goes
+    await browser.eval(`location.hash = "#/runs"`);
+    await w(300);
+    expect(await browser.eval(`!!document.querySelector(".scrim .modal")`)).toBe(true);
+    await browser.eval(`document.querySelector(".scrim .m-foot .btn.danger").click()`);
+    await w(400);
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
+
   test("a run whose After command failed offers to run it again", async () => {
     await browser.viewport(1440, 900);
     await browser.go(`runs/${hookRun}`);

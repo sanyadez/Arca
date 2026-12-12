@@ -1,5 +1,5 @@
 // Settings: what this server is and how it is set up; the web UI's own preferences; the config file.
-import { api, bindLang, can, h, ht, icon, langField, locale, modal, raw, rel, t, tn, toast, toastError, zone } from "../lib.js";
+import { api, bindLang, can, h, ht, icon, langField, leaveGuard, locale, modal, raw, rel, t, tn, toast, toastError, zone } from "../lib.js";
 
 export async function page(el, _params, { session }) {
   const s = session.server;
@@ -82,6 +82,7 @@ export async function page(el, _params, { session }) {
     el.querySelector("#save-what").textContent = ch.length ? tn("{n} unsaved change: {list}", "{n} unsaved changes: {list}", ch.length, { list: ch.map((k) => FIELD[k]).join(", ") }) : "";
   };
   if (saved) {
+    leaveGuard.dirty = () => changed().length > 0;
     for (const id of ["#set-name", "#set-listen"]) el.querySelector(id).addEventListener("input", refresh);
     for (const id of ["#set-tz", "#set-days"]) el.querySelector(id).addEventListener("change", refresh);
     el.querySelector("#discard").onclick = () => page(el, _params, { session });
@@ -106,7 +107,7 @@ export async function page(el, _params, { session }) {
         if (now.listen !== form.listen && !(await confirmListen(listen, saved, listenErr))) return;
         saved = await api("/api/settings", { method: "PUT", body: { name: now.name, timeZone: now.timeZone === saved.timeZoneNow && !saved.timeZone ? null : now.timeZone, sessionDays: now.sessionDays, listen } });
         // The name and the time zone show everywhere: reload so every page uses them.
-        if (now.name !== form.name || now.timeZone !== form.timeZone) return location.reload();
+        if (now.name !== form.name || now.timeZone !== form.timeZone) return (leaveGuard.dirty = null), location.reload();
         toast(t("Settings saved"), "ok");
         page(el, _params, { session });
       } catch (err) {
@@ -122,6 +123,7 @@ export async function page(el, _params, { session }) {
     if (!ok) return;
     try {
       const r = await api("/api/config/reload", { method: "POST" });
+      leaveGuard.dirty = null; // the reload below drops the form on purpose (the dialog said so)
       toast(t("Config reloaded: {sources} and {repos}", { sources: tn("{n} source", "{n} sources", r.sources), repos: tn("{n} repository", "{n} repositories", r.repos) }), "ok");
       if (r.listenWarning)
         await modal({

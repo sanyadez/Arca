@@ -1,6 +1,6 @@
 // New / edit source: a five-step wizard (Where → What → When → Keep → Review); an inbox for agents skips What and When.
 // A database / command source dumps one command's output; any source but an inbox can run Before and After commands.
-import { adminTag, api, apiStream, badge, bytes, can, clientBadge, copyText, cronText, duration, esc, h, ht, icon, locale, modal, num, raw, rel, stamp, t, tn, toast, toastError, zone, zoneTag } from "../lib.js";
+import { adminTag, api, apiStream, badge, bytes, can, clientBadge, copyText, cronText, duration, esc, h, ht, icon, leaveGuard, locale, modal, num, raw, rel, stamp, t, tn, toast, toastError, zone, zoneTag } from "../lib.js";
 
 const STEPS = [t("Where"), t("What"), t("When"), t("Keep"), t("Review")];
 const SUBTITLE = [t("Where the folder lives"), t("What to back up"), t("When to back up"), t("What to keep"), t("Check and create")];
@@ -701,6 +701,23 @@ export async function page(el, params, { session, navigate }) {
   el.addEventListener("click", onClick);
   el.addEventListener("input", onInput);
   el.addEventListener("change", onChange);
+  // Unsaved work: something typed or chosen and not yet created or saved. Leaving then asks first.
+  let touched = false;
+  let finished = false;
+  for (const ev of ["input", "change"]) el.addEventListener(ev, () => (touched = true));
+  el.addEventListener("click", (e) => {
+    if (e.target.closest("[data-type],[data-run-on],[data-preset-kind]")) touched = true;
+  });
+  leaveGuard.dirty = () => !finished && (touched || st.step > 0);
+  // Back in the browser goes to the previous step, not out of the wizard: each step is its own history entry.
+  const onPop = (e) => {
+    if (finished || st.step === 0) return;
+    st.step = typeof e.state?.arcaStep === "number" ? e.state.arcaStep : 0;
+    draw();
+    window.scrollTo(0, 0);
+  };
+  window.addEventListener("popstate", onPop);
+  history.replaceState({ ...(history.state ?? {}), arcaStep: 0 }, "", location.href);
 
   function canGo(i) {
     if (i >= 1 && !(st.name && where() && st.repo)) return false;
@@ -1660,6 +1677,7 @@ export async function page(el, params, { session, navigate }) {
 
   async function go(i) {
     if (!flow().includes(i) || (i > st.step && !canGo(i))) return;
+    if (i > st.step) history.pushState({ arcaStep: i }, "", location.href);
     st.step = i;
     draw();
     window.scrollTo(0, 0);
@@ -1694,6 +1712,7 @@ export async function page(el, params, { session, navigate }) {
     try {
       if (editing) await api(`/api/sources/${encodeURIComponent(editing)}`, { method: "PUT", body });
       else await api("/api/sources", { method: "POST", body });
+      finished = true;
       toast(editing ? t("Saved {name}", { name: st.name }) : t("Source {name} created", { name: st.name }), "ok");
       if (!editing && st.backupAfter !== false) {
         const r = await api(`/api/sources/${encodeURIComponent(st.name)}/backup`, { method: "POST" }).catch((e) => (toastError(e), null));
@@ -1720,6 +1739,7 @@ export async function page(el, params, { session, navigate }) {
     } catch (e) {
       return toastError(e);
     }
+    finished = true;
     toast(editing ? t("Saved {name}", { name: st.name }) : t("Inbox {name} created", { name: st.name }), "ok");
     navigate(`sources/${encodeURIComponent(st.name)}`);
     if (!editing) {
@@ -1745,6 +1765,7 @@ export async function page(el, params, { session, navigate }) {
     if (!ok) return;
     try {
       await api(`/api/sources/${encodeURIComponent(editing)}`, { method: "DELETE" });
+      finished = true;
       toast(t("{name} removed; its snapshots stay", { name: editing }), "ok");
       navigate("sources");
     } catch (e) {
@@ -1756,4 +1777,5 @@ export async function page(el, params, { session, navigate }) {
   draw();
   if (overSsh()) loadKey();
   if (editing && new URLSearchParams(location.hash.split("?")[1] ?? "").get("remove")) removeSource();
+  return () => window.removeEventListener("popstate", onPop);
 }

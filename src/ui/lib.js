@@ -403,7 +403,7 @@ export const toastError = (e) => (e instanceof ApiError && !e.status ? undefined
  * finished (a save that may fail). `left: true` puts it at the left of the footer (Send test). `cancel` names the
  * button that closes it (Close for a modal that only shows something).
  */
-export function modal({ title, body, actions = [{ label: t("OK"), kind: "primary", value: true }], onMount, cancel = t("Cancel") }) {
+export function modal({ title, body, actions = [{ label: t("OK"), kind: "primary", value: true }], onMount, cancel = t("Cancel"), dirty }) {
   return new Promise((resolve) => {
     const scrim = document.createElement("div");
     scrim.className = "scrim";
@@ -423,11 +423,24 @@ export function modal({ title, body, actions = [{ label: t("OK"), kind: "primary
       if (opener?.isConnected) opener.focus({ preventScroll: true });
       resolve(v);
     };
+    // Closing without saving (Escape, Cancel, ×, a click outside) asks first when the dialog says it has unsaved input.
+    let asking = false;
+    const dismiss = async () => {
+      if (asking) return;
+      if (dirty?.()) {
+        asking = true;
+        const leave = await confirmLeave();
+        asking = false;
+        if (!leave) return;
+      }
+      done(null);
+    };
     // Escape closes; Tab stays inside the dialog
     const onKey = (e) => {
       if (!scrim.isConnected) return;
+      if ([...document.querySelectorAll(".scrim")].at(-1) !== scrim) return; // a dialog on top of this one has the keys
       if (document.querySelector(".dd-panel, .dd-sheet")) return; // an open dropdown takes its own keys first
-      if (e.key === "Escape") return (e.stopPropagation(), done(null));
+      if (e.key === "Escape") return (e.stopPropagation(), dismiss());
       if (e.key !== "Tab") return;
       const f = [...scrim.querySelectorAll("button,a[href],input,select,textarea,[tabindex]:not([tabindex='-1'])")].filter((x) => !x.disabled && x.offsetParent !== null);
       if (!f.length) return;
@@ -437,14 +450,17 @@ export function modal({ title, body, actions = [{ label: t("OK"), kind: "primary
     };
     document.addEventListener("keydown", onKey, true);
     scrim.addEventListener("click", (e) => {
-      if (e.target === scrim) return done(null);
+      if (e.target === scrim) return dismiss();
       const b = e.target.closest("button[data-i],button[data-v]");
       if (!b) return;
-      if (b.dataset.v === "__cancel") return done(null);
+      if (b.dataset.v === "__cancel") return dismiss();
       const a = actions[Number(b.dataset.i)];
       if (a.onClick) a.onClick(scrim.querySelector(".modal"), done, b);
       else done(a.value);
     });
+    // for the router: whether leaving the page loses this dialog's input, and closing it without asking
+    scrim.isDirty = () => !!dirty?.();
+    scrim.forceClose = () => done(null);
     document.body.append(scrim);
     onMount?.(scrim.querySelector(".modal"));
     // first focus: what onMount chose, else the first field, else Cancel (never a danger button)
@@ -511,6 +527,24 @@ export function menu(anchor, items) {
 }
 
 // ── misc ──
+
+/**
+ * Unsaved work on the current page: a page sets leaveGuard.dirty to a function that says whether something entered
+ * would be lost; leaving the page (a link, Back, closing the tab) then asks first. The router clears it on each page.
+ */
+export const leaveGuard = { dirty: null };
+/** Unsaved input on the page or in an open dialog. */
+export const unsaved = () => !!leaveGuard.dirty?.() || [...document.querySelectorAll(".scrim")].some((s) => s.isDirty?.());
+
+/** "Leave without saving?": true to leave. */
+export function confirmLeave() {
+  return modal({
+    title: t("Leave without saving?"),
+    body: h`<p style="margin:0">${t("What you entered here is not saved yet and will be lost.")}</p>`,
+    actions: [{ label: t("Leave"), kind: "danger", value: true }],
+    cancel: t("Stay"),
+  }).then((v) => v === true);
+}
 
 /**
  * Copy to the clipboard. Over plain http:// there is no navigator.clipboard: a hidden field and execCommand do it then
