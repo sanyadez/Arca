@@ -501,6 +501,13 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
       await w(400);
       out.second = tests.at(-1)?.fingerprint;
       out.calls = tests.length;
+      // a fingerprint in the wrong form: said at the field, nothing sent
+      const fp = document.querySelector("#ec-fp");
+      fp.value = "AB:CD:EF";
+      fp.classList.remove("error");
+      document.querySelector("#ec-test").click();
+      await w(300);
+      out.short = { calls: tests.length, red: fp.classList.contains("error"), res: document.querySelector("#ec-res").textContent.includes("Check the fingerprint: 64 hex digits") };
       document.querySelector(".scrim [data-v=__cancel]").click();
       window.fetch = real;
       return out;
@@ -508,7 +515,7 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(r.res).toContain("The certificate has changed");
     expect(r.res).toContain(fpOld);
     expect(r.res).toContain(fpNew);
-    expect(r).toMatchObject({ fpRed: true, open: true, btn: "Replace the pinned fingerprint", calls: 2, second: fpNew });
+    expect(r).toMatchObject({ fpRed: true, open: true, btn: "Replace the pinned fingerprint", calls: 2, second: fpNew, short: { calls: 2, red: true, res: true } });
     expect(browser.errors).toEqual([]);
   }, 60_000);
 

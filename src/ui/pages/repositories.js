@@ -1,5 +1,5 @@
 // Repositories: storage state, check and prune (with a dry-run preview), history, adding a repository.
-import { adminTag, api, badge, bytes, can, copyText, cronText, duration, h, ht, icon, menu, modal, num, raw, rel, repoKind, runDuration, shortAt, t, tn, toast, toastError, when, loadFailed } from "../lib.js";
+import { adminTag, api, badFingerprint, badge, bytes, can, copyText, cronText, duration, h, ht, icon, menu, modal, num, raw, rel, repoKind, runDuration, shortAt, t, tn, toast, toastError, when, loadFailed } from "../lib.js";
 import { listOpenIn } from "../dropdown.js";
 import { checkMode, forgetUnreadable, PROBLEM, reasonText, short, who } from "../integrity.js";
 import { editConnection, passwordsDialog, unlockDialog } from "../repomaint.js";
@@ -756,6 +756,7 @@ export async function repoDialog() {
         const box = $("#dav-res");
         m.querySelectorAll(".dav-fields .input").forEach((x) => x.classList.remove("error"));
         $("#dav-pass-err").classList.add("hidden");
+        if (badFingerprint($("#dav-fp"), $("#dav-cert"), box)) return;
         box.innerHTML = h`<div class="notice">${icon("loader-circle", "spin")}<div>${t("Testing the connection…")}</div></div>`.s;
         let r;
         try {

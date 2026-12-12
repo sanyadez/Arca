@@ -41,6 +41,20 @@ export function repoKind(url = "") {
   return t("Local");
 }
 
+/**
+ * A WebDAV fingerprint typed in the wrong form: the field turns red, its section opens and the box says what is
+ * wanted, before anything is sent. True when it was wrong.
+ */
+export function badFingerprint(input, details, box) {
+  const v = input?.value.trim() ?? "";
+  if (!v || /^[0-9a-f]{64}$/i.test(v.replace(/[:\s]/g, ""))) return false;
+  input.classList.add("error");
+  if (details) details.open = true;
+  box.innerHTML = h`<div class="notice danger">${icon("circle-x")}<div><b style="font-weight:500">${t("Check the fingerprint: 64 hex digits")}</b><div class="small" style="margin-top:4px">${t("SHA-256, with or without colons, as openssl x509 -noout -fingerprint -sha256 -in cert.pem prints it.")}</div></div></div>`.s;
+  input.focus();
+  return true;
+}
+
 // ── languages ──
 //
 // The English text is the key: t("Sources") → "Джерела". Placeholders are {name}. Every key must be a string

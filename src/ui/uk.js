@@ -1172,6 +1172,8 @@ export const UK = {
   "Snapshot {id} to compare with is not in {repo}.": "Знімка {id} для порівняння немає в {repo}.",
   "Compared with {id}": "Порівняно з {id}",
   "Lines": "Рядки",
+  "Check the fingerprint: 64 hex digits": "Перевірте відбиток: 64 шістнадцяткові цифри",
+  "SHA-256, with or without colons, as openssl x509 -noout -fingerprint -sha256 -in cert.pem prints it.": "SHA-256, з двокрапками чи без, як його друкує openssl x509 -noout -fingerprint -sha256 -in cert.pem.",
   "Stop signing (remove the saved secret)": "Не підписувати (видалити збережений секрет)",
   "Telegram does not know this bot token: copy it from @BotFather again.": "Telegram не знає цього токена бота: скопіюйте його з @BotFather ще раз.",
   "Test failed: {error}": "Тест не вдався: {error}",

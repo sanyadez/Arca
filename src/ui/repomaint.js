@@ -1,5 +1,5 @@
 // Repository upkeep: a new address for the same storage, its passwords, and locks left by a process that died.
-import { api, copyText, exact, h, ht, icon, modal, raw, rel, t, tn, toast, toastError } from "./lib.js";
+import { api, badFingerprint, copyText, exact, h, ht, icon, modal, raw, rel, t, tn, toast, toastError } from "./lib.js";
 import { davResult, passphrase } from "./pages/repositories.js";
 
 const short = (id) => (id ?? "").slice(0, 12);
@@ -85,6 +85,8 @@ export async function editConnection(repo) {
         const btn = e.currentTarget;
         const b = body();
         const box = m.querySelector("#ec-res");
+        m.querySelector("#ec-fp")?.classList.remove("error");
+        if (badFingerprint(m.querySelector("#ec-fp"), m.querySelector(".dav-cert"), box)) return;
         btn.disabled = true;
         box.innerHTML = h`<div class="notice">${icon("loader-circle", "spin")}<div>${t("Testing the connection…")}</div></div>`.s;
         try {
