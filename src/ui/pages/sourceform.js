@@ -426,9 +426,13 @@ export async function page(el, params, { session, navigate }) {
       const r = await api("/api/commands/authorized-line", { method: "POST", body: { path: sourcePath(), source: editing ?? undefined, ...(isCmd() ? { command: spec() } : {}), hooks: hookBody() } });
       if (lineKey() !== k) return;
       Object.assign(st, { line: r, lineFor: k });
-      partialOrDraw();
-    } catch {
-      // the old static line stays
+      // On the Where step only the line's box changes: a whole redraw would take the focus from the field being typed in.
+      if (st.step === 0 && el.querySelector("#ssh-allow")) refreshSshAllow();
+      else partialOrDraw();
+    } catch (e) {
+      if (lineKey() !== k) return;
+      Object.assign(st, { lineError: e.message, lineErrorFor: k });
+      if (st.step === 0) refreshSshAllow();
     }
   }
   const partialOrDraw = () => (st.step === 0 ? draw() : partial());
@@ -776,7 +780,6 @@ export async function page(el, params, { session, navigate }) {
 
   function stepWhere() {
     const card = (ty, ic, title, sub) => h`<button type="button" class="card choice ${st.type === ty ? "on" : ""}" data-type="${ty}"><span class="choice-ic">${icon(ic)}</span><span style="flex:1;text-align:left"><b>${title}</b><span class="muted">${sub}</span></span><span class="radio"></span></button>`;
-    const line = st.line && st.lineFor === lineKey() ? st.line.line : key ? `restrict,from="${key.serverAddresses.join(",")}",command="/usr/local/bin/arca-src ${st.rpath || "/path"}" ${key.publicKey}` : "";
     return h`
       <div class="grid type-cards" style="margin-bottom:20px">
         ${card("local", "server", t("This server"), t("A folder on {host}, the machine Arca runs on.", { host: overview.server.host }))}
@@ -802,16 +805,13 @@ export async function page(el, params, { session, navigate }) {
         </div>
         ${st.type === "ssh" ? h`<div class="card pad stack">
           <h3 style="margin:0">${st.host ? t("Allow Arca on {host}", { host: st.host }) : t("Allow Arca on the machine")}</h3>
-          <p class="muted" style="margin:0">${ht("Add this line to {file} on the machine. It only lets Arca read the folders you choose.", { file: h`<span class="mono">~${st.user || "user"}/.ssh/authorized_keys</span>` })}</p>
           <label class="check"><input type="checkbox" id="f-forced" ${st.forced ? raw("checked") : ""} /> ${t("Use the read-only forced command (recommended)")}</label>
+          <div class="stack" id="ssh-allow" style="gap:12px">${sshAllowBox()}</div>
           ${st.forced
-            ? h`<div class="code" style="padding-right:130px">${key ? line : t("Loading the server key…")}${key ? h`<button class="btn secondary sm copy" id="copy-line">${icon("copy")}${t("Copy")}</button>` : ""}</div>
-              ${st.line && st.lineFor === lineKey() && st.line.allows.length > 1 ? allowList(st.line) : ""}
-              <p class="muted small" style="margin:0">${t("On the machine, install arca-src first: this downloads it from this server and checks it.")}</p>
+            ? h`<p class="muted small" style="margin:0">${t("On the machine, install arca-src first: this downloads it from this server and checks it.")}</p>
               ${key?.arcaSrc ? h`<div class="code wrap" style="padding-right:130px">${key.arcaSrc.install}<button class="btn secondary sm copy" data-copy="${key.arcaSrc.install}">${icon("copy")}${t("Copy")}</button></div>` : ""}
               <p class="muted small" style="margin:0"><a href="https://github.com/sanyadez/Arca/blob/main/docs/ssh-sources.md" target="_blank" rel="noopener">${t("Step-by-step guide")}</a></p>`
-            : h`<div class="code" style="padding-right:130px">${key ? key.publicKey : "…"}${key ? h`<button class="btn secondary sm copy" id="copy-line">${icon("copy")}${t("Copy")}</button>` : ""}</div>
-              <div class="notice warn">${icon("triangle-alert")}<div>${st.user ? t("Without the forced command, this key can run anything on the machine as {user}.", { user: st.user }) : t("Without the forced command, this key can run anything on the machine as that user.")}</div></div>`}
+            : h`<div class="notice warn">${icon("triangle-alert")}<div>${st.user ? t("Without the forced command, this key can run anything on the machine as {user}.", { user: st.user }) : t("Without the forced command, this key can run anything on the machine as that user.")}</div></div>`}
           <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">${testButton()}</div>
         </div>` : ""}
       </div>`}`;
@@ -899,6 +899,32 @@ export async function page(el, params, { session, navigate }) {
   }
 
   /** "It allows": folders and commands in mono, patterns in words, the source on the right. */
+  /**
+   * The authorized_keys line for a folder over SSH. Copy takes only the full line from the server (with what this host
+   * already allows other sources); until it is there the button is off and says why.
+   */
+  function sshAllowBox() {
+    const file = h`<span class="mono">~${st.user || "user"}/.ssh/authorized_keys</span>`;
+    if (!st.forced)
+      return h`<p class="muted" style="margin:0">${ht("Add this line to {file} on the machine.", { file })}</p>
+        <div class="code" style="padding-right:130px">${key ? key.publicKey : t("Loading the server key…")}<button class="btn secondary sm copy" ${key ? h`data-copy="${key.publicKey}"` : raw("disabled")}>${icon("copy")}${t("Copy")}</button></div>`;
+    const ready = !!st.host.trim() && st.rpath.trim().startsWith("/");
+    const l = ready && st.line && st.lineFor === lineKey() ? st.line : null;
+    const err = ready && !l && st.lineErrorFor === lineKey() ? st.lineError : null;
+    const others = l ? [...new Set(l.allows.filter((a) => a.source && a.source !== (editing || "new")).map((a) => a.source))] : [];
+    const text = l ? l.line : !ready ? t("Enter the host and an absolute path first: the line names the folders it allows.") : err ? t("Could not build the line: {error}", { error: err }) : t("Loading…");
+    return h`<p class="muted" style="margin:0">${others.length
+        ? ht("{file} on the machine already has an arca-src line for this key ({sources}). Replace that line with this one: sshd uses only the first line of a key, and this one keeps what they need.", { file, sources: others.join(", ") })
+        : ht("Add this line to {file} on the machine. It only lets Arca read the folders you choose.", { file })}</p>
+      <div class="code" style="padding-right:130px">${text}<button class="btn secondary sm copy" ${l ? h`data-copy="${l.line}"` : h`disabled title="${t("Copy is available once the full line is ready")}"`}>${icon("copy")}${t("Copy")}</button></div>
+      ${!l && ready && !err ? h`<span class="hint">${t("Copy is available once the full line is ready")}</span>` : ""}
+      ${l && l.allows.length > 1 ? allowList(l) : ""}`;
+  }
+  const refreshSshAllow = () => {
+    const box = el.querySelector("#ssh-allow");
+    if (box) box.innerHTML = sshAllowBox().s;
+  };
+
   function allowList(l) {
     const what = (a) =>
       a.kind === "dir" ? h`${icon("folder")}<span class="mono">${a.value}</span>`
@@ -1485,6 +1511,10 @@ export async function page(el, params, { session, navigate }) {
       const n = $("#f-name");
       if (n && !st.nameTouched) n.value = st.name;
       refreshChrome();
+      if (st.type === "ssh" && st.step === 0) {
+        refreshSshAllow();
+        afterDraw(); // asks for the line of what is typed now
+      }
     });
     input("#f-path", (v) => (st.path = v));
     input("#f-host", (v) => (st.host = v));
@@ -1514,7 +1544,6 @@ export async function page(el, params, { session, navigate }) {
       st.forced = e.target.checked;
       draw();
     });
-    $("#copy-line")?.addEventListener("click", () => copyText(st.forced ? (st.line && st.lineFor === lineKey() ? st.line.line : `restrict,from="${key.serverAddresses.join(",")}",command="/usr/local/bin/arca-src ${st.rpath}" ${key.publicKey}`) : key.publicKey));
     $("#test")?.addEventListener("click", runTest);
     // What
     el.querySelectorAll("[data-open-dir]").forEach((b) => (b.onclick = () => {

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { validateConfig } from "../src/server/config";
 import { Service } from "../src/server/service";
 import { RunsDb } from "../src/server/db";
+import { ConfigStore } from "../src/server/configstore";
 import { hashToken, makeHandler } from "../src/server/http";
 import { LocalBackend } from "../src/backends/local";
 import { Repository } from "../src/core/repo";
@@ -112,8 +113,7 @@ beforeAll(async () => {
   await makeTree(join(root, "src"));
   await Repository.init(new LocalBackend(join(root, "repo")), "pw", { kdf: FAST_KDF, chunker: SMALL_CHUNKER });
   await writeFile(join(root, "pass"), "pw\n");
-  const cfg = validateConfig(
-    {
+  const raw = {
       dataDir: join(root, "data"),
       tokens: [{ name: "admin", sha256: hashToken(ADMIN), scopes: ["admin"] }],
       repos: { main: { url: join(root, "repo"), passwordFile: join(root, "pass") } },
@@ -131,10 +131,11 @@ beforeAll(async () => {
           hooks: { before: { command: "echo stopping app" }, after: { command: "echo 'Bind for 0.0.0.0:3000 failed: port is already allocated' >&2; exit 1" } },
         },
       },
-    },
-    root,
-  );
-  svc = new Service(cfg, () => {}, new RunsDb(":memory:"));
+    };
+  // a config file, as on a real server: pages that change the config (SSH lines, keys) need it
+  await writeFile(join(root, "config.json"), JSON.stringify(raw));
+  const cfg = validateConfig(raw, root);
+  svc = new Service(cfg, () => {}, new RunsDb(":memory:"), new ConfigStore(join(root, "config.json")));
   await svc.runBackup("documents-with-a-rather-long-name", "manual").done;
   await svc.runBackup("broken", "manual").done.catch(() => {});
   const dump = await svc.runBackup("app-dump", "manual").done;
@@ -432,6 +433,41 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(await browser.eval(`!!document.querySelector(".scrim .modal")`)).toBe(true);
     await browser.eval(`document.querySelector(".scrim [data-v=__cancel]")?.click()`);
     expect(browser.errors).toEqual([]);
+  }, 60_000);
+
+  test("the authorized_keys line: Copy only takes the full line from the server; a known host says replace", async () => {
+    const saved = svc.cfg.sources;
+    svc.applyConfig({ ...svc.cfg, sources: { ...saved, "www-ssh": { path: "ssh://arca-src@files.example.lan/var/www", repo: "main", ssh: { forced: true } } } });
+    try {
+      await browser.viewport(1280, 900);
+      await browser.go("sources/new");
+      const r = await browser.eval(`(async () => {
+        const w = (ms) => new Promise((r) => setTimeout(r, ms));
+        const q = (s) => document.querySelector(s);
+        q("[data-type=ssh]").click();
+        await w(300);
+        const type = (id, v) => { const i = q(id); i.focus(); i.value = v; i.dispatchEvent(new Event("input", { bubbles: true })); };
+        const box = () => ({ text: q("#ssh-allow .code").textContent, copy: q("#ssh-allow .copy").disabled, data: q("#ssh-allow .copy").dataset.copy ?? null, p: q("#ssh-allow p").textContent });
+        const empty = box();
+        const known = q("#f-known-host")?.value ?? null; // the host www-ssh uses is offered first
+        if (!known) type("#f-host", "files.example.lan");
+        type("#f-rpath", "/srv/data");
+        const typing = box();
+        const focused = document.activeElement?.id;
+        await w(1200);
+        return { known, empty, typing, focused, after: box(), stillFocused: document.activeElement?.id };
+      })()`);
+      expect(r.empty.copy).toBe(true);
+      expect(r.typing.copy).toBe(true); // no half line while it loads
+      expect(r.after.copy).toBe(false);
+      expect(r.after.data).toContain("/srv/data");
+      expect(r.after.data).toContain("/var/www"); // what this host already allows another source
+      expect(r.after.p).toContain("Replace that line");
+      expect(r.stillFocused).toBe("f-rpath");
+      expect(browser.errors).toEqual([]);
+    } finally {
+      svc.applyConfig({ ...svc.cfg, sources: saved });
+    }
   }, 60_000);
 
   test("a run whose After command failed offers to run it again", async () => {
