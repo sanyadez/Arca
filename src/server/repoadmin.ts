@@ -9,7 +9,7 @@ import { parseS3Url } from "../backends/s3";
 import { NotFoundError } from "../backends/types";
 import { listLocks, removeLock } from "../core/lock";
 import { Repository } from "../core/repo";
-import { davFailure, davFiles, s3FromBody, save, store, webdavFromBody } from "./admin";
+import { davFailure, davFiles, kitUrl, s3FromBody, save, store, webdavFromBody } from "./admin";
 import { isWebdavUrl, parseWebdavUrl } from "../backends/webdav";
 import { repoBackend, repoPassword, type RepoConf } from "./config";
 import { HttpError, type Service } from "./service";
@@ -150,6 +150,14 @@ export async function testConnection(svc: Service, name: string, b: any) {
   }
 }
 
+/**
+ * Does a printed recovery kit still describe this repository? Its address (with a pinned fingerprint, S3 region and
+ * addressing) and whether a CA file must be kept with it; a newly given CA is a different file to keep.
+ */
+export function kitDiffers(before: Parameters<typeof kitUrl>[0] & { webdav?: { caFile?: string } }, after: typeof before, newCa: boolean) {
+  return kitUrl(before) !== kitUrl(after) || !!before.webdav?.caFile !== !!after.webdav?.caFile || (!!after.webdav?.caFile && newCa);
+}
+
 /** Save a new address (and keys) for the same repository. Snapshots, schedules and sources stay as they are. */
 export async function updateConnection(svc: Service, name: string, b: any) {
   const r = conf(svc, name);
@@ -162,6 +170,7 @@ export async function updateConnection(svc: Service, name: string, b: any) {
   const t = await target(svc, name, b);
   await t.backend.close().catch(() => {});
   const oldFiles = [r.s3?.keysFile, r.webdav?.keysFile, r.webdav?.caFile].filter(Boolean) as string[];
+  const before = structuredClone(r);
   // New keys go to new files, so a failed save leaves the old ones in place.
   const keysFile = t.s3 ? await store(svc).writeSecret(`${name}.s3-${Date.now().toString(36)}.json`, JSON.stringify(t.s3.keys)) : undefined;
   const dav = t.dav ? await davFiles(svc, name, t.dav) : undefined;
@@ -182,13 +191,15 @@ export async function updateConnection(svc: Service, name: string, b: any) {
   for (const f of oldFiles) if (!newFiles.includes(f)) await rm(f, { force: true }).catch(() => {});
   svc.db.setValue(`repo-id:${name}`, test.id);
   await svc.computeRepoStats(name).catch(() => {});
-  // The address is part of the recovery kit: a sheet printed before shows the old one, so it is no longer "saved".
+  // The address (with a pinned fingerprint) and a pinned CA are in the recovery kit: a sheet printed before shows the
+  // old ones, so it is no longer "saved".
+  const kitChanged = kitDiffers(before, conf(svc, name), typeof b?.ca === "string" && !!b.ca.trim());
   const kit = svc.db.getValue<{ saved: Record<string, boolean>; testedAt: string | null }>("recovery-state");
-  if (kit?.saved[name] && t.url !== r.url) {
+  if (kit?.saved[name] && kitChanged) {
     kit.saved[name] = false;
     svc.db.setValue("recovery-state", kit);
   }
-  return { name, url: t.url, id: test.id, kitChanged: t.url !== r.url };
+  return { name, url: t.url, id: test.id, kitChanged };
 }
 
 // ── passwords ──

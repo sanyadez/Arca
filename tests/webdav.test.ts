@@ -309,6 +309,18 @@ describe("WebDAV over TLS with the server's own certificate", () => {
       expect(await refused({ ...body, password: "", fingerprint: "" })).toEqual([400, expect.stringContaining("pinned certificate is removed")]);
       expect(await refused({ ...body, password: "" })).toBeNull();
       expect(await refused({ ...body, fingerprint: "" })).toBeNull(); // a typed password: the user chose this
+      // The kit prints the fingerprint in the address: a new pin is no longer "saved"; the same pin written another way is
+      admin.setRecoveryState(svc, { saved: { nas: true } });
+      const same = await repoadmin.updateConnection(svc, "nas", { ...body, fingerprint: c.fp.replace(/:/g, "").toLowerCase() });
+      expect(same.kitChanged).toBe(false);
+      expect(admin.setRecoveryState(svc, {}).saved.nas).toBe(true);
+      // a renewed certificate: the new fingerprint is what the kit must print (as is a CA instead of a fingerprint)
+      const url = "webdav://nas.lan/arca";
+      expect(repoadmin.kitDiffers({ url, webdav: { fingerprint: "AB:CD" } }, { url, webdav: { fingerprint: "EF:01" } }, false)).toBe(true);
+      expect(repoadmin.kitDiffers({ url, webdav: { fingerprint: "AB:CD" } }, { url, webdav: { fingerprint: "ab:cd" } }, false)).toBe(false);
+      expect(repoadmin.kitDiffers({ url, webdav: { fingerprint: "AB:CD" } }, { url, webdav: { caFile: "/x/ca.pem" } }, true)).toBe(true);
+      expect(repoadmin.kitDiffers({ url, webdav: { caFile: "/x/ca.pem" } }, { url, webdav: { caFile: "/x/ca2.pem" } }, true)).toBe(true);
+      expect(repoadmin.kitDiffers({ url, webdav: { caFile: "/x/ca.pem" } }, { url, webdav: { caFile: "/x/ca.pem" } }, false)).toBe(false);
     } finally {
       await svc.stop();
       d.server.stop(true);

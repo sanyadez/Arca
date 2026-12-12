@@ -808,17 +808,22 @@ export async function recoveryInfo(svc: Service) {
     } catch {
       // unreachable now; the address is what matters for the kit
     }
-    // For S3 the address carries region and addressing, so arca-restore needs only the keys besides it.
-    const q = new URLSearchParams();
-    if (r.s3?.region) q.set("region", r.s3.region);
-    if (r.s3?.pathStyle) q.set("path-style", "1");
-    // For WebDAV the pinned fingerprint travels in the address; a pinned CA file has to be copied.
-    if (r.webdav?.fingerprint) q.set("fingerprint", r.webdav.fingerprint.replace(/:/g, "").toLowerCase());
-    const url = (r.s3 || r.webdav) && q.size ? `${r.url}?${q}` : r.url;
+    const url = kitUrl(r);
     repos.push({ name, url, id: id?.slice(0, 8) ?? null, ...(r.s3 ? { s3: true } : {}), ...(r.webdav ? { webdav: { ca: !!r.webdav.caFile } } : {}) });
   }
   const state = svc.db.getValue<{ saved: Record<string, boolean>; testedAt: string | null }>("recovery-state") ?? { saved: {}, testedAt: null };
   return { version: VERSION, repos, state, restoreBinary: await restoreBinary() };
+}
+
+/** The address as the recovery kit prints it: what arca-restore needs besides the keys and password. */
+export function kitUrl(r: { url: string; s3?: { region?: string; pathStyle?: boolean }; webdav?: { fingerprint?: string } }) {
+  // For S3 the address carries region and addressing, so arca-restore needs only the keys besides it.
+  const q = new URLSearchParams();
+  if (r.s3?.region) q.set("region", r.s3.region);
+  if (r.s3?.pathStyle) q.set("path-style", "1");
+  // For WebDAV the pinned fingerprint travels in the address; a pinned CA file has to be copied.
+  if (r.webdav?.fingerprint) q.set("fingerprint", r.webdav.fingerprint.replace(/:/g, "").toLowerCase());
+  return (r.s3 || r.webdav) && q.size ? `${r.url}?${q}` : r.url;
 }
 
 export function setRecoveryState(svc: Service, b: any) {

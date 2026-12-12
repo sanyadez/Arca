@@ -1061,6 +1061,43 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(browser.errors).toEqual([]);
   }, 60_000);
 
+  test("Edit connection: a new fingerprint alone says to print the recovery sheet again", async () => {
+    await browser.viewport(1440, 900);
+    await browser.go("repositories");
+    const fpOld = "CD:".repeat(31) + "CD";
+    const fpNew = "AB:".repeat(31) + "AB";
+    const r = await browser.eval(`(async () => {
+      const w = (ms) => new Promise((r) => setTimeout(r, ms));
+      const real = window.fetch;
+      const puts = [];
+      window.fetch = async (u, o) => {
+        const path = String(u);
+        if (path.endsWith("/api/repos/nas/connection") && (!o || !o.method || o.method === "GET")) return Response.json({ type: "webdav", url: "webdav://nas.lan/arca", address: "https://nas.lan/arca", username: "arca", passwordSet: true, fingerprint: ${JSON.stringify(fpOld)}, caSet: false });
+        if (path.endsWith("/api/repos/nas/connection/test")) return Response.json({ reachable: true, same: true, url: "webdav://nas.lan/arca", id: "abcdef0123456789" });
+        if (path.endsWith("/api/repos/nas/connection") && o.method === "PUT") {
+          puts.push(JSON.parse(o.body));
+          return Response.json({ name: "nas", url: "webdav://nas.lan/arca", id: "abcdef0123456789", kitChanged: true });
+        }
+        return real(u, o);
+      };
+      const { editConnection } = await import("/assets/repomaint.js");
+      editConnection({ name: "nas" });
+      await w(300);
+      const fp = document.querySelector("#ec-fp");
+      fp.value = ${JSON.stringify(fpNew)};
+      fp.dispatchEvent(new Event("input", { bubbles: true }));
+      document.querySelector("#ec-test").click();
+      await w(400);
+      document.querySelector(".scrim .m-foot .btn.primary").click();
+      await w(500);
+      window.fetch = real;
+      return { sent: puts[0]?.fingerprint, toast: [...document.querySelectorAll(".toast")].map((x) => x.textContent).join(" ") };
+    })()`);
+    expect(r.sent).toBe(fpNew);
+    expect(r.toast).toContain("Print the recovery sheet again");
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
+
   test("a wrong or empty time keeps Next and Save off", async () => {
     await browser.viewport(1440, 900);
     await browser.go("sources/documents-with-a-rather-long-name/edit");
