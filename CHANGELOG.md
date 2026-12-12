@@ -15,7 +15,9 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 - [docs/s3.md](docs/s3.md): a versioned bucket, a key for Arca without `DeleteObjectVersion` and without rights to
   change the bucket (policy for AWS and MinIO), a lifecycle rule for old versions, object lock; what this protects
   against and what not; recovery after a malicious deletion (rewind the prefix to the moment before it, then
-  `check --read-data`), tried on MinIO.
+  `check --read-data`), tried on MinIO. Object lock is tried on MinIO only: on AWS, writes may need a
+  `Content-MD5` header that Arca's S3 client does not send, so press Test connection after turning it on.
+- Versioning suspended without object lock is a yellow warning on the card too: new backups are not protected.
 
 ### Web UI fixes after the beta.6 review
 
