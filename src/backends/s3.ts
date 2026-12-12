@@ -81,6 +81,9 @@ export function keepsDeleted(p: BucketProtection | null | undefined) {
 
 const tag = (xml: string, name: string) => new RegExp(`<${name}>([^<]*)</${name}>`).exec(xml)?.[1]?.trim() ?? null;
 
+/** A path segment as Signature V4 wants it: everything but A–Z a–z 0–9 - _ . ~ percent-encoded. */
+const awsEncode = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
 const RETRYABLE = /SlowDown|InternalError|ServiceUnavailable|RequestTimeout|ECONNRESET|ETIMEDOUT|ECONNREFUSED|socket|network/i;
 
 export class S3Backend implements Backend {
@@ -124,7 +127,37 @@ export class S3Backend implements Backend {
 
   async put(path: string, data: Uint8Array) {
     const key = this.key(path);
-    await this.retry(`put ${path}`, () => this.client.write(key, data, { type: "application/octet-stream" }));
+    await this.retry(`put ${path}`, async () => {
+      if (await this.needsChecksum()) return this.putWithChecksum(key, data);
+      try {
+        await this.client.write(key, data, { type: "application/octet-stream" });
+      } catch (e) {
+        // Object lock that the key may not see, or turned on since: the refusal names the header.
+        if (!/Content-MD5|x-amz-checksum/i.test(String((e as Error)?.message))) throw e;
+        this.checksum = Promise.resolve(true);
+        await this.putWithChecksum(key, data);
+      }
+    });
+  }
+
+  /** Object lock is on: S3 then wants a checksum header with every PUT, which Bun's client does not send. Asked once. */
+  private checksum: Promise<boolean> | undefined;
+  private needsChecksum() {
+    return (this.checksum ??= this.objectLock().then((l) => typeof l === "object"));
+  }
+
+  private async putWithChecksum(key: string, data: Uint8Array) {
+    const body = new Uint8Array(data); // also when `data` is a view into a larger buffer
+    const res = await this.signed("PUT", key, {
+      headers: { "content-md5": createHash("md5").update(body).digest("base64"), "content-type": "application/octet-stream" },
+      body,
+      timeoutMs: 15 * 60_000,
+    }).catch((e) => {
+      throw Object.assign(new Error(`network: ${e?.message ?? e}`), { code: errCode(e) });
+    });
+    const text = await res.text();
+    if (res.status === 200) return;
+    throw Object.assign(new Error(tag(text, "Message") ?? `HTTP ${res.status}`), { code: tag(text, "Code") ?? (res.status >= 500 ? "ServiceUnavailable" : `HTTP${res.status}`) });
   }
 
   async get(path: string, range?: { offset: number; length: number }) {
@@ -177,7 +210,13 @@ export class S3Backend implements Backend {
       },
       () => "unknown" as const,
     );
-    const lock = await this.bucketGet("object-lock").then(
+    const lock = await this.objectLock();
+    if (lock !== "unknown") this.checksum = Promise.resolve(typeof lock === "object");
+    return { versioning, lock };
+  }
+
+  private objectLock(): Promise<BucketProtection["lock"]> {
+    return this.bucketGet("object-lock").then(
       (r): BucketProtection["lock"] => {
         // No configuration: S3 answers 404 ObjectLockConfigurationNotFoundError (MinIO too)
         if (r.status === 404 && /ObjectLockConfigurationNotFound/i.test(r.body)) return "off";
@@ -189,34 +228,40 @@ export class S3Backend implements Backend {
       },
       () => "unknown" as const,
     );
-    return { versioning, lock };
   }
 
-  /** GET /<bucket>?<sub> signed with AWS Signature V4. */
   private async bucketGet(sub: string): Promise<{ status: number; body: string }> {
+    const res = await this.signed("GET", "", { query: sub, timeoutMs: 15_000 });
+    return { status: res.status, body: await res.text() };
+  }
+
+  /** A request signed with AWS Signature V4, for what Bun's client cannot send. `key` "": the bucket itself. */
+  private async signed(method: string, key: string, r: { query?: string; headers?: Record<string, string>; body?: Uint8Array<ArrayBuffer>; timeoutMs: number }): Promise<Response> {
     const o = this.o;
     const ep = new URL(o.endpoint);
     const host = o.pathStyle ? ep.host : `${o.bucket}.${ep.host}`;
-    const path = o.pathStyle ? `/${encodeURIComponent(o.bucket)}` : "/";
+    const path = `/${[...(o.pathStyle ? [o.bucket] : []), ...(key ? key.split("/") : [])].map(awsEncode).join("/")}`;
+    const query = r.query ? `${r.query}=` : "";
     const region = o.region || "us-east-1";
     const now = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
     const day = now.slice(0, 8);
-    const empty = createHash("sha256").update("").digest("hex");
-    const canonical = ["GET", path, `${sub}=`, `host:${host}`, `x-amz-content-sha256:${empty}`, `x-amz-date:${now}`, "", "host;x-amz-content-sha256;x-amz-date", empty].join("\n");
+    const payload = createHash("sha256").update(r.body ?? "").digest("hex");
+    const signed: Record<string, string> = { ...r.headers, host, "x-amz-content-sha256": payload, "x-amz-date": now };
+    const names = Object.keys(signed).sort();
+    const canonical = [method, path, query, ...names.map((n) => `${n}:${signed[n]}`), "", names.join(";"), payload].join("\n");
     const scope = `${day}/${region}/s3/aws4_request`;
     const toSign = ["AWS4-HMAC-SHA256", now, scope, createHash("sha256").update(canonical).digest("hex")].join("\n");
     const hmac = (k: string | Buffer, v: string) => createHmac("sha256", k).update(v).digest();
-    const key = hmac(hmac(hmac(hmac(`AWS4${o.secretAccessKey}`, day), region), "s3"), "aws4_request");
-    const sig = createHmac("sha256", key).update(toSign).digest("hex");
-    const res = await fetch(`${ep.protocol}//${host}${path}?${sub}=`, {
-      headers: {
-        "x-amz-date": now,
-        "x-amz-content-sha256": empty,
-        authorization: `AWS4-HMAC-SHA256 Credential=${o.accessKeyId}/${scope}, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=${sig}`,
-      },
-      signal: AbortSignal.timeout(15_000),
+    const sigKey = hmac(hmac(hmac(hmac(`AWS4${o.secretAccessKey}`, day), region), "s3"), "aws4_request");
+    const sig = createHmac("sha256", sigKey).update(toSign).digest("hex");
+    const { host: _host, ...headers } = signed;
+    return fetch(`${ep.protocol}//${host}${path}${query ? `?${query}` : ""}`, {
+      method,
+      headers: { ...headers, authorization: `AWS4-HMAC-SHA256 Credential=${o.accessKeyId}/${scope}, SignedHeaders=${names.join(";")}, Signature=${sig}` },
+      ...(r.body ? { body: r.body } : {}),
+      redirect: "manual",
+      signal: AbortSignal.timeout(r.timeoutMs),
     });
-    return { status: res.status, body: await res.text() };
   }
 
   async close() {}

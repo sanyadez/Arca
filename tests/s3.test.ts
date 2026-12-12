@@ -15,9 +15,10 @@ import { FAST_KDF, SMALL_CHUNKER, cleanup, makeTree, tmp } from "./helpers";
 afterAll(cleanup);
 
 /** In-memory S3: objects by "bucket/key"; a wrong secret answers SignatureDoesNotMatch like real S3. */
-function fakeS3(o: { page?: number; versioning?: "Enabled" | "Suspended"; lock?: string; denySettings?: boolean } = {}) {
+function fakeS3(o: { page?: number; versioning?: "Enabled" | "Suspended"; lock?: string; denySettings?: boolean; wantMd5?: boolean } = {}) {
   const objects = new Map<string, Uint8Array>();
   const calls: string[] = [];
+  const withMd5: string[] = [];
   const xml = (status: number, body: string) => new Response(`<?xml version="1.0" encoding="UTF-8"?>${body}`, { status, headers: { "Content-Type": "application/xml" } });
   const error = (status: number, code: string) => xml(status, `<Error><Code>${code}</Code><Message>${code}</Message></Error>`);
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
@@ -41,7 +42,16 @@ function fakeS3(o: { page?: number; versioning?: "Enabled" | "Suspended"; lock?:
         return o.lock ? xml(200, `<ObjectLockConfiguration>${o.lock}</ObjectLockConfiguration>`) : error(404, "ObjectLockConfigurationNotFoundError");
       }
       if (req.method === "PUT") {
-        objects.set(id, new Uint8Array(await req.arrayBuffer()));
+        const body = new Uint8Array(await req.arrayBuffer());
+        // What AWS answers for a bucket with object lock.
+        const md5 = req.headers.get("content-md5");
+        if (o.wantMd5 && !md5) return xml(400, "<Error><Code>InvalidRequest</Code><Message>Content-MD5 OR x-amz-checksum- HTTP header is required for Put Object requests with Object Lock parameters</Message></Error>");
+        if (md5) {
+          if (md5 !== new Bun.CryptoHasher("md5").update(body).digest("base64")) return error(400, "BadDigest");
+          if (!/SignedHeaders=content-md5;content-type;host;x-amz-content-sha256;x-amz-date,/.test(req.headers.get("authorization") ?? "") || req.headers.get("x-amz-content-sha256") !== new Bun.CryptoHasher("sha256").update(body).digest("hex")) return error(403, "SignatureDoesNotMatch");
+          withMd5.push(key);
+        }
+        objects.set(id, body);
         return new Response(null, { status: 200, headers: { ETag: '"x"' } });
       }
       if (req.method === "DELETE") {
@@ -79,7 +89,7 @@ function fakeS3(o: { page?: number; versioning?: "Enabled" | "Suspended"; lock?:
   const endpoint = `http://127.0.0.1:${server.port}`;
   const backend = (prefix = "vault", accessKeyId = "test-key") =>
     new S3Backend({ endpoint, bucket: "bkt", prefix, pathStyle: true, region: "us-east-1", accessKeyId, secretAccessKey: "test-secret" });
-  return { server, endpoint, objects, calls, backend };
+  return { server, endpoint, objects, calls, withMd5, backend };
 }
 
 /** Init, two backups, restore with verify, full check, forget the first snapshot and prune. */
@@ -178,6 +188,31 @@ describe("S3 backend on a fake server", () => {
       expect([...s3.objects.keys()].some((k) => k.startsWith("bkt/vault/data/"))).toBe(true);
     } finally {
       s3.server.stop(true);
+    }
+  });
+
+  test("object lock: every PUT carries Content-MD5, also when the key may not see the setting; other buckets go on as before", async () => {
+    const lock = "<ObjectLockEnabled>Enabled</ObjectLockEnabled>";
+    for (const o of [{ lock }, { denySettings: true }]) {
+      const f = fakeS3({ ...o, wantMd5: true });
+      try {
+        await repositoryLife(f.backend("a vault (1)/+x"));
+        expect(f.withMd5.length).toBe(f.calls.filter((c) => c.startsWith("PUT ")).length - ("lock" in o ? 0 : 1)); // the refused one
+        expect(f.calls.filter((c) => c.startsWith("?object-lock") || c === "GET ?object-lock=").length).toBe(1);
+        expect([...f.objects.keys()].every((k) => k.startsWith("bkt/a vault (1)/+x/"))).toBe(true);
+        // A view into a larger buffer is sent as its own bytes.
+        await f.backend().put("locks/v", new Uint8Array([9, 1, 2, 3, 9]).subarray(1, 4));
+        expect([...f.objects.get("bkt/vault/locks/v")!]).toEqual([1, 2, 3]);
+      } finally {
+        f.server.stop(true);
+      }
+    }
+    const plain = fakeS3();
+    try {
+      await plain.backend().put("locks/v", new Uint8Array([1]));
+      expect(plain.withMd5).toEqual([]);
+    } finally {
+      plain.server.stop(true);
     }
   });
 

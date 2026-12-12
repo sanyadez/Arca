@@ -42,6 +42,8 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ### S3: protection from deletion
 
+- Buckets with object lock: objects are written with `Content-MD5`, which AWS asks for there. Checked on a test server
+  and MinIO, not on AWS itself.
 - Test connection (Add repository, Edit connection) and the repository card show whether the bucket has versioning and
   object lock (mode and default retention). A key that may not read these settings shows "unknown", not an error.
   With neither, the card says the key Arca holds can delete every backup.
