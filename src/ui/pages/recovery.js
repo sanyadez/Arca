@@ -62,7 +62,7 @@ export async function page(el, _params, { session }) {
             <div class="small" style="margin-top:12px"><b>${t("To restore")}</b><ol style="margin:4px 0 0;padding-left:18px"><li>${t("Get arca-restore on any Linux machine (github.com/sanyadez/Arca/releases).")}</li><li>${t("Run the command above for each repository.")}</li><li>${t("Enter the password, then: {cmd}.", { cmd: `arca-restore restore latest --target <${t("folder")}>` })}</li></ol></div>
           </div>
           <button class="btn primary lg" id="print" style="margin-top:16px">${icon("printer")}${t("Print")}</button>
-          <p class="muted small" style="text-align:center;margin:10px 0 0">${t("Print it again whenever you add a repository.")}</p>
+          <p class="muted small" style="text-align:center;margin:10px 0 0">${t("Print it again whenever you add a repository or change its address.")}</p>
         </div>
       </div>`.s;
     el.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = () => copyText(b.dataset.copy)));

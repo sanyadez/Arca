@@ -433,8 +433,12 @@ describe("admin API: WebDAV connection test, a new repository, a new address, th
         other.stop(true);
       }
       // The same storage under another name, with the password typed again.
+      admin.setRecoveryState(svc, { saved: { cloud: true } });
       const moved = await repoadmin.updateConnection(svc, "cloud", { type: "webdav", address: address.replace("127.0.0.1", "localhost"), username: "arca", password: "dav-secret" });
       expect(moved.url).toContain("localhost");
+      // the printed sheet shows the old address: no longer counted as saved
+      expect(moved.kitChanged).toBe(true);
+      expect(admin.setRecoveryState(svc, {}).saved.cloud).toBe(false);
       const now = JSON.parse(await Bun.file(cfgPath).text()).repos.cloud;
       expect(now.webdav.keysFile).not.toBe(saved.webdav.keysFile);
       expect(await Bun.file(saved.webdav.keysFile).exists()).toBe(false);

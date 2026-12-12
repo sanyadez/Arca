@@ -177,7 +177,13 @@ export async function updateConnection(svc: Service, name: string, b: any) {
   for (const f of oldFiles) if (!newFiles.includes(f)) await rm(f, { force: true }).catch(() => {});
   svc.db.setValue(`repo-id:${name}`, test.id);
   await svc.computeRepoStats(name).catch(() => {});
-  return { name, url: t.url, id: test.id };
+  // The address is part of the recovery kit: a sheet printed before shows the old one, so it is no longer "saved".
+  const kit = svc.db.getValue<{ saved: Record<string, boolean>; testedAt: string | null }>("recovery-state");
+  if (kit?.saved[name] && t.url !== r.url) {
+    kit.saved[name] = false;
+    svc.db.setValue("recovery-state", kit);
+  }
+  return { name, url: t.url, id: test.id, kitChanged: t.url !== r.url };
 }
 
 // ── passwords ──

@@ -132,7 +132,7 @@ export async function editConnection(repo) {
     try {
       const b = body();
       const r = await api(`/api/repos/${encodeURIComponent(repo.name)}/connection`, { method: "PUT", body: unsure?.body === JSON.stringify(b) ? { ...b, confirmId: unsure.id } : b });
-      toast(t("{name} now connects to {url}", { name: repo.name, url: r.url }), "ok");
+      toast(r.kitChanged ? t("{name} now connects to {url}. Print the recovery sheet again: the address in it changed.", { name: repo.name, url: r.url }) : t("{name} now connects to {url}", { name: repo.name, url: r.url }), "ok");
       done(true);
     } catch (e) {
       btn.disabled = false;
