@@ -594,7 +594,9 @@ export async function repoDialog() {
       <div class="notice warn" id="warn">${icon("triangle-alert")}<div>${t("Arca cannot recover a lost password. Without it the data in this repository cannot be read by anyone.")}</div></div>
       <label class="check" id="saved-row"><input type="checkbox" id="saved" /> ${t("I saved the password somewhere away from this server")}</label>
       <div class="err-text hidden" id="err"></div>`,
-    actions: [{ label: t("Create repository"), kind: "primary", icon: "plus", value: "go" }],
+    // The request runs with the dialog open: a refusal (a wrong password, a name in use) shows in it, next to its field,
+    // and nothing typed is lost.
+    actions: [{ label: t("Create repository"), kind: "primary", icon: "plus", onClick: (m, done, btn) => submit(m, done, btn) }],
     onMount: (m) => {
       mEl = m;
       m.classList.add("tall");
@@ -782,23 +784,38 @@ export async function repoDialog() {
       $("#r-name").focus();
     },
   });
-  if (v !== "go") return null;
-  const $ = (s) => mEl.querySelector(s);
-  const create = mEl.dataset.mode === "create";
-  const s3 = mEl.dataset.type === "s3";
-  const dav = mEl.dataset.type === "webdav";
-  try {
-    const base = { name: $("#r-name").value.trim(), password: create ? pass : $("#r-pass").value, create };
-    let body = { ...base, url: $("#r-url").value.trim() };
-    if (s3) body = { ...base, ...mEl.s3Body() };
-    if (dav) {
-      const { username, password, ...d } = mEl.davBody();
-      body = { ...base, ...d, davUsername: username, davPassword: password };
+  return v ?? null;
+
+  async function submit(m, done, btn) {
+    const $ = (q) => m.querySelector(q);
+    const create = m.dataset.mode === "create";
+    const s3 = m.dataset.type === "s3";
+    const dav = m.dataset.type === "webdav";
+    const err = $("#err");
+    for (const f of ["#r-name", "#r-pass"]) $(f)?.classList.remove("error");
+    err.classList.add("hidden");
+    btn.disabled = true;
+    try {
+      const base = { name: $("#r-name").value.trim(), password: create ? pass : $("#r-pass").value, create };
+      let body = { ...base, url: $("#r-url").value.trim() };
+      if (s3) body = { ...base, ...m.s3Body() };
+      if (dav) {
+        const { username, password, ...d } = m.davBody();
+        body = { ...base, ...d, davUsername: username, davPassword: password };
+      }
+      done(await api("/api/repos", { method: "POST", body }));
+    } catch (e) {
+      const field = /already (exists|used)|name/i.test(e.message) ? "#r-name" : !create && /password|decrypt|key/i.test(e.message) ? "#r-pass" : null;
+      if (field) {
+        $(field).classList.add("error");
+        $(field).focus();
+      }
+      err.innerHTML = h`${icon("triangle-alert")}<span>${e.message}</span>`.s;
+      err.classList.remove("hidden");
+      err.scrollIntoView({ block: "nearest" });
+    } finally {
+      if (btn.isConnected) btn.disabled = false;
     }
-    return await api("/api/repos", { method: "POST", body });
-  } catch (e) {
-    toastError(e);
-    return null;
   }
 }
 

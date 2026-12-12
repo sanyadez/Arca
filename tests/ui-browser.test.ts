@@ -510,6 +510,31 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(browser.errors).toEqual([]);
   }, 60_000);
 
+  test("Add repository: a refusal stays in the dialog next to its field, with everything typed", async () => {
+    await browser.viewport(1280, 900);
+    await browser.go("repositories?new=1");
+    const r = await browser.eval(`(async () => {
+      const w = (ms) => new Promise((r) => setTimeout(r, ms));
+      const q = (s) => document.querySelector(s);
+      const type = (id, v) => { const i = q(id); i.value = v; i.dispatchEvent(new Event("input", { bubbles: true })); };
+      q('#mode [data-m="connect"]').click();
+      await w(200);
+      type("#r-name", "main"); // already taken
+      type("#r-url", "/tmp/nowhere-arca");
+      type("#r-pass", "secret words");
+      const go = q(".scrim .m-foot .btn.primary");
+      go.disabled = false;
+      go.click();
+      await w(600);
+      return { open: !!q(".scrim .modal"), err: q("#err").classList.contains("hidden") ? null : q("#err").textContent, nameRed: q("#r-name").classList.contains("error"), url: q("#r-url").value, pass: q("#r-pass").value };
+    })()`);
+    expect(r.open).toBe(true);
+    expect(r.err).toBeTruthy();
+    expect(r).toMatchObject({ nameRed: true, url: "/tmp/nowhere-arca", pass: "secret words" });
+    await browser.eval(`document.querySelector(".scrim [data-v=__cancel]").click()`);
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
+
   test("a run whose After command failed offers to run it again", async () => {
     await browser.viewport(1440, 900);
     await browser.go(`runs/${hookRun}`);
