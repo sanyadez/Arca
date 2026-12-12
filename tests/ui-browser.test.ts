@@ -935,6 +935,29 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(browser.errors).toEqual([]);
   }, 60_000);
 
+  test("a retry still on its way when the connection is back does not bring the Lost connection banner back", async () => {
+    await browser.viewport(1440, 900);
+    await browser.go("runs");
+    const r = await browser.eval(`(async () => {
+      const w = (ms) => new Promise((r) => setTimeout(r, ms));
+      const { api } = await import("/assets/lib.js");
+      const real = window.fetch;
+      window.fetch = () => Promise.reject(new TypeError("Failed to fetch"));
+      await api("/api/overview").catch(() => {});
+      await w(200);
+      const lost = !!document.querySelector("#banner .banner");
+      window.fetch = (u, o) => w(400).then(() => real(u, o)); // a slow network
+      document.querySelector("#retry-now").click(); // the retry waits on the slow network...
+      await api("/api/overview").catch(() => {}); // ...while another request brings the connection back
+      const cleared = !document.querySelector("#banner .banner");
+      await w(1500); // the retry finishes after that
+      window.fetch = real;
+      return { lost, cleared, after: document.querySelector("#banner")?.textContent.trim() ?? "" };
+    })()`);
+    expect(r).toEqual({ lost: true, cleared: true, after: "" });
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
+
   test("a wrong or empty time keeps Next and Save off", async () => {
     await browser.viewport(1440, 900);
     await browser.go("sources/documents-with-a-rather-long-name/edit");

@@ -220,9 +220,11 @@ function renderLater(el, path) {
 // ── connection banner ──
 
 let retryTimer = null;
+let offlineSince = 0; // 0 while connected; the banner draws only while this offline spell lasts
 onApi("offline", () => {
   const b = document.getElementById("banner");
   if (!b) return;
+  const spell = (offlineSince = Date.now());
   let left = 8;
   const draw = () =>
     (b.innerHTML = h`<div class="banner">${icon("unplug")}<span class="grow">${t("Lost connection to {host}. Retrying in {n} s…", { host: serverHost ?? location.host, n: left })}</span>
@@ -232,6 +234,8 @@ onApi("offline", () => {
       left = 8;
       await fetch("/api/health").then(() => api("/api/session")).catch(() => {});
     }
+    // the retry above may have brought the connection back ("online" cleared the banner): draw nothing then
+    if (offlineSince !== spell) return;
     draw();
     b.querySelector("#retry-now").onclick = () => ((left = 0), tick());
     left--;
@@ -241,6 +245,7 @@ onApi("offline", () => {
   tick();
 });
 onApi("online", () => {
+  offlineSince = 0;
   clearInterval(retryTimer);
   const b = document.getElementById("banner");
   if (b) b.innerHTML = "";
