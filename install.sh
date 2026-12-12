@@ -130,7 +130,10 @@ for tool in sha256sum tar; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is needed."
 done
 
-TMP="$(mktemp -d)"
+# The download is about 100 MB: on disk (/var/tmp), not in a /tmp that lives in memory on a small machine.
+TMP_BASE="${TMPDIR:-/var/tmp}"
+[ -d "$TMP_BASE" ] && [ -w "$TMP_BASE" ] || TMP_BASE=/tmp
+TMP="$(mktemp -d "$TMP_BASE/arca-install.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 # --- Which release --------------------------------------------------------------------------------

@@ -28,6 +28,8 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
   with the reason; Review names a folder Arca could not read and Create asks first; Create cannot be sent twice. On a
   phone the footer sits above the bottom menu. A WebDAV repository is labelled WebDAV; a client dump password gives
   the single line to add when `dumpPasswords` is already in client.json.
+- The installer downloads into /var/tmp (or `TMPDIR`), not into a /tmp held in memory: on a 1 GB machine the
+  download no longer fails half way.
 - A wrong cron is explained in the reader's language (the field, the value and the allowed range).
 - Snapshots: the file search applies the Host, Tag and Date range filters. Compare with two dump snapshots shows size,
   lines and time side by side.
