@@ -512,11 +512,55 @@ export function menu(anchor, items) {
 
 // ── misc ──
 
-export function copyText(text) {
-  return navigator.clipboard
-    .writeText(text)
-    .then(() => toast(t("Copied"), "ok"))
-    .catch(() => toast(t("Could not copy: the browser blocked the clipboard"), "error"));
+/**
+ * Copy to the clipboard. Over plain http:// there is no navigator.clipboard: a hidden field and execCommand do it then
+ * (inside an open dialog, so its focus trap keeps working). If that fails too, the text is shown selected with
+ * "Press Ctrl+C": a Copy button never stays silent.
+ */
+export async function copyText(text) {
+  const from = document.activeElement;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return toast(t("Copied"), "ok");
+    }
+  } catch {}
+  if (legacyCopy(text, from)) return toast(t("Copied"), "ok");
+  return manualCopy(text);
+}
+
+function legacyCopy(text, from) {
+  const host = from?.closest?.(".modal") ?? [...document.querySelectorAll(".scrim .modal")].at(-1) ?? document.body;
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.readOnly = true;
+  ta.setAttribute("aria-hidden", "true");
+  ta.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none";
+  host.appendChild(ta);
+  let ok = false;
+  try {
+    ta.focus({ preventScroll: true });
+    ta.select();
+    ok = document.execCommand("copy");
+  } catch {}
+  ta.remove();
+  if (from?.isConnected) from.focus({ preventScroll: true });
+  return ok;
+}
+
+function manualCopy(text) {
+  return modal({
+    title: t("Copy"),
+    body: h`<p style="margin:0 0 10px">${t("The browser did not let Arca copy. The text is selected: press Ctrl+C (⌘C on a Mac), then close this.")}</p>
+      <textarea class="input mono small" id="manual-copy" rows="${Math.min(8, Math.max(2, text.split("\n").length))}" readonly spellcheck="false" style="width:100%">${text}</textarea>`,
+    actions: [],
+    cancel: t("Close"),
+    onMount: (m) => {
+      const ta = m.querySelector("#manual-copy");
+      ta.focus();
+      ta.select();
+    },
+  });
 }
 
 export const can = (session, scope) => session.scopes.includes("admin") || session.scopes.includes(scope);

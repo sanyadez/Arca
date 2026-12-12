@@ -348,6 +348,39 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     }
   }, 60_000);
 
+  test("Copy over plain http: a hidden field inside the open dialog, else the text selected with Press Ctrl+C", async () => {
+    await browser.viewport(1280, 900);
+    await browser.go("repositories?new=1");
+    // as on http://: no navigator.clipboard; execCommand reports what it would copy and from where
+    const stub = (works: boolean) => browser.eval(`(() => {
+      Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+      window.__copied = [];
+      document.execCommand = (c) => { const a = document.activeElement; window.__copied.push({ c, text: a.value, inModal: !!a.closest(".modal") }); return ${works}; };
+      return true;
+    })()`);
+    const clickCopy = async () => {
+      const r = await browser.eval(`(() => { const b = document.querySelector("#copy-pass"); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, pass: document.querySelector("#f-pass, #r-pass, input[type=password]")?.value ?? null }; })()`);
+      await browser.click(r.x, r.y);
+      await Bun.sleep(200);
+      return r;
+    };
+    await stub(true);
+    await clickCopy();
+    const one = await browser.eval(`({ copied: window.__copied, toast: document.querySelector(".toasts")?.textContent ?? "", dialogs: document.querySelectorAll(".scrim .modal").length })`);
+    expect(one.copied.length).toBe(1);
+    expect(one.copied[0]).toMatchObject({ c: "copy", inModal: true });
+    expect(one.copied[0].text.length).toBeGreaterThan(10);
+    expect(one.toast).toContain("Copied");
+    expect(one.dialogs).toBe(1);
+
+    await stub(false);
+    await clickCopy();
+    const two = await browser.eval(`(() => { const ta = document.querySelector("#manual-copy"); return { shown: !!ta, selected: ta ? ta.value.slice(ta.selectionStart, ta.selectionEnd) : "", text: document.querySelectorAll(".scrim .modal").length }; })()`);
+    expect(two.shown).toBe(true);
+    expect(two.selected).toBe(one.copied[0].text);
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
+
   test("a run whose After command failed offers to run it again", async () => {
     await browser.viewport(1440, 900);
     await browser.go(`runs/${hookRun}`);
