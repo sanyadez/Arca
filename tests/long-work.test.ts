@@ -2,7 +2,8 @@
 import { afterAll, expect, test } from "bun:test";
 import { backup } from "../src/core/backup";
 import { CommandSource, LocalRunner, runHook } from "../src/sources/command";
-import { cleanup, newRepo } from "./helpers";
+import { join } from "node:path";
+import { cleanup, newRepo, tmp } from "./helpers";
 
 afterAll(cleanup);
 const alive = (tag: string) => Bun.spawnSync(["pgrep", "-f", tag]).stdout.toString().trim().split("\n").filter(Boolean).length > 0;
@@ -54,20 +55,19 @@ test("hooks and commands do not get the server's storage keys", async () => {
 
 test("the ssh socket folder must be ours and closed to others", async () => {
   const { checkCtlDir } = await import("../src/ssh");
-  const { mkdtemp, chmod, stat, symlink } = await import("node:fs/promises");
-  const d = await mkdtemp("/tmp/arca-ctl-");
+  const { chmod, stat, symlink } = await import("node:fs/promises");
+  const d = await tmp("arca-ctl-");
   await chmod(d, 0o777);
   await checkCtlDir(d);
   expect((await stat(d)).mode & 0o777).toBe(0o700);
-  const link = `${d}-link`;
+  const link = join(d, "link"); // inside d: removed with it
   await symlink(d, link);
   await expect(checkCtlDir(link)).rejects.toThrow("not a folder of this user");
 });
 
 test("the CLI opening the runs file does not mark the server's live runs as interrupted", async () => {
   const { RunsDb } = await import("../src/server/db");
-  const { mkdtemp } = await import("node:fs/promises");
-  const f = `${await mkdtemp("/tmp/arca-db-")}/runs.sqlite`;
+  const f = `${await tmp("arca-db-")}/runs.sqlite`;
   const server = new RunsDb(f);
   const id = server.start("backup", "main", "docs", "test");
   new RunsDb(f, { owner: false });

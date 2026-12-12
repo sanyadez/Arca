@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateConfig } from "../src/server/config";
@@ -279,6 +279,7 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(r.progress).toMatch(/^0:0[1-9] · [\d.,]+ (B|KiB) received$/);
     expect(r).toMatchObject({ back: true, result: false });
     const pid = Number(await Bun.file(pidFile).text());
+    await rm(pidFile, { force: true });
     let alive = true;
     for (let i = 0; i < 30 && alive; i++) {
       try {

@@ -1,17 +1,16 @@
 // A hostile repository (someone with its password) crafts trees: restore must stay inside its target.
 import { afterAll, expect, test } from "bun:test";
-import { chmod, lstat, mkdtemp, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, lstat, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { restore } from "../src/core/restore";
 import { encodeTree } from "../src/core/tree";
 import { snapshotTar } from "../src/server/tarout";
 import { insideRoot } from "../src/server/service";
-import { cleanup, newRepo } from "./helpers";
+import { cleanup, newRepo, tmp } from "./helpers";
 
 afterAll(cleanup);
 const base = { mode: 0o644, uid: 0, gid: 0, mtime: 0 };
-const dir = (p: string) => mkdtemp(join(tmpdir(), p));
+const dir = (p: string) => tmp(p); // removed by cleanup() after the file
 
 test("a node of unknown type after a link of the same name: no chmod or utimes through the link", async () => {
   const outside = await dir("arca-out-");
