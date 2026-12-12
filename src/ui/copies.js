@@ -25,7 +25,8 @@ function copyStatus(c) {
 
 export function copyPhoneRow(r) {
   const c = r.copy;
-  return c ? h`<div class="show-phone ph-lastcheck"><span class="muted">${ht("Copy to {repo}", { repo: h`<span class="mono">${c.to}</span>` })}</span><span style="flex:1"></span>${c.running ? badge(c.running.status) : c.last?.status === "error" ? h`<a href="#/runs/${c.last.id}">${badge("error")}</a>` : ""}<span class="small ${c.state?.behind ? "warn-text" : "muted"}">${[c.lastGood ? rel(c.lastGood) : t("never ran"), c.state ? behindText(c.state.behind) : ""].filter(Boolean).join(" · ")}</span></div>` : "";
+  const from = r.copiesFrom?.length ? h`<div class="show-phone ph-lastcheck"><span class="muted">${t("Holds copies")}</span><span style="flex:1"></span><span class="small">${ht("from {repos}", { repos: h`<span class="mono">${r.copiesFrom.join(", ")}</span>` })}</span></div>` : "";
+  return h`${c ? h`<div class="show-phone ph-lastcheck"><span class="muted">${ht("Copy to {repo}", { repo: h`<span class="mono">${c.to}</span>` })}</span><span style="flex:1"></span>${c.running ? badge(c.running.status) : c.last?.status === "error" ? h`<a href="#/runs/${c.last.id}">${badge("error")}</a>` : ""}<span class="small ${c.state?.behind ? "warn-text" : "muted"}">${[c.lastGood ? rel(c.lastGood) : t("never ran"), c.state ? behindText(c.state.behind) : ""].filter(Boolean).join(" · ")}</span></div>` : ""}${from}`;
 }
 
 export async function startCopy(name) {
@@ -85,7 +86,7 @@ export async function copySettings(repo, sources, repos) {
     h`<label class="rt-opt ${on ? "on" : ""}"><input type="radio" name="${name}" value="${value}" ${on ? raw("checked") : ""} /><div class="grow"><b>${title}</b><div class="muted small">${sub}</div>${on ? extra : ""}</div></label>`;
   const placeNote = () =>
     !st.preview?.samePlace ? ""
-    : h`<div class="notice warn">${icon("triangle-alert")}<div>${st.preview.samePlace === "disk" ? t("Both repositories are on the same disk: if it dies, both are gone. Choose another disk, machine or cloud.") : t("Both repositories are on the same host: if it dies, both may be gone. Another machine or a cloud protects better.")}</div></div>`;
+    : h`<div class="notice warn" style="margin-top:8px">${icon("triangle-alert")}<div>${st.preview.samePlace === "disk" ? t("Both repositories are on the same disk: if it dies, both are gone. Choose another disk, machine or cloud.") : t("Both repositories are on the same host: if it dies, both may be gone. Another machine or a cloud protects better.")}</div></div>`;
   const previewText = () => {
     const p = st.preview;
     if (!p) return t("Counting…");
@@ -107,8 +108,9 @@ export async function copySettings(repo, sources, repos) {
     <div class="rt-toggle"><div><b>${t("Copy snapshots to another repository")}</b><div class="muted small">${t("Read from this repository, not from the sources. Encrypted there with its own key.")}</div></div>
       <label class="switch"><input type="checkbox" id="cp-on" aria-label="${t("Copy snapshots to another repository")}" ${st.on ? raw("checked") : ""} /></label></div>
     ${!st.on ? (repo.copy ? h`<div class="notice info">${icon("info")}<div>${t("New snapshots will not be copied any more. The copies in {repo} stay.", { repo: c.to })}</div></div>` : "") : h`
-    <div class="field"><label for="cp-to">${t("Copy to")}</label><select class="input big" id="cp-to">${targets.map((x) => h`<option value="${x.name}" data-meta="${x.url}" ${x.name === st.to ? raw("selected") : ""}>${x.name}</option>`)}</select>
-      <div id="cp-place" style="margin-top:8px">${placeNote()}</div></div>
+    <div class="field"><label for="cp-to">${t("Copy to")}</label><select class="input big" id="cp-to">${targets.map((x) => h`<option value="${x.name}" ${x.name === st.to ? raw("selected") : ""}>${x.name}</option>`)}</select>
+      <div class="mono small muted" style="margin-top:6px;overflow-wrap:anywhere">${targets.find((x) => x.name === st.to)?.url ?? ""}</div>
+      <div id="cp-place">${placeNote()}</div></div>
     <div class="field"><label>${t("When")}</label><div class="rt-opts">
       ${opt("cp-when", "after", st.when === "after", t("After every backup"), t("The copy is minutes behind. Several backups in a row share one copy."))}
       ${opt("cp-when", "schedule", st.when === "schedule", t("On a schedule"), t("For example at night, when the connection is free."), schedFields())}</div></div>
