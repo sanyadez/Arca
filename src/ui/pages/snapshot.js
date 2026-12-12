@@ -259,7 +259,7 @@ export async function page(el, { repo, id }, { session, navigate }) {
     const what = (s) => (s.root?.startsWith("command://") ? s.root.replace(/^command:\/\/[^/]*\//, "") : null);
     const mineWhat = what(snap), theirWhat = what(other);
     const same = mineWhat === theirWhat;
-    const whatCell = (w) => h`<td class="mono small" style="white-space:normal;word-break:break-all;min-width:120px">${w ?? "—"}</td>`;
+    const whatCell = (w) => h`<td class="mono small right" style="white-space:normal;overflow-wrap:anywhere">${w ?? "—"}</td>`;
     const warn = theirWhat === null
       ? t("{id} is not a dump but a snapshot of the folder {root}: the numbers below compare different things.", { id: other.id.slice(0, 8), root: other.root.replace(/^ssh:\/\/[^/]+/, "") })
       : !same
