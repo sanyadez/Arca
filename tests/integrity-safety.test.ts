@@ -102,7 +102,7 @@ test("release waits for a refresh on its way: the lock does not come back", asyn
 
 // ── locks: the writer's clock alone never makes a live lock abandoned; a holder whose lock is gone stops ──
 
-const lockOf = (o: Partial<{ time: string; host: string; pid: number; exclusive: boolean }>) => ({ time: new Date().toISOString(), exclusive: false, host: "laptop", pid: 1, what: "backup", ...o });
+const lockOf = (o: Partial<{ time: string; host: string; pid: number; exclusive: boolean; machine: string }>) => ({ time: new Date().toISOString(), exclusive: false, host: "laptop", pid: 1, what: "backup", ...o });
 
 test("a live lock from a machine whose clock is 31 min behind is not taken for abandoned", async () => {
   const { be, repo } = await setup();
@@ -113,11 +113,11 @@ test("a live lock from a machine whose clock is 31 min behind is not taken for a
 
 test("abandoned: a dead pid on this host, a day-old time, or unchanged for 30 min as this process sees it", async () => {
   const { hostname } = await import("node:os");
-  const { lockClock } = await import("../src/core/lock");
+  const { lockClock, machineTag } = await import("../src/core/lock");
   const { be, repo } = await setup();
   const dead = Bun.spawn(["true"]);
   await dead.exited;
-  await repo.putSealedAt(`locks/${"b".repeat(32)}`, lockOf({ host: hostname(), pid: dead.pid }));
+  await repo.putSealedAt(`locks/${"b".repeat(32)}`, lockOf({ host: hostname(), pid: dead.pid, machine: machineTag()! }));
   await repo.putSealedAt(`locks/${"c".repeat(32)}`, lockOf({ time: new Date(Date.now() - 25 * 3600_000).toISOString() }));
   (await Lock.acquire(repo, true, "prune")).release();
   await Bun.sleep(20);
@@ -214,4 +214,24 @@ test("a second repair does not reuse damaged blobs from a check made before the 
   } finally {
     await svc.stop();
   }
+});
+
+test("the same hostname is not the same machine: a dead pid frees a lock only when the machine tag matches", async () => {
+  const { hostname } = await import("node:os");
+  const { machineTag } = await import("../src/core/lock");
+  expect(machineTag()).toMatch(/^[0-9a-f]{16}$/);
+  const { be, repo } = await setup();
+  const dead = Bun.spawn(["true"]);
+  await dead.exited;
+  // another machine (or container) named the same, and a lock of beta.5 without a tag
+  await repo.putSealedAt(`locks/${"e".repeat(32)}`, lockOf({ host: hostname(), pid: dead.pid, machine: "0123456789abcdef" }));
+  await repo.putSealedAt(`locks/${"f".repeat(32)}`, lockOf({ host: hostname(), pid: dead.pid }));
+  await expect(Lock.acquire(repo, true, "prune")).rejects.toThrow("busy");
+  expect((await be.list("locks")).length).toBe(2);
+  // a new lock carries the tag
+  const fresh = await setup();
+  const l = await Lock.acquire(fresh.repo, false, "backup");
+  const [f] = await fresh.be.list("locks");
+  expect(fresh.repo.openSealed<any>(await fresh.be.get(f!.name), "lock")).toMatchObject({ machine: machineTag(), pid: process.pid });
+  await l.release();
 });

@@ -12,7 +12,10 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 - Locks: before writing a snapshot and before prune or repair-index deletes or rewrites anything, the holder checks
   its lock is still there and stops if it is not; a refresh does not write back a removed lock. Another machine's lock
   counts as abandoned only once it has stayed unchanged for 30 minutes as this process saw it, or is a day old, so a
-  clock running behind no longer frees a live lock. The lock format is unchanged.
+  clock running behind no longer frees a live lock. A dead pid frees a lock at once only when the lock's new optional
+  `machine` tag (machine id and pid namespace) is the reader's own: two machines or containers with the same hostname
+  no longer free each other's locks. Locks without the tag (older versions) wait like another machine's; older
+  versions read the new locks as before.
 - A token with an owner reads only that owner's data everywhere: snapshot details, files, browse and compare
   (`?against=`), restore, download, sources, runs and their live events, overview, problems and the MCP tools. Repository
   wide check and prune runs and the integrity report are for tokens without an owner.

@@ -2,12 +2,13 @@
  * Repository locks: files `locks/<random id>`. Shared for backup/restore/check,
  * exclusive for prune (it deletes packs, so nobody else may write meanwhile).
  * A lock is refreshed every 5 min (its file changes each time). It is abandoned when its process is gone: on this
- * host, its pid is not running; elsewhere, this process saw the file unchanged for 30 min by its own clock, or its
+ * machine (the same machine tag: one hostname may name several machines or containers), its pid is not running; elsewhere, this process saw the file unchanged for 30 min by its own clock, or its
  * time is a day old. The writer's clock alone never decides: a machine whose clock is behind does not lose a live lock.
  * The holder checks that its lock is still there before it writes a snapshot or deletes anything.
  */
 import { NotFoundError } from "../backends/types";
 import { createHash } from "node:crypto";
+import { readFileSync, readlinkSync } from "node:fs";
 import { hostname } from "node:os";
 import { randomHex } from "./crypto";
 import type { Repository } from "./repo";
@@ -23,6 +24,26 @@ export const lockClock = { now: () => performance.now() + performance.timeOrigin
 /** What this process saw of other processes' locks: the file's contents and since when they stayed the same. */
 const seen = new Map<string, { sig: string; since: number }>();
 
+let tag: string | null | undefined;
+/**
+ * This machine and pid namespace: a hash of the machine id and /proc/self/ns/pid. Two machines (or containers) with
+ * the same hostname have different tags, so a pid is only looked up where it means something. Null where unknown.
+ */
+export function machineTag(): string | null {
+  if (tag !== undefined) return tag;
+  const read = (f: () => string) => {
+    try {
+      return f().trim();
+    } catch {
+      return "";
+    }
+  };
+  const id = read(() => readFileSync("/etc/machine-id", "utf8")) || read(() => readFileSync("/var/lib/dbus/machine-id", "utf8"));
+  const ns = read(() => readlinkSync("/proc/self/ns/pid"));
+  tag = id && ns ? createHash("sha256").update(`${id}\0${ns}`).digest("hex").slice(0, 16) : null;
+  return tag;
+}
+
 const pidAlive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -34,7 +55,9 @@ const pidAlive = (pid: number) => {
 
 /** Whether a lock's process is gone (see the top of the file). Each call is an observation. */
 export function abandoned(name: string, raw: Uint8Array, l: LockInfo): boolean {
-  if (l.host === hostname() && l.pid > 0 && l.pid !== process.pid && !pidAlive(l.pid)) return true;
+  // A lock without a tag (beta.5 and older) waits like another machine's.
+  const here = machineTag();
+  if (here && l.machine === here && l.host === hostname() && l.pid > 0 && l.pid !== process.pid && !pidAlive(l.pid)) return true;
   const sig = createHash("sha256").update(raw).digest("hex");
   const now = lockClock.now();
   const o = seen.get(name);
@@ -57,6 +80,8 @@ export interface LockInfo {
   host: string;
   pid: number;
   what: string;
+  /** machineTag() of the writer; optional, older versions write none and ignore it. */
+  machine?: string;
 }
 
 export class Lock {
@@ -73,7 +98,8 @@ export class Lock {
 
   static async acquire(repo: Repository, exclusive: boolean, what: string): Promise<Lock> {
     const path = `locks/${randomHex(16)}`;
-    const info: LockInfo = { time: new Date().toISOString(), exclusive, host: hostname(), pid: process.pid, what };
+    const m = machineTag();
+    const info: LockInfo = { time: new Date().toISOString(), exclusive, host: hostname(), pid: process.pid, what, ...(m ? { machine: m } : {}) };
     const conflict = await Lock.findConflict(repo, exclusive, path);
     if (conflict) throw conflict;
     await repo.putSealedAt(path, info);

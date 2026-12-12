@@ -19,10 +19,17 @@ In an S3 bucket the same paths are object keys under the repository prefix (`<pr
 atomic by itself, so there are no temporary names. Locks rely on the storage being strongly consistent for
 read-after-write and list (AWS S3, Backblaze B2, Cloudflare R2, Wasabi, Hetzner and MinIO are): a lock is written,
 then `locks/` is listed again to see whether another process entered at the same moment. A lock is JSON
-`{time, exclusive, host, pid, what}`, rewritten every 5 minutes while its process runs. A reader takes it for
-abandoned only when its `pid` is not running on the reader's own host, when the reader saw the file unchanged for
-30 minutes by its own clock, or when `time` is a day old: a writer whose clock is behind keeps its lock. The holder
-checks that its lock file is still there before it writes a snapshot or deletes data, and stops if it is gone.
+`{time, exclusive, host, pid, what, machine}`, rewritten every 5 minutes while its process runs. `machine` (optional,
+16 hex digits) is a hash of the writer's machine id and pid namespace: one hostname can name several machines or
+containers. A reader takes a lock for abandoned only when its `machine` is the reader's own and its `pid` is not
+running, when the reader saw the file unchanged for 30 minutes by its own clock, or when `time` is a day old: a writer
+whose clock is behind keeps its lock, and a lock without `machine` (written before 0.1.0-beta.6) waits like another
+machine's. The holder checks that its lock file is still there before it writes a snapshot or deletes data, and stops
+if it is gone.
+
+A single CLI run (`arca backup`, `arca prune`) does not stay to watch a lock for 30 minutes, so an abandoned lock of
+another machine can keep it out for up to a day. The server does watch; to go on sooner, remove the lock in the web UI
+(the repository's ⋯ menu) once you know its process is gone.
 
 On a WebDAV server the paths are files under the repository folder. A file is uploaded under a temporary name in the
 same folder (`.arca-tmp-<random>-<name>`) and moved into place (`MOVE`, `Overwrite: T`), so an upload cut off half way
