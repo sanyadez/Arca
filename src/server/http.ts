@@ -86,6 +86,7 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
   ["POST", "/api/commands/defaults", "admin", async (s, _p, r) => commands.defaults(s, await jsonBody(r))],
   ["POST", "/api/commands/check", "admin", async (s, _p, r) => commands.check(s, await jsonBody(r))],
   ["POST", "/api/commands/authorized-line", "admin", async (s, _p, r) => commands.authorizedLine(s, await jsonBody(r))],
+  ["POST", "/api/commands/client-allow", "admin", async (s, _p, r) => commands.clientAllow(s, await jsonBody(r))],
   ["GET", "/api/cron", "read", async (_s, _p, _r, _w, u) => admin.cronPreview(u.searchParams.get("expr") ?? "")],
   ["POST", "/api/retention/preview", "read", async (_s, _p, r) => {
     const b = await jsonBody(r);

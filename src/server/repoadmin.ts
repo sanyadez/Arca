@@ -10,7 +10,7 @@ import { NotFoundError } from "../backends/types";
 import { listLocks, removeLock } from "../core/lock";
 import { Repository } from "../core/repo";
 import { s3FromBody, save, store } from "./admin";
-import { repoPassword, type RepoConf } from "./config";
+import { repoBackend, repoPassword, type RepoConf } from "./config";
 import { HttpError, type Service } from "./service";
 
 const conf = (svc: Service, name: string): RepoConf => {
@@ -62,9 +62,26 @@ async function target(svc: Service, name: string, b: any) {
  * Is the new address the same repository? Its `config` id must be the one this server knows, and the password must
  * open it. A copy of the repository (a mirrored bucket) has the same id and counts as the same.
  */
+/** The id this server knows for a repository: recorded when it was opened, or read now at the old address. */
+async function knownId(svc: Service, name: string, r: RepoConf): Promise<string | null> {
+  const kept = svc.db.getValue<string>(`repo-id:${name}`);
+  if (kept) return kept;
+  let be;
+  try {
+    be = await repoBackend(r);
+    const id = (JSON.parse(new TextDecoder().decode(await be.get("config"))) as { id?: string }).id ?? null;
+    if (id) svc.db.setValue(`repo-id:${name}`, id);
+    return id;
+  } catch {
+    return null; // the old storage is gone: nothing to compare with
+  } finally {
+    await be?.close().catch(() => {});
+  }
+}
+
 export async function testConnection(svc: Service, name: string, b: any) {
   const r = conf(svc, name);
-  const known = svc.db.getValue<string>(`repo-id:${name}`) ?? null;
+  const known = await knownId(svc, name, r);
   const t = await target(svc, name, b);
   try {
     let id: string;
@@ -82,7 +99,10 @@ export async function testConnection(svc: Service, name: string, b: any) {
     } catch (e: any) {
       return { reachable: true, url: t.url, same: false, id, expected: known, error: `The password of ${name} does not open it: ${e.message}` };
     }
-    return { reachable: true, url: t.url, same: true, id, expected: known ?? id, error: null };
+    // Without a known id only the password matched, and another repository made with the same password would too
+    if (!known)
+      return { reachable: true, url: t.url, same: false, unconfirmed: true, id, expected: null, error: `Cannot confirm it is the same repository: this server has no record of the id of ${name} and its old address does not answer. The password opens repository ${id.slice(0, 12)}.` };
+    return { reachable: true, url: t.url, same: true, id, expected: known, error: null };
   } finally {
     await t.backend.close().catch(() => {});
   }
@@ -94,7 +114,9 @@ export async function updateConnection(svc: Service, name: string, b: any) {
   const busy = svc.busy(name);
   if (busy.length) throw new HttpError(409, `${name} is in use (${busy.map((x: any) => `${x.kind} #${x.id}`).join(", ")}): wait until it finishes`);
   const test = await testConnection(svc, name, b);
-  if (!test.same) throw new HttpError(409, test.error ?? "Not the same repository");
+  // An unconfirmed repository is taken only when the person confirmed that very id
+  const confirmed = (test as any).unconfirmed && typeof b?.confirmId === "string" && b.confirmId === test.id;
+  if (!test.same && !confirmed) throw new HttpError(409, test.error ?? "Not the same repository");
   const t = await target(svc, name, b);
   await t.backend.close().catch(() => {});
   const oldKeys = r.s3?.keysFile;

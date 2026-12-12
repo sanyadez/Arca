@@ -226,7 +226,9 @@ export async function page(el, { id }, { session }) {
     const client = src?.path?.startsWith("client://");
     box.innerHTML = h`<div class="notice warn big-notice after-banner" style="margin-bottom:20px">${icon("triangle-alert")}<div class="stack" style="gap:12px;min-width:0;flex:1">
       <div><b style="font-size:var(--text-lg)">${d.hasBefore ? t("After command failed: {source} may still be stopped", { source: state.run.source }) : t("After command failed: {source}", { source: state.run.source })}</b>
-        <div>${before ? t("Stopped since {time}, {ago}. The backup itself is saved.", { time: clock(before.startedAt), ago: duration(sinceMin) }) : t("The backup itself is saved.")}</div></div>
+        <div>${state.run.snapshot
+          ? before ? t("Stopped since {time}, {ago}. The backup itself is saved.", { time: clock(before.startedAt), ago: duration(sinceMin) }) : t("The backup itself is saved.")
+          : h`<b>${t("The backup failed too: no snapshot was made.")}</b> ${d.hasBefore ? t("Start {source} first, then back up again.", { source: state.run.source }) : t("Fix the cause, then back up again.")}`}</div></div>
       ${steps.map(([l, cmd], i) => h`<div class="after-step"><span>${steps.length > 1 ? `${i + 1}. ` : ""}${l}</span><div class="code wrap" style="padding-right:56px;background:var(--surface)">${cmd}<button class="btn ghost sm icon copy" data-copy="${cmd}" aria-label="${t("Copy")}">${icon("copy")}</button></div>
         ${i === steps.length - 1 && can(session, "admin") && !client ? h`<button class="btn primary" id="after-again" ${retry === "running" ? "disabled" : ""}>${icon(retry === "running" ? "loader-circle" : "rotate-cw", retry === "running" ? "spin" : "")}${t("Run After command again")}</button>` : ""}</div>`)}
       ${retry === "running" ? h`<div class="small muted">${t("Running the After command…")}</div>`

@@ -74,6 +74,40 @@ describe("edit connection", () => {
     }
   });
 
+  test("no recorded id and the old storage gone: the same password alone is not taken as the same repository", async () => {
+    const { root, svc, call } = await setup();
+    try {
+      // never opened by this server, and the old folder is gone
+      await rename(join(root, "repo"), join(root, "gone"));
+      await Repository.init(new LocalBackend(join(root, "other")), "password-1", { kdf: FAST_KDF });
+      const test = await call("POST", "/api/repos/main/connection/test", { url: join(root, "other") });
+      expect(test).toMatchObject({ reachable: true, same: false, unconfirmed: true });
+      expect(test.error).toContain("Cannot confirm it is the same repository");
+      expect((await call("PUT", "/api/repos/main/connection", { url: join(root, "other") })).http).toBe(409);
+      expect((await call("PUT", "/api/repos/main/connection", { url: join(root, "other"), confirmId: "0".repeat(64) })).http).toBe(409);
+      expect(svc.cfg.repos.main!.url).toBe(join(root, "repo"));
+      // confirmed for that very id: saved, and the id is recorded from now on
+      const ok = await call("PUT", "/api/repos/main/connection", { url: join(root, "other"), confirmId: test.id });
+      expect(ok).toMatchObject({ http: 200, id: test.id });
+      expect(svc.db.getValue("repo-id:main")).toBe(test.id);
+    } finally {
+      await svc.stop();
+    }
+  });
+
+  test("no recorded id but the old storage answers: its id is read there", async () => {
+    const { root, svc, call } = await setup();
+    try {
+      await Repository.init(new LocalBackend(join(root, "other")), "password-1", { kdf: FAST_KDF });
+      const test = await call("POST", "/api/repos/main/connection/test", { url: join(root, "other") });
+      expect(test).toMatchObject({ same: false });
+      expect(test.unconfirmed).toBeUndefined();
+      expect(test.error).toContain("another repository");
+    } finally {
+      await svc.stop();
+    }
+  });
+
   test("a copy with the same id but a different password does not pass", async () => {
     const { root, svc, call } = await setup();
     try {

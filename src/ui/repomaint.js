@@ -13,6 +13,7 @@ export async function editConnection(repo) {
     return toastError(e);
   }
   let tested = null; // the body of the last test that found the same repository
+  let unsure = null; // {body, id}: the password opens it, but nothing tells whether it is the same repository
   let m;
   const body = () => {
     const v = (id) => m.querySelector(id)?.value.trim() ?? "";
@@ -54,11 +55,12 @@ export async function editConnection(repo) {
       const go = m.querySelector(".m-foot .btn.primary");
       const sync = () => {
         const b = JSON.stringify(body());
-        go.disabled = tested !== b;
+        go.disabled = !(tested === b || (unsure?.body === b && m.querySelector("#ec-confirm")?.checked));
         m.querySelector("#ec-addr").textContent = c.type === "sftp" ? `${t("Address")}  ${body().url}` : "";
       };
       m.addEventListener("input", () => {
-        if (tested !== JSON.stringify(body())) m.querySelector("#ec-res").innerHTML = "";
+        const now = JSON.stringify(body());
+        if (tested !== now && unsure?.body !== now) m.querySelector("#ec-res").innerHTML = "";
         sync();
       });
       m.querySelector("#ec-test").onclick = async (e) => {
@@ -70,11 +72,18 @@ export async function editConnection(repo) {
         try {
           const r = await api(`/api/repos/${encodeURIComponent(repo.name)}/connection/test`, { method: "POST", body: b });
           tested = r.same ? JSON.stringify(b) : null;
-          box.innerHTML = (r.same
+          unsure = r.unconfirmed ? { body: JSON.stringify(b), id: r.id } : null;
+          box.innerHTML = (r.unconfirmed
+            ? h`<div class="notice warn">${icon("triangle-alert")}<div style="min-width:0"><b style="font-weight:500">${t("Cannot confirm it is the same repository")}</b>
+                <div class="small">${t("The password opens repository {id}, but this server has no record of the id of {name} and the old address does not answer. Another repository made with the same password would look the same.", { id: short(r.id), name: repo.name })}</div>
+                <div class="mono small muted" style="word-break:break-all">${r.url}</div>
+                <label class="check" style="margin-top:8px"><input type="checkbox" id="ec-confirm" /> ${t("I know this is the storage of {name} (id {id})", { name: repo.name, id: short(r.id) })}</label></div></div>`
+            : r.same
             ? h`<div class="notice ok">${icon("circle-check")}<div><b style="font-weight:500">${t("The same repository")}</b><div class="small">${t("id {id} · the password opens it", { id: short(r.id) })}</div><div class="mono small muted" style="word-break:break-all">${r.url}</div></div></div>`
             : h`<div class="notice danger">${icon("circle-x")}<div><b style="font-weight:500">${r.reachable ? t("Not this repository") : t("Cannot connect")}</b><div class="small" style="overflow-wrap:anywhere">${r.error}</div>${r.url ? h`<div class="mono small muted" style="word-break:break-all">${r.url}</div>` : ""}</div></div>`).s;
         } catch (err) {
           tested = null;
+          unsure = null;
           box.innerHTML = h`<div class="notice danger">${icon("circle-x")}<div style="overflow-wrap:anywhere">${err.message}</div></div>`.s;
         }
         btn.disabled = false;
@@ -87,7 +96,8 @@ export async function editConnection(repo) {
   async function save(_m, done, btn) {
     btn.disabled = true;
     try {
-      const r = await api(`/api/repos/${encodeURIComponent(repo.name)}/connection`, { method: "PUT", body: body() });
+      const b = body();
+      const r = await api(`/api/repos/${encodeURIComponent(repo.name)}/connection`, { method: "PUT", body: unsure?.body === JSON.stringify(b) ? { ...b, confirmId: unsure.id } : b });
       toast(t("{name} now connects to {url}", { name: repo.name, url: r.url }), "ok");
       done(true);
     } catch (e) {
@@ -127,7 +137,8 @@ export async function passwordsDialog(repo) {
   const remove = async (k) => {
     const ok = await modal({
       title: t("Remove {name}?", { name: name(k) }),
-      body: h`<p style="margin:0">${t("Whoever keeps only this password can no longer open {repo}. The data and the other passwords are not touched.", { repo: repo.name })}</p>`,
+      body: h`<p style="margin:0">${t("The password stops opening this storage of {repo}. The data and the other passwords are not touched.", { repo: repo.name })}</p>
+        <div class="notice warn" style="margin-top:12px">${icon("triangle-alert")}<div>${t("It only changes this storage. An older copy of the repository, or of its keys folder, still opens with this password: the master key stays the same. If the password was stolen, back up to a new repository, which gets a new key.")}</div></div>`,
       actions: [{ label: t("Remove password"), kind: "danger", icon: "trash-2", value: true }],
     });
     if (!ok) return;

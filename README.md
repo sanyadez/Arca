@@ -58,7 +58,9 @@ sample of files and compares them with the snapshot, so a broken repository show
 No. In the web UI, the repository's ⋯ menu › Edit connection takes the new S3 endpoint and keys, SFTP host and port or
 folder. Arca saves them only after it finds the same repository there (by its id) and its password opens it, so
 snapshots, sources and schedules carry on. The same menu lists the repository's passwords (add one, remove one, never
-the last) and removes a lock left by a process that crashed.
+the last) and removes a lock left by a process that crashed. Removing a password changes only that storage: an older copy of the
+repository or of its `keys/` folder still opens with it, since the master key stays the same. If a password was stolen,
+back up to a new repository, which gets a new key.
 
 **Is there a web UI?**
 Yes, served by the same binary at the server's address (port 7350 by default). Sign in with a token; the

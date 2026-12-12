@@ -378,7 +378,28 @@ export async function page(el, params, { session, navigate }) {
       clearTimeout(lineTimer);
       lineTimer = setTimeout(loadLine, 350);
     }
+    const wantClient = (isCmd() && st.runOn === "client" && st.step === 1 && !specError()) || (st.type === "client" && st.step === 1 && hookList().length);
+    if (wantClient && st.clientAllowFor !== lineKey()) {
+      clearTimeout(lineTimer);
+      lineTimer = setTimeout(loadClientAllow, 350);
+    }
   }
+
+  /** The allow lists for client.json: this source's dumps and commands with those of the client's other sources. */
+  async function loadClientAllow() {
+    const k = lineKey();
+    if (st.clientAllowFor === k) return;
+    try {
+      const r = await api("/api/commands/client-allow", { method: "POST", body: { path: sourcePath(), source: editing ?? undefined, ...(isCmd() ? { command: spec() } : {}), hooks: hookBody() } });
+      if (lineKey() !== k) return;
+      Object.assign(st, { clientAllow: r, clientAllowFor: k });
+      partialOrDraw();
+    } catch {
+      // nothing to show until it loads
+    }
+  }
+  /** The client.json lists, or null while they load. */
+  const clientSnippet = () => (st.clientAllowFor === lineKey() ? st.clientAllow.snippet : null);
   let lineTimer;
 
   async function loadLine() {
@@ -918,11 +939,10 @@ export async function page(el, params, { session, navigate }) {
     if (allowed && !st.showLine)
       return h`<div class="card pad" style="display:flex;align-items:center;gap:10px">${icon("circle-check", "ok-ic")}<span style="flex:1">${what}</span><button type="button" class="btn ghost sm" id="show-line">${icon("chevron-down")}${t("Show line")}</button></div>`;
     if (st.runOn === "client") {
-      const k = st.cmd.preset === "custom" ? "allowCommands" : "allowDumps";
-      const snippet = `"${k}": [${JSON.stringify(target)}${hookList().length ? `], "allowCommands": [${hookList().map((x) => JSON.stringify(x)).join(", ")}` : ""}]`;
+      const snippet = clientSnippet();
       return h`<div class="card pad stack"><div><h3 style="margin:0">${t("1. Allow it on {host}", { host })}</h3><div class="muted small">${t("A client runs only the dumps and commands its own config allows.")}</div></div>
-        <div class="small">${ht("Add this to {file} on {host}, then restart arca client:", { file: h`<span class="mono">/etc/arca/client.json</span>`, host })}</div>
-        <div class="code wrap" style="padding-right:56px">${snippet}<button class="btn ghost sm icon copy" data-copy="${snippet}" aria-label="${t("Copy")}">${icon("copy")}</button></div>
+        <div class="small">${ht("Set these lists in {file} on {host}, then restart arca client:", { file: h`<span class="mono">/etc/arca/client.json</span>`, host })}</div>
+        ${clientCode(snippet)}
         <span class="hint">${st.cmd.preset === "custom" ? t("The command must match character for character.") : t("Covers any database and user of this container, so changing Database or User does not change the file.")}</span>
         ${checkRow(denied)}</div>`;
     }
@@ -934,6 +954,14 @@ export async function page(el, params, { session, navigate }) {
       ${l && st.cmd.preset !== "custom" && st.cmd.preset !== "sqlite" ? h`<span class="hint">${t("Covers any database and user of this container, so changing Database or User does not change the line.")}</span>` : ""}
       ${l ? dockerNote(l) : ""}
       ${checkRow(denied)}</div>`;
+  }
+
+  /** The client.json lists in a code block; they replace the keys there, so they carry the other sources' entries. */
+  function clientCode(snippet) {
+    if (!snippet) return h`<div class="code wrap">${t("Loading…")}</div>`;
+    const others = (st.clientAllow?.allows ?? []).filter((a) => a.source !== (editing || "new")).map((a) => a.source);
+    return h`<div class="code wrap" style="padding-right:56px">${snippet}<button class="btn ghost sm icon copy" data-copy="${snippet}" aria-label="${t("Copy")}">${icon("copy")}</button></div>
+      ${others.length ? h`<span class="hint">${t("The lists include what the other sources of this client need: {sources}.", { sources: [...new Set(others)].join(", ") })}</span>` : ""}`;
   }
 
   function dockerNote(l) {
@@ -1007,8 +1035,7 @@ export async function page(el, params, { session, navigate }) {
               <div class="code" style="padding-right:56px">${l ? l.line : t("Loading…")}${l ? h`<button class="btn ghost sm icon copy" data-copy="${l.line}" aria-label="${t("Copy")}">${icon("copy")}</button>` : ""}</div>
               <span class="hint">${ht("Replace the arca-src line in {file}.", { file: h`<span class="mono">~${st.user || "root"}/.ssh/authorized_keys</span>` })}</span>${hookCheckRow()}</div></div>`;
     } else if (set && hw === "client") {
-      const snippet = `"allowCommands": [${hookList().map((x) => JSON.stringify(x)).join(", ")}]`;
-      allow = h`<div class="stack"><b>${t("Allow the commands on {host}", { host: placeName() })}</b><div class="code wrap" style="padding-right:56px">${snippet}<button class="btn ghost sm icon copy" data-copy="${snippet}" aria-label="${t("Copy")}">${icon("copy")}</button></div><span class="hint">${ht("In {file} on the machine, then restart arca client.", { file: h`<span class="mono">/etc/arca/client.json</span>` })}</span>${hookCheckRow()}</div>`;
+      allow = h`<div class="stack"><b>${t("Allow the commands on {host}", { host: placeName() })}</b>${clientCode(clientSnippet())}<span class="hint">${ht("Set these lists in {file} on the machine, then restart arca client.", { file: h`<span class="mono">/etc/arca/client.json</span>` })}</span>${hookCheckRow()}</div>`;
     }
     return h`<div class="card hooks">${head}
       <div class="grid hooks-body ${isCmd() ? "narrow" : ""}">${one("before")}${one("after")}</div>

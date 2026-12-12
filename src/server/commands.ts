@@ -228,3 +228,42 @@ export async function authorizedLine(svc: Service, b: any) {
   };
 }
 
+/**
+ * The allow lists for client.json on a client: every dump and command of its sources plus the draft (which replaces
+ * the source it edits). client.json takes each key once, so the snippet carries the whole lists, not just the draft.
+ */
+export function clientAllow(svc: Service, b: any) {
+  const { place } = draftPlace({ ...b, hooks: true });
+  if (place.kind !== "client") throw new HttpError(400, "Only for a client");
+  const self = typeof b.source === "string" ? b.source : "";
+  const allows: (Allow & { isNew?: boolean })[] = [];
+  for (const [name, s] of Object.entries(svc.cfg.sources)) {
+    if (name === self || !s.path.startsWith("client://")) continue;
+    try {
+      const p = hookPlace(s.path);
+      if (p.kind === "client" && p.client === place.client) allows.push(...allowsOf(name, s));
+    } catch {
+      // not a client source we can read
+    }
+  }
+  const saved = self && svc.cfg.sources[self] ? allowsOf(self, svc.cfg.sources[self]!) : [];
+  const old = new Set([...allows, ...saved].map((a) => `${a.kind}\0${a.value}`));
+  const draft: Pick<SourceConf, "path" | "command" | "hooks"> = { path: b.path.trim() };
+  if (b.command) draft.command = commandFromBody(b.command);
+  if (b.hooks && typeof b.hooks === "object") {
+    draft.hooks = {};
+    for (const k of ["before", "after"] as const) if (b.hooks[k]?.command?.trim()) draft.hooks[k] = { command: b.hooks[k].command.trim() };
+  }
+  for (const a of allowsOf(self || "new", draft)) allows.push({ ...a, isNew: !old.has(`${a.kind}\0${a.value}`) });
+  const uniq = (kind: Allow["kind"]) => [...new Set(allows.filter((a) => a.kind === kind).map((a) => a.value))];
+  const allowDumps = uniq("dump");
+  const allowCommands = uniq("run");
+  const parts = [allowDumps.length ? `"allowDumps": ${JSON.stringify(allowDumps)}` : "", allowCommands.length ? `"allowCommands": ${JSON.stringify(allowCommands)}` : ""].filter(Boolean);
+  return {
+    client: place.client,
+    allowDumps,
+    allowCommands,
+    snippet: parts.join(",\n"),
+    allows: allows.filter((a) => a.kind !== "dir").map((a) => ({ kind: a.kind, value: a.value, source: a.source, new: !!a.isNew })),
+  };
+}
