@@ -29,6 +29,8 @@ export interface RunFilter {
   status?: string;
   /** "schedule", "api" or "mcp" (matches "api:<token>" too). */
   trigger?: string;
+  /** Only runs of these sources or started by these triggers (an owner's token); empty lists match nothing. */
+  visible?: { sources: string[]; triggers: string[] };
   /** ISO time: only runs started at or after it. */
   since?: string;
   /** Substring of source, repository, trigger or summary. */
@@ -120,6 +122,11 @@ export class RunsDb {
     if (o.status) where.push(`status IN (${o.status.split(",").map(() => "?").join(",")})`), args.push(...o.status.split(","));
     if (o.trigger) where.push("(trigger = ? OR trigger LIKE ?)"), args.push(o.trigger, `${o.trigger}:%`);
     if (o.since) where.push("started >= ?"), args.push(o.since);
+    if (o.visible) {
+      const all = [...o.visible.sources, ...o.visible.triggers];
+      const marks = (n: number) => (n ? Array(n).fill("?").join(",") : "NULL");
+      where.push(`(source IN (${marks(o.visible.sources.length)}) OR trigger IN (${marks(o.visible.triggers.length)}))`), args.push(...all);
+    }
     if (o.q) {
       where.push("(source LIKE ? OR repo LIKE ? OR trigger LIKE ? OR summary LIKE ?)");
       args.push(...Array(4).fill(`%${o.q}%`));

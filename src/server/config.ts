@@ -87,7 +87,7 @@ export const INBOX_DEFAULTS = { maxBytes: 512 * 1024 * 1024, maxFiles: 10_000 };
 export interface TokenConf {
   name: string;
   sha256: string;
-  /** Whose snapshots the token sees; for now all tokens belong to owner "default". */
+  /** A token that is not admin and has an owner reads only that owner's sources, snapshots and runs (server/owner.ts). */
   owner?: string;
   /**
    * What is allowed: read — browse; backup — run backup and check; restore — restore; admin — everything.

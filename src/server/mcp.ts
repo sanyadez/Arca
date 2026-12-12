@@ -5,6 +5,7 @@
 import type { Run } from "./db";
 import { type Service, HttpError } from "./service";
 import type { TokenConf } from "./config";
+import { assertOwnSource, assertRunVisible, ownSnapshot, ownSources, ownerFilter, runScope, runVisible } from "./owner";
 import { VERSION } from "../version";
 
 type Scope = TokenConf["scopes"][number];
@@ -71,7 +72,10 @@ export const TOOLS: Tool[] = [
     description: "Backup sources (directories on the server): path, repository, schedule, next run, last result.",
     scope: "read",
     inputSchema: obj({}),
-    run: async (svc) => svc.sourcesInfo(),
+    run: async (svc, _a, who) => {
+      const owner = ownerFilter(who);
+      return owner ? svc.sourcesInfo().filter((x) => ownSources(svc, owner).has(x.name)) : svc.sourcesInfo();
+    },
   },
   {
     name: "problems_list",
@@ -79,7 +83,11 @@ export const TOOLS: Tool[] = [
       "What is wrong right now: sources whose last backup failed (since when, how many failed runs, last error), failing check/prune of repositories, offline clients and storage fill level. Empty lists mean all is well.",
     scope: "read",
     inputSchema: obj({}),
-    run: async (svc) => svc.problems(),
+    run: async (svc, _a, who) => {
+      const owner = ownerFilter(who);
+      const pr = svc.problems();
+      return owner ? { ...pr, sources: pr.sources.filter((x) => ownSources(svc, owner).has(x.source)), repos: [] } : pr;
+    },
   },
   {
     name: "repos_list",
@@ -93,7 +101,10 @@ export const TOOLS: Tool[] = [
     description: "Run a source's backup now. The source's retention policy is applied after the backup.",
     scope: "backup",
     inputSchema: obj({ source: str("Source name (sources_list)"), ...waitProps }, ["source"]),
-    run: async (svc, a, who) => waitRun(svc, svc.runBackup(a.source, `mcp:${who.name}`), a.wait, a.timeoutSec),
+    run: async (svc, a, who) => {
+      assertOwnSource(svc, a.source, ownerFilter(who));
+      return waitRun(svc, svc.runBackup(a.source, `mcp:${who.name}`), a.wait, a.timeoutSec);
+    },
   },
   {
     name: "runs_list",
@@ -105,9 +116,9 @@ export const TOOLS: Tool[] = [
       kind: { type: "string", enum: ["backup", "upload", "prune", "check", "restore", "download", "restore-test"] },
       limit: { type: "integer", description: "How many (default 20)" },
     }),
-    run: async (svc, a) => ({
-      active: svc.activeRuns(),
-      runs: svc.db.list({ source: a.source, repo: a.repo, kind: a.kind, limit: a.limit ?? 20 }).map(({ details, ...r }) => r),
+    run: async (svc, a, who) => ({
+      active: svc.activeRuns().filter((r) => runVisible(svc, r, who)),
+      runs: svc.db.list({ source: a.source, repo: a.repo, kind: a.kind, visible: runScope(svc, who), limit: a.limit ?? 20 }).map(({ details, ...r }) => r),
     }),
   },
   {
@@ -115,9 +126,10 @@ export const TOOLS: Tool[] = [
     description: "A single run in full: status, summary, stats, file read errors.",
     scope: "read",
     inputSchema: obj({ id: { type: "integer" } }, ["id"]),
-    run: async (svc, a) => {
+    run: async (svc, a, who) => {
       const r = svc.db.get(a.id);
       if (!r) throw new HttpError(404, `Run ${a.id} not found`);
+      assertRunVisible(svc, r, who);
       return { ...r, progress: svc.activeRuns().find((x) => x.id === a.id)?.progress };
     },
   },
@@ -150,7 +162,8 @@ export const TOOLS: Tool[] = [
       },
       ["repo", "snapshot"],
     ),
-    run: async (svc, a) => svc.ls(a.repo, a.snapshot, a.path ?? "", !!a.recursive, Math.min(a.limit ?? 500, 5000)),
+    run: async (svc, a, who) =>
+      svc.ls(a.repo, await ownSnapshot(svc, a.repo, a.snapshot, ownerFilter(who)), a.path ?? "", !!a.recursive, Math.min(a.limit ?? 500, 5000)),
   },
   {
     name: "snapshot_restore",
@@ -168,7 +181,7 @@ export const TOOLS: Tool[] = [
       },
       ["repo", "snapshot"],
     ),
-    run: async (svc, a, who) => waitRun(svc, svc.runRestore(a.repo, a.snapshot, { path: a.path, target: a.target }, `mcp:${who.name}`), a.wait, a.timeoutSec),
+    run: async (svc, a, who) => waitRun(svc, svc.runRestore(a.repo, await ownSnapshot(svc, a.repo, a.snapshot, ownerFilter(who)), { path: a.path, target: a.target }, `mcp:${who.name}`), a.wait, a.timeoutSec),
   },
   {
     name: "inbox_list",
@@ -287,9 +300,10 @@ export const TOOLS: Tool[] = [
       "What the last check of a repository found: each problem (missing or damaged pack, unreadable snapshot, blobs not in the index…) with the snapshots and files it reaches and whether it is resolved, the steps to take in order (forget, repair-index, back up, check again) and whether prune is paused. Null if never checked.",
     scope: "read",
     inputSchema: obj({ repo: str("Repository") }, ["repo"]),
-    run: async (svc, a) => {
+    run: async (svc, a, who) => {
       if (!svc.cfg.repos[a.repo]) throw new Error(`Unknown repository: ${a.repo}`);
-      return svc.integrityOf(a.repo);
+      // it names every source's snapshots and files: not for an owner's token
+      return ownerFilter(who) ? null : svc.integrityOf(a.repo);
     },
   },
 ];
@@ -298,9 +312,7 @@ export function allowed(who: TokenConf, scope: Scope) {
   return who.scopes.includes("admin") || who.scopes.includes(scope);
 }
 
-export function ownerFilter(who: TokenConf): string | undefined {
-  return who.scopes.includes("admin") ? undefined : who.owner;
-}
+export { ownerFilter };
 
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 

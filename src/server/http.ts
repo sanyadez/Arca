@@ -8,7 +8,8 @@ import { serveUi } from "./ui";
 import * as admin from "./admin";
 import * as repoadmin from "./repoadmin";
 import * as commands from "./commands";
-import { allowed, handleMcp, ownerFilter, publicOrigin } from "./mcp";
+import { allowed, handleMcp, publicOrigin } from "./mcp";
+import { assertRunVisible, limitRoute, ownSources, ownerFilter, runScope, runVisible } from "./owner";
 import { HttpError, type Service } from "./service";
 import type { Run } from "./db";
 import { VERSION, VERSION_STRING } from "../version";
@@ -20,6 +21,11 @@ type Handler = (svc: Service, p: Record<string, string>, req: Request, who: Toke
 
 /** Run trigger as shown in history: "api:<token>" — who started it. */
 const by = (who: TokenConf) => `api:${who.name}`;
+/** Whether an owner's token sees this source (every token without an owner does). */
+const mine = (s: Service, who: TokenConf, source: string) => {
+  const owner = ownerFilter(who);
+  return !owner || ownSources(s, owner).has(source);
+};
 
 async function waitParam(url: URL, r: { runId: number; done: Promise<Run> }) {
   if (url.searchParams.get("wait") !== "1") return { runId: r.runId, status: "running" };
@@ -37,9 +43,13 @@ async function jsonBody(req: Request): Promise<any> {
 }
 
 const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
-  ["GET", "/api/sources", "read", async (s) => s.sourcesInfo()],
+  ["GET", "/api/sources", "read", async (s, _p, _r, w) => s.sourcesInfo().filter((x) => mine(s, w, x.name))],
   ["GET", "/api/repos", "read", async (s) => s.reposInfo()],
-  ["GET", "/api/overview", "read", async (s) => s.overview()],
+  ["GET", "/api/overview", "read", async (s, _p, _r, w) => {
+    const o = s.overview();
+    if (!ownerFilter(w)) return o;
+    return { ...o, sources: o.sources.filter((x) => mine(s, w, x.name)), repos: o.repos.map((r) => ({ ...r, integrity: null })) };
+  }],
   // admin: config changes and the helpers of the forms
   ["POST", "/api/sources", "admin", async (s, _p, r) => admin.createSource(s, await jsonBody(r))],
   ["PUT", "/api/sources/:name", "admin", async (s, p, r) => admin.updateSource(s, p.name!, await jsonBody(r))],
@@ -77,7 +87,10 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
   ["POST", "/api/notifications/test", "admin", async (s, _p, r) => admin.testNotificationDraft(s, await jsonBody(r))],
   ["POST", "/api/notifications/telegram-chats", "admin", async (s, _p, r) => admin.telegramChats(s, await jsonBody(r))],
   ["POST", "/api/notifications/:name/test", "admin", async (s, p) => admin.testNotification(s, p.name!)],
-  ["GET", "/api/problems", "read", async (s) => s.problems()],
+  ["GET", "/api/problems", "read", async (s, _p, _r, w) => {
+    const pr = s.problems();
+    return ownerFilter(w) ? { ...pr, sources: pr.sources.filter((x) => mine(s, w, x.source)), repos: [] } : pr;
+  }],
   ["GET", "/api/ssh/key", "admin", async (s, _p, r) => ({ ...(await admin.sshKey(s)), arcaSrc: { version: commands.arcaSrc.version, sha256: commands.arcaSrc.sha256, install: commands.installCommand(publicOrigin(r)) } })],
   ["POST", "/api/commands/connect", "admin", async (s, _p, r) => commands.connect(s, await jsonBody(r), publicOrigin(r))],
   ["POST", "/api/commands/test", "admin", async (s, _p, r) => (new URL(r.url).searchParams.get("stream") === "1" ? commands.testStream(s, await jsonBody(r), r.signal) : commands.test(s, await jsonBody(r), r.signal))],
@@ -152,13 +165,14 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
     "GET",
     "/api/runs",
     "read",
-    async (s, _p, _r, _w, u) => {
+    async (s, _p, _r, w, u) => {
       const q = (k: string) => u.searchParams.get(k) || undefined;
+      const visible = runScope(s, w);
       const days = Number(q("days") ?? 0);
-      const base = { source: q("source"), repo: q("repo"), q: q("q"), since: days > 0 ? new Date(Date.now() - days * 86400_000).toISOString() : undefined };
+      const base = { source: q("source"), repo: q("repo"), q: q("q"), since: days > 0 ? new Date(Date.now() - days * 86400_000).toISOString() : undefined, visible };
       const filter = { ...base, kind: q("kind"), status: q("status"), trigger: q("trigger") };
       return {
-        active: s.activeRuns(),
+        active: s.activeRuns().filter((r) => runVisible(s, r, w)),
         runs: s.db.list({ ...filter, limit: Number(q("limit") ?? 50), offset: Number(q("offset") ?? 0) }).map(({ details, ...r }) => r),
         total: s.db.count(filter),
         // per status without the status filter itself, for the filter chips
@@ -413,6 +427,7 @@ export function makeHandler(svc: Service) {
       const ev = /^\/api\/runs\/(\d+)\/events$/.exec(url.pathname);
       if (ev && req.method === "GET") {
         if (!allowed(who, "read")) return Response.json({ error: `Missing scope "read"` }, { status: 403 });
+        assertRunVisible(svc, svc.db.get(Number(ev[1])), who);
         return runEvents(svc, Number(ev[1]), req);
       }
 
@@ -420,6 +435,7 @@ export function makeHandler(svc: Service) {
         const p = match(pattern, url.pathname);
         if (!p || method !== req.method) continue;
         if (!allowed(who, scope)) return Response.json({ error: `Missing scope "${scope}"` }, { status: 403 });
+        await limitRoute(svc, who, pattern, p, url);
         const out = await h(svc, p, req, who, url);
         return out instanceof Response ? out : Response.json(out, { headers: noStore });
       }
