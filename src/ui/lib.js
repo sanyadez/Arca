@@ -277,7 +277,14 @@ export class ApiError extends Error {
 }
 
 const listeners = { unauthorized: [], offline: [], online: [] };
-export const onApi = (event, fn) => listeners[event].push(fn);
+/** Listen for unauthorized / offline / online; returns a function that stops listening (for a page's cleanup). */
+export const onApi = (event, fn) => {
+  listeners[event].push(fn);
+  return () => {
+    const i = listeners[event].indexOf(fn);
+    if (i >= 0) listeners[event].splice(i, 1);
+  };
+};
 let offline = false;
 
 function setOffline(v) {

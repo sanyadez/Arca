@@ -1,6 +1,6 @@
 // New / edit source: a five-step wizard (Where → What → When → Keep → Review); an inbox for agents skips What and When.
 // A database / command source dumps one command's output; any source but an inbox can run Before and After commands.
-import { adminTag, api, apiStream, badge, bytes, can, clientBadge, copyText, cronText, duration, esc, h, historyPush, historyReplace, ht, icon, leaveGuard, locale, modal, num, raw, rel, repoKind, stamp, t, tn, toast, toastError, zone, zoneTag } from "../lib.js";
+import { adminTag, api, ApiError, apiStream, badge, bytes, can, clientBadge, copyText, cronText, duration, esc, h, historyPush, historyReplace, ht, icon, leaveGuard, locale, modal, num, onApi, raw, rel, repoKind, stamp, t, tn, toast, toastError, zone, zoneTag } from "../lib.js";
 
 const STEPS = [t("Where"), t("What"), t("When"), t("Keep"), t("Review")];
 const SUBTITLE = [t("Where the folder lives"), t("What to back up"), t("When to back up"), t("What to keep"), t("Check and create")];
@@ -787,6 +787,10 @@ export async function page(el, params, { session, navigate }) {
     window.scrollTo(0, 0);
   };
   window.addEventListener("popstate", onPop);
+  // a schedule checked while the server was out of reach is checked again
+  const offOnline = onApi("online", () => {
+    if (st.cronCheck?.offline) loadNextRuns();
+  });
   historyReplace({ ...(history.state ?? {}), arcaStep: st.step }, location.href);
 
   function canGo(i) {
@@ -846,6 +850,7 @@ export async function page(el, params, { session, navigate }) {
     }
     if (st.step === 2 && st.timeBad && (st.schedMode === "daily" || st.schedMode === "weekly")) return h`<span style="color:var(--danger)">${t("Set a time as HH:MM to continue")}</span>`;
     if (st.step === 2 && cronError()) return h`<span style="color:var(--danger)">${t("This cron is not valid")}</span>`;
+    if (st.step === 2 && st.cronCheck?.offline && cronError() === "") return h`<span class="muted">${t("Could not check the schedule")}</span>`;
     if (st.step === 2 && cronError() === "") return h`<span class="muted">${t("Checking the schedule…")}</span>`;
     if (st.step === 2) return h`${t("{schedule} to {repo}", { schedule: cronText(schedule()), repo: st.repo })}`;
     if (st.step === 3) return h`${t("{rules} · this source only", { rules: Object.keys(st.retention).length ? t("Retention") : t("Keep everything") })}`;
@@ -1428,7 +1433,14 @@ export async function page(el, params, { session, navigate }) {
     if (!box || !expr) return;
     if (st.timeBad && (st.schedMode === "daily" || st.schedMode === "weekly"))
       return (box.innerHTML = h`<div class="err-text">${icon("triangle-alert")}<span>${t("Use HH:MM, e.g. 03:30")}</span></div>`.s);
-    const r = await api(`/api/cron?expr=${encodeURIComponent(expr)}`).catch((e) => ({ valid: false, error: e.message }));
+    const r = await api(`/api/cron?expr=${encodeURIComponent(expr)}`).catch((e) => ({ valid: false, error: e.message, offline: e instanceof ApiError && !e.status }));
+    if (r.offline) {
+      // no answer is not a wrong cron: Next waits, and the check runs again once the connection is back
+      if (st.schedMode === "custom" && expr === st.cron.trim()) st.cronCheck = { expr, pending: true, offline: true };
+      refreshChrome();
+      if (el.contains(box)) box.innerHTML = h`<div class="err-text" style="padding:16px 24px">${icon("unplug")}<span>${t("Could not check the schedule: no connection. It is checked again when the connection is back.")}</span></div>`.s;
+      return;
+    }
     if (!r.valid) r.error = cronProblem(r);
     if (st.schedMode === "custom" && expr === st.cron.trim()) {
       st.cronCheck = { expr, pending: false, error: r.valid ? null : r.error || t("not a valid schedule") };
@@ -1894,5 +1906,8 @@ export async function page(el, params, { session, navigate }) {
   draw();
   if (overSsh()) loadKey();
   if (editing && new URLSearchParams(location.hash.split("?")[1] ?? "").get("remove")) removeSource();
-  return () => window.removeEventListener("popstate", onPop);
+  return () => {
+    window.removeEventListener("popstate", onPop);
+    offOnline();
+  };
 }

@@ -1013,6 +1013,54 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(browser.errors).toEqual([]);
   }, 90_000);
 
+  test("after the connection is back: a cron typed offline is checked again; Settings opened offline load with their fields", async () => {
+    await browser.viewport(1440, 900);
+    await browser.go("sources/new");
+    const r = await browser.eval(`(async () => {
+      const w = (ms) => new Promise((r) => setTimeout(r, ms));
+      const $ = (s) => document.querySelector(s);
+      const { api } = await import("/assets/lib.js");
+      const type = (sel, v) => { const i = $(sel); i.value = v; i.dispatchEvent(new Event("input", { bubbles: true })); };
+      type("#f-path", "/tmp");
+      await w(200);
+      $("#next").click();
+      await w(1200);
+      $("#next").click();
+      await w(500);
+      $('[data-sched="custom"]').click();
+      await w(300);
+      const real = window.fetch;
+      window.fetch = () => Promise.reject(new TypeError("Failed to fetch"));
+      type("#f-cron", "6 4 * * *");
+      await w(900);
+      const offline = { next: $("#next").disabled, box: $("#next-runs").textContent.includes("Could not check"), foot: $(".wiz-foot .grow").textContent.trim() };
+      window.fetch = real;
+      await api("/api/overview").catch(() => {}); // the connection is back
+      await w(900);
+      const back = { next: $("#next").disabled, runs: $("#next-runs").querySelectorAll(".next-run").length };
+      // Settings opened while offline
+      window.fetch = () => Promise.reject(new TypeError("Failed to fetch"));
+      location.hash = "#/runs";
+      await w(400);
+      if (document.querySelector(".scrim .modal")) document.querySelector(".scrim .m-foot .btn.danger").click();
+      await w(300);
+      location.hash = "#/settings";
+      await w(600);
+      const settingsOffline = { field: !!$("#set-name"), readOnly: document.body.textContent.includes("Set by an admin") };
+      window.fetch = real;
+      await api("/api/overview").catch(() => {});
+      await w(1200);
+      return { offline, back, settingsOffline, settingsBack: !!$("#set-name") };
+    })()`);
+    expect(r).toEqual({
+      offline: { next: true, box: true, foot: "Could not check the schedule" },
+      back: { next: false, runs: 5 },
+      settingsOffline: { field: false, readOnly: false },
+      settingsBack: true,
+    });
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
+
   test("a wrong or empty time keeps Next and Save off", async () => {
     await browser.viewport(1440, 900);
     await browser.go("sources/documents-with-a-rather-long-name/edit");

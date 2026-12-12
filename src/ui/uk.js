@@ -1186,6 +1186,8 @@ export const UK = {
   "arca-src {v} on {host}: update it to {current}": "arca-src {v} на {host}: оновіть до {current}",
   "arca-src on {host} is too old: update it to {current}": "arca-src на {host} застарий: оновіть до {current}",
   "Backups keep working. The new version also stops a dump in a container when its backup is cancelled or the connection drops. Run this on {host}:": "Бекапи працюють і далі. Нова версія ще й зупиняє дамп у контейнері, коли його бекап скасовано чи зв'язок обірвався. Виконайте це на {host}:",
+  "Could not check the schedule: no connection. It is checked again when the connection is back.": "Не вдалося перевірити розклад: немає зв'язку. Його перевірять знову, щойно зв'язок повернеться.",
+  "Could not check the schedule": "Не вдалося перевірити розклад",
   "Stop signing (remove the saved secret)": "Не підписувати (видалити збережений секрет)",
   "Telegram does not know this bot token: copy it from @BotFather again.": "Telegram не знає цього токена бота: скопіюйте його з @BotFather ще раз.",
   "Test failed: {error}": "Тест не вдався: {error}",

@@ -1,11 +1,18 @@
 // Settings: what this server is and how it is set up; the web UI's own preferences; the config file.
-import { api, bindLang, can, h, ht, icon, langField, leaveGuard, locale, modal, raw, rel, t, tn, toast, toastError, zone } from "../lib.js";
+import { api, ApiError, bindLang, can, h, ht, icon, langField, leaveGuard, locale, modal, raw, rel, t, tn, toast, toastError, zone } from "../lib.js";
 
 export async function page(el, _params, { session }) {
   const s = session.server;
   const isAdmin = can(session, "admin");
   // Admin: the server's settings from the config, edited here and saved together.
-  let saved = isAdmin ? await api("/api/settings").catch(() => null) : null;
+  // No answer (offline): the page is not drawn read-only as if for a non-admin; it waits and loads when the
+  // connection is back.
+  let saved = isAdmin
+    ? await api("/api/settings").catch((e) => {
+        if (e instanceof ApiError && !e.status) throw e;
+        return null;
+      })
+    : null;
   let form = saved && formOf(saved);
   const theme = localStorage.getItem("arca-theme") || "system";
   const [version, build] = s.version.split(" ");
