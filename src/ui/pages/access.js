@@ -24,7 +24,11 @@ export async function page(el, _params, { session }) {
   async function load() {
     let tokens = null;
     if (isAdmin) {
-      tokens = await api("/api/tokens").catch((e) => (toastError(e), []));
+      tokens = await api("/api/tokens").catch((e) => {
+        if (!e.status) throw e; // offline: the page waits under its title
+        toastError(e);
+        return [];
+      });
       inboxes = ((await api("/api/sources").catch(() => [])) ?? []).filter((s) => s.path.startsWith("inbox://")).map((s) => s.name);
     }
     draw(tokens);

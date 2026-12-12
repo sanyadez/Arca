@@ -260,8 +260,13 @@ let offline = false;
 function setOffline(v) {
   if (offline === v) return;
   offline = v;
+  document.body.classList.toggle("offline", v);
   for (const fn of listeners[v ? "offline" : "online"]) fn();
 }
+
+// The last answer to each GET, so a page opened while the server is unreachable still shows what it last knew.
+const lastGood = new Map();
+const LAST_GOOD_MAX = 40;
 
 export async function api(path, { method = "GET", body, signal } = {}) {
   let res;
@@ -276,16 +281,26 @@ export async function api(path, { method = "GET", body, signal } = {}) {
   } catch (e) {
     if (e.name === "AbortError") throw e;
     setOffline(true);
+    if (method === "GET" && lastGood.has(path)) return structuredClone(lastGood.get(path));
     throw new ApiError(0, t("Lost connection to the server"));
   }
   setOffline(false);
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== "/api/session") for (const fn of listeners.unauthorized) fn(data.reason);
   if (!res.ok) throw new ApiError(res.status, data.error ?? `HTTP ${res.status}`, data);
+  if (method === "GET") {
+    lastGood.delete(path);
+    lastGood.set(path, data);
+    if (lastGood.size > LAST_GOOD_MAX) lastGood.delete(lastGood.keys().next().value);
+  }
   return data;
 }
 
 export const isOffline = () => offline;
+
+let serverHost = null;
+export const setServerHost = (host) => (serverHost = host);
+export const offlineWait = () => h`<div class="sk-wait muted small">${icon("loader-circle")}<span>${t("Waiting for {host}…", { host: serverHost ?? location.host })}</span></div>`;
 
 /**
  * A page's load failed. A lost connection shows the offline banner; a server error is a toast; anything else is a
@@ -295,6 +310,8 @@ export function loadFailed(e, el) {
   if (e?.name === "AbortError") return;
   if (e instanceof ApiError) {
     if (e.status) toastError(e);
+    // Nothing loaded yet: say what the page is waiting for under its title.
+    else if (el && !el.querySelector(".sk-wait")) el.querySelector(".page-head")?.insertAdjacentHTML("afterend", offlineWait().s);
     return;
   }
   console.error(e);
@@ -336,7 +353,8 @@ export function toast(message, kind = "info") {
   }
 }
 
-export const toastError = (e) => toast(e?.message ?? String(e), "error");
+// A lost connection has its own banner, so it is not a toast too.
+export const toastError = (e) => (e instanceof ApiError && !e.status ? undefined : toast(e?.message ?? String(e), "error"));
 
 // ── modal ──
 

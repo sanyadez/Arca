@@ -1,7 +1,7 @@
 // Arca web UI: shell (sidebar / phone tab bar), hash router, session, theme, sign-in, connection banner.
 import { SPRITE } from "./icons.js";
 import { close as closeDropdown, watch as watchDropdowns } from "./dropdown.js";
-import { api, bindLang, h, ht, icon, langSelect, num, onApi, raw, setZone, t, tn, toast } from "./lib.js";
+import { api, ApiError, bindLang, h, ht, icon, langSelect, num, offlineWait, onApi, raw, setServerHost, setZone, t, tn, toast } from "./lib.js";
 
 const NAV = [
   { path: "", label: t("Overview"), icon: "layout-grid" },
@@ -152,12 +152,16 @@ async function route() {
   const m = matchRoute(path);
   if (path === "more") return renderMore(pageEl);
   if (!m) return renderLater(pageEl, path);
-  pageEl.innerHTML = h`<div class="page-head"><div><span class="sk big" style="width:240px"></span></div></div>`.s;
+  // While loading, and while the server cannot be reached, the page keeps its title.
+  const item = [...NAV, ...NAV_BOTTOM].find((n) => n.path === path.split("/")[0]);
+  pageEl.innerHTML = h`<div class="page-head"><div>${item ? h`<h1 class="top-h1">${item.label}</h1>` : h`<span class="sk big" style="width:240px"></span>`}</div></div>
+    <div class="card sk-page">${offlineWait()}${[70, 90, 60, 80, 75].map((w) => h`<div class="sk-row"><span class="sk" style="width:${w}%"></span></div>`)}</div>`.s;
   try {
     const mod = await m.load();
     if (currentPath() !== path) return; // navigated away while loading
     cleanup = (await mod.page(pageEl, m.params, { session, navigate })) ?? null;
   } catch (e) {
+    if (e instanceof ApiError && !e.status) return; // offline: the skeleton and its title stay until the connection is back
     pageEl.innerHTML = h`<div class="notice danger">${icon("triangle-alert")}<div>${e.message ?? e}</div></div>`.s;
   }
 }
@@ -244,6 +248,7 @@ fetch("/api/health")
   .then((r) => r.json())
   .then((j) => {
     serverHost = j.host ?? null;
+    setServerHost(serverHost);
     const title = document.querySelector(".signin h1");
     if (title && serverHost) title.textContent = t("Sign in to {host}", { host: serverHost });
   })

@@ -288,8 +288,11 @@ textarea.input:focus { padding: 7px 11px; }
 .checklist .step { display: grid; grid-template-columns: 32px 1fr auto; gap: 16px; align-items: start; padding: 22px 32px; position: relative; }
 .checklist .num-c { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: var(--text-sm); border: 1px solid var(--border-strong); color: var(--text-muted); background: var(--surface); position: relative; z-index: 1; }
 .checklist .step.current .num-c { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.checklist .num-c svg { width: 16px; height: 16px; }
+.checklist .first-backup { display: flex; align-items: center; gap: 12px; margin: 0 32px 22px; padding: 12px 16px; border-radius: var(--radius-md); background: var(--surface-2); color: var(--text-muted); }
+.checklist .first-backup > div { flex: 1; min-width: 160px; }
 .checklist .step.done .num-c { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent); }
-.checklist .step:not(:last-child)::after { content: ""; position: absolute; left: 47px; top: 54px; bottom: -22px; width: 1px; background: var(--border-strong); }
+.checklist .step:has(+ .step)::after { content: ""; position: absolute; left: 47px; top: 54px; bottom: -22px; width: 1px; background: var(--border-strong); }
 .checklist .t1 { font-weight: 600; font-size: var(--text-md); }
 .checklist .step:not(.current) .t1 { font-weight: 500; color: var(--text-muted); }
 .checklist .t2 { color: var(--text-muted); margin-top: 2px; }
@@ -347,6 +350,13 @@ textarea.input:focus { padding: 7px 11px; }
 /* skeleton */
 .sk { display: inline-block; height: 12px; border-radius: 4px; background: var(--border); animation: pulse 1.4s ease-in-out infinite; }
 .sk.big { height: 26px; width: 60%; }
+.sk-page .sk-row { padding: 14px 24px; border-top: 1px solid var(--border); }
+.sk-wait { display: none; align-items: center; gap: 8px; padding: 12px 24px; }
+.sk-wait svg { width: 14px; height: 14px; }
+body.offline .sk-wait { display: flex; }
+#page > .sk-wait { padding: 0 0 12px; }
+/* Offline: what the page last knew stays, its actions wait for the server. */
+body.offline #page button.btn, body.offline #page a.btn.primary { pointer-events: none; opacity: 0.5; }
 @keyframes pulse { 50% { opacity: .5; } }
 
 /* ── tablet and phone ── */
@@ -577,7 +587,10 @@ select.input { appearance: auto; }
   .page-head > *, .page-head .actions > * { min-width: 0; max-width: 100%; }
   .page-head .actions .chip-group .chip { flex: none; }
   .checklist .step { padding: 18px 16px; gap: 12px; }
-  .checklist .step:not(:last-child)::after { left: 31px; }
+  .checklist .step:has(+ .step)::after { left: 31px; }
+  .checklist .step { grid-template-columns: 32px 1fr; }
+  .checklist .step > div:last-child:not(:empty) { grid-column: 2; }
+  .checklist .first-backup { margin: 0 16px 18px; flex-wrap: wrap; }
   .checklist .step > div { min-width: 0; }
 }
 a.list-row, a.list-row:hover { color: var(--text); text-decoration: none; }

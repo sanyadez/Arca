@@ -24,7 +24,8 @@ export async function page(el, _params, { session, navigate }) {
   }
 
   function draw(o) {
-    if (o.repos.length === 0) return drawFirstRun(o);
+    // The checklist stays until the first backup has run, so steps 2 and 3 are seen too.
+    if (o.repos.length === 0 || (o.sources.every((s) => !s.lastRun && !s.runId) && o.repos.every((r) => !r.stats?.snapshots))) return drawFirstRun(o);
     const m = o.metrics;
     const canBackup = can(session, "backup");
     const pageActions = () => h`<button class="btn secondary" data-all="check" ${canBackup ? "" : "disabled"}>${icon("shield-check")}${t("Check repositories")}</button>
@@ -92,7 +93,17 @@ export async function page(el, _params, { session, navigate }) {
     }));
   }
 
+  let kitSaved = null;
   function drawFirstRun(o) {
+    const repo = o.repos.length > 0, source = o.sources.length > 0, kit = repo && !!kitSaved && o.repos.every((r) => kitSaved[r.name]);
+    if (repo && kitSaved === null) {
+      kitSaved = {};
+      api("/api/recovery").then((k) => { kitSaved = k.state.saved; if (!stopped && !listOpenIn(el)) draw(o); }).catch(() => {});
+    }
+    const done = [repo, source, kit].filter(Boolean).length;
+    const state = (ok, ready) => (ok ? "done" : ready ? "current" : "");
+    const later = h`<span class="muted small">${t("After step 1")}</span>`;
+    const doneTag = h`<span class="muted small hide-phone">${t("Done")}</span>`;
     el.innerHTML = h`
       <div class="page-head">
         <div><h1>${t("Welcome to Arca")}</h1><div class="sub">${t("Nothing is backed up yet. Three steps to set up backups you can restore.")}</div></div>
@@ -100,10 +111,11 @@ export async function page(el, _params, { session, navigate }) {
       </div>
       <div class="two-col">
         <div class="card checklist">
-          <div class="card-head"><span>${t("Get started")}</span><span class="mono small muted" style="font-weight:400">${t("{done} of {total} done", { done: 0, total: 3 })}</span></div>
-          ${step(1, "current", t("Create a repository"), t("Where encrypted backups live"), h`<a class="btn primary" href="#/repositories?new=1">${icon("plus")}${t("Create repository")}</a>`)}
-          ${step(2, "", t("Add a source"), t("A folder here or on another machine"), h`<span class="muted small">${t("After step 1")}</span>`)}
-          ${step(3, "", t("Keep the recovery kit"), ht("{cmd} and the password, away from this server", { cmd: h`<span class="mono">arca-restore</span>` }), h`<span class="muted small">${t("After step 1")}</span>`)}
+          <div class="card-head"><span>${t("Get started")}</span><span class="mono small muted" style="font-weight:400">${t("{done} of {total} done", { done, total: 3 })}</span></div>
+          ${step(1, state(repo, true), t("Create a repository"), t("Where encrypted backups live"), repo ? doneTag : h`<a class="btn primary" href="#/repositories?new=1">${icon("plus")}${t("Create repository")}</a>`)}
+          ${step(2, state(source, repo), t("Add a source"), t("A folder here or on another machine"), source ? doneTag : repo ? h`<a class="btn primary" href="#/sources/new">${icon("plus")}${t("New source")}</a>` : later)}
+          ${step(3, state(kit, repo && source), t("Keep the recovery kit"), ht("{cmd} and the password, away from this server", { cmd: h`<span class="mono">arca-restore</span>` }), kit ? doneTag : repo ? h`<a class="btn ${source ? "primary" : "secondary"}" href="#/recovery">${icon("life-buoy")}${t("Open recovery kit")}</a>` : later)}
+          ${source ? h`<div class="first-backup">${icon("play")}<div class="grow small">${o.sources.some((s) => s.next) ? t("The first backup runs on schedule: {when}.", { when: rel(o.sources.filter((s) => s.next).map((s) => s.next).sort()[0]) }) : t("Run the first backup to finish setting up.")}</div>${can(session, "backup") ? h`<button class="btn ${kit ? "primary" : "secondary"} sm" id="first-backup">${t("Back up now")}</button>` : ""}</div>` : ""}
         </div>
         <div class="card pad how">
           <b style="font-weight:600">${t("How Arca works")}</b>
@@ -113,6 +125,8 @@ export async function page(el, _params, { session, navigate }) {
         </div>
       </div>
       <p class="muted small" style="margin-top:20px">${ht("Prefer the command line? {init}, then {backup}.", { init: h`<span class="mono">arca init</span>`, backup: h`<span class="mono">arca backup</span>` })}</p>`.s;
+    const fb = el.querySelector("#first-backup");
+    if (fb) fb.onclick = () => runAll("backup", o.sources.map((s) => s.name));
   }
 
   async function runAll(kind, names) {
@@ -327,5 +341,5 @@ function upcomingRow(u) {
 }
 
 function step(n, state, title, sub, action) {
-  return h`<div class="step ${state}"><span class="num-c">${n}</span><div><div class="t1">${title}</div><div class="t2">${sub}</div></div><div>${action}</div></div>`;
+  return h`<div class="step ${state}"><span class="num-c">${state === "done" ? icon("check") : n}</span><div><div class="t1">${title}</div><div class="t2">${sub}</div></div><div>${action}</div></div>`;
 }

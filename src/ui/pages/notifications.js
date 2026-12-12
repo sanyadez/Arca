@@ -100,6 +100,7 @@ export async function page(el, _params, { session }) {
     try {
       data = await api("/api/notifications");
     } catch (e) {
+      if (!e.status) throw e; // offline: the page waits under its title
       toastError(e);
       data = { channels: [], recent: [], repeatHours: 24 };
     }
