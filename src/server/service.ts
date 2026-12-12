@@ -1461,7 +1461,7 @@ async function findNodeOrThrow(repo: Repository, tree: string, path: string) {
 
 /** A prune's summary: with versioning or object lock the deleted packs stay as old versions until the lifecycle rule. */
 export function pruneResult(p: { bytesFreed: number; packsDeleted: number; packsRepacked: number }, prot: BucketProtection | null) {
-  const later = keepsDeleted(prot) && p.packsDeleted > 0;
+  const later = keepsDeleted(prot) && p.packsDeleted + p.packsRepacked > 0; // a repacked pack is deleted too
   const summary = `${formatBytes(p.bytesFreed)} ${later ? "to be freed later" : "freed"} (${p.packsDeleted} packs deleted, ${p.packsRepacked} repacked)`;
   return {
     summary: later ? `${summary}; the bucket keeps old versions, so the space is freed when its lifecycle rule removes them` : summary,

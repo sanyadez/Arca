@@ -6,6 +6,7 @@
 import { parseArgs } from "node:util";
 import { readFile } from "node:fs/promises";
 import { openBackend } from "./backends";
+import { S3Backend, keepsDeleted } from "./backends/s3";
 import { Repository } from "./core/repo";
 import { backup } from "./core/backup";
 import { restore } from "./core/restore";
@@ -314,6 +315,7 @@ async function main(argv: string[]) {
         if (o.prune && !o["dry-run"]) {
           const p = await withLock(repo, true, "prune", () => prune(repo));
           out(`Freed ${formatBytes(p.bytesFreed)} (packs deleted ${p.packsDeleted}, repacked ${p.packsRepacked})`, p);
+          await freedLater(repo, p.packsDeleted + p.packsRepacked);
         }
         break;
       }
@@ -323,6 +325,7 @@ async function main(argv: string[]) {
           `${p.dryRun ? "Would free" : "Freed"} ${formatBytes(p.bytesFreed)} (packs to delete ${p.packsDeleted}, to repack ${p.packsRepacked})`,
           p,
         );
+        if (!p.dryRun) await freedLater(repo, p.packsDeleted + p.packsRepacked);
         break;
       }
       case "check": {
@@ -366,3 +369,10 @@ main(process.argv.slice(2)).catch((e) => {
   console.error(`arca: ${e?.message ?? e}`);
   process.exit(process.exitCode && process.exitCode !== 0 ? process.exitCode : 2);
 });
+
+/** S3 with versioning or object lock: the deleted packs stay as old versions until the bucket's lifecycle rule. */
+async function freedLater(repo: Repository, deleted: number) {
+  if (!deleted || !(repo.backend instanceof S3Backend)) return;
+  if (keepsDeleted(await repo.backend.protection().catch(() => null)))
+    console.error("Note: the bucket keeps old versions (versioning or object lock), so the space is freed when its lifecycle rule removes them.");
+}

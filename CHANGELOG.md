@@ -5,6 +5,18 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ## Unreleased
 
+### S3: protection from deletion
+
+- Test connection (Add repository, Edit connection) and the repository card show whether the bucket has versioning and
+  object lock (mode and default retention). A key that may not read these settings shows "unknown", not an error.
+  With neither, the card says the key Arca holds can delete every backup.
+- Prune on a bucket with versioning or object lock says the space is freed later, when the bucket's lifecycle rule
+  removes the old versions (web UI runs and the CLI).
+- [docs/s3.md](docs/s3.md): a versioned bucket, a key for Arca without `DeleteObjectVersion` and without rights to
+  change the bucket (policy for AWS and MinIO), a lifecycle rule for old versions, object lock; what this protects
+  against and what not; recovery after a malicious deletion (rewind the prefix to the moment before it, then
+  `check --read-data`), tried on MinIO.
+
 ### Web UI fixes after the beta.6 review
 
 - The user menu (Sign out) opens again on a desktop; Back up again / Run again work again after a failure. A test

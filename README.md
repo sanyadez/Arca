@@ -91,7 +91,9 @@ Works now:
 - AES-256-GCM, a separate key per repository behind a password (scrypt); several passwords per repository.
 - Storage: a local folder, SFTP (through the system OpenSSH), S3-compatible buckets (AWS, Backblaze B2, Cloudflare R2,
   Hetzner, Wasabi, MinIO…) through Bun's built-in S3 client, WebDAV (Nextcloud, ownCloud, NAS servers) over plain
-  HTTP requests; a server's own certificate is trusted by pinning its CA or fingerprint.
+  HTTP requests; a server's own certificate is trusted by pinning its CA or fingerprint. On S3, a bucket with
+  versioning and a key that cannot remove versions keep backups safe even from a server that was taken over:
+  [docs/s3.md](docs/s3.md).
 - Sources: local folders, folders on other machines over SSH (with an optional forced command), and clients:
   machines that back up their own folders to the server, encrypting locally, append-only.
 - Restore of a whole snapshot or a part of it into a new folder; existing files are never overwritten.

@@ -226,7 +226,8 @@ describe("S3 bucket protection: versioning and object lock", () => {
     expect(kept.summary).toBe("5.0 MiB to be freed later (3 packs deleted, 1 repacked); the bucket keeps old versions, so the space is freed when its lifecycle rule removes them");
     expect(kept.details).toMatchObject({ freedLater: true, protection: { versioning: "enabled" } });
     expect(pruneResult(p, { versioning: "unknown", lock: { mode: "COMPLIANCE", days: 7, years: null } }).details.freedLater).toBe(true);
-    expect(pruneResult({ ...p, packsDeleted: 0 }, { versioning: "enabled", lock: "off" }).details.freedLater).toBe(false);
+    expect(pruneResult({ ...p, packsDeleted: 0 }, { versioning: "enabled", lock: "off" }).details.freedLater).toBe(true); // repacked packs are deleted too
+    expect(pruneResult({ ...p, packsDeleted: 0, packsRepacked: 0 }, { versioning: "enabled", lock: "off" }).details.freedLater).toBe(false);
   });
 
   test("a whole repository life on a versioned bucket: prune does not fail, and the connection test and stats show it", async () => {
