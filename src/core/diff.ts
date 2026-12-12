@@ -45,8 +45,8 @@ export class Differ {
     return sum;
   }
 
-  /** Change marks for the entries of one directory. */
-  async dir(treeId: string, prevTreeId: string | undefined): Promise<Map<string, DiffEntry>> {
+  /** Change marks for the entries of one directory, and the entries only the previous tree has. */
+  async dir(treeId: string, prevTreeId: string | undefined): Promise<{ marks: Map<string, DiffEntry>; removed: TreeNode[] }> {
     const [t, tp] = await Promise.all([loadTree(this.repo, treeId), prevTreeId ? loadTree(this.repo, prevTreeId) : null]);
     const prev = new Map((tp?.nodes ?? []).map((n) => [n.name, n]));
     const out = new Map<string, DiffEntry>();
@@ -56,7 +56,8 @@ export class Differ {
       if (n.type === "dir" && n.subtree) e.added = await this.added(n.subtree, p?.type === "dir" ? p.subtree : undefined);
       out.set(n.name, e);
     }
-    return out;
+    const names = new Set(t.nodes.map((n) => n.name));
+    return { marks: out, removed: (tp?.nodes ?? []).filter((n) => !names.has(n.name)) };
   }
 }
 

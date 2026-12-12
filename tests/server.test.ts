@@ -292,7 +292,8 @@ describe("service: a damaged snapshot file", () => {
       expect(again.status).toBe("ok");
       // Compare in Snapshots: browse one snapshot against any other, not only its parent.
       const cmp = await call("GET", `/api/repos/main/snapshots/${again.snapshot}/browse?against=${snap.slice(0, 8)}`);
-      expect(cmp.comparedWith.id).toBe(snap);
+      expect(cmp.comparedWith).toMatchObject({ id: snap, source: "test" });
+      expect(cmp.removed).toEqual([]);
       v = (await call("GET", "/api/overview")).repos[0].integrity;
       expect(v.steps[1].done).toBeTruthy();
       expect(v.problems[0].resolved).toMatchObject({ how: "backed-up" });
@@ -300,6 +301,49 @@ describe("service: a damaged snapshot file", () => {
       expect((await big()).damaged).toBeUndefined(); // the backup uploaded the same blobs again
       expect((await call("POST", "/api/repos/main/check?wait=1", { readData: 1 })).status).toBe("ok");
       expect((await call("POST", "/api/repos/main/prune?wait=1")).status).toBe("ok");
+    } finally {
+      await svc.stop();
+    }
+  });
+
+  test("compare two snapshots: new, changed, unchanged and removed, also in a nested folder", async () => {
+    const root = await tmp("arca-test-srv-cmp-");
+    const src = join(root, "src");
+    await makeTree(src);
+    await Repository.init(new LocalBackend(join(root, "repo")), "srv-pass", { kdf: FAST_KDF, chunker: SMALL_CHUNKER });
+    await writeFile(join(root, "pass"), "srv-pass\n");
+    const cfg = validateConfig(
+      {
+        dataDir: join(root, "data"),
+        tokens: [{ name: "admin", sha256: hashToken("adm"), scopes: ["admin"] }],
+        repos: { main: { url: join(root, "repo"), passwordFile: join(root, "pass"), prune: "", check: "" } },
+        sources: { test: { path: src, repo: "main" } },
+      },
+      root,
+    );
+    const svc = new Service(cfg, () => {}, new RunsDb(":memory:"));
+    const call = async (path: string, method = "GET") =>
+      (await (await makeHandler(svc)(new Request(`http://x${path}`, { method, headers: { authorization: "Bearer adm" } }))).json()) as any;
+    try {
+      const first = (await call("/api/sources/test/backup?wait=1", "POST")).snapshot as string;
+      await writeFile(join(src, "hello.txt"), "Hello again!\n");
+      await writeFile(join(src, "docs/deep/added.md"), "new\n");
+      await rm(join(src, "app.log"));
+      await rm(join(src, "docs/deep/er"), { recursive: true });
+      const second = (await call("/api/sources/test/backup?wait=1", "POST")).snapshot as string;
+      const marks = (l: any) => Object.fromEntries(l.items.map((i: any) => [i.name, i.change ?? "same"]));
+      const top = await call(`/api/repos/main/snapshots/${second}/browse?against=${first}`);
+      expect(top.comparedWith).toMatchObject({ id: first, source: "test", root: src });
+      expect(marks(top)).toMatchObject({ "hello.txt": "changed", "big.bin": "same", docs: "changed", "node_modules": "same" });
+      expect(top.items.find((i: any) => i.name === "docs").added).toBe(4);
+      expect(top.removed.map((r: any) => r.name)).toEqual(["app.log"]);
+      const deep = await call(`/api/repos/main/snapshots/${second}/browse?against=${first}&path=docs/deep`);
+      expect(marks(deep)).toEqual({ "added.md": "new" });
+      expect(deep.removed).toMatchObject([{ name: "er", type: "dir" }]);
+      // The other way round, the removed file is new.
+      const back = await call(`/api/repos/main/snapshots/${first}/browse?against=${second}`);
+      expect(marks(back)["app.log"]).toBe("new");
+      expect(back.removed).toEqual([]);
     } finally {
       await svc.stop();
     }

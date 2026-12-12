@@ -115,6 +115,9 @@ h2.section .muted { font-size: var(--text-sm); font-weight: 400; }
 .tag.new { background: var(--info-soft); color: var(--info); }
 .tag.changed { background: var(--warn-soft); color: var(--text); }
 .tag.damaged { background: var(--warn-soft); color: var(--warn); }
+.tag.removed { background: var(--danger-soft); color: var(--danger); }
+tr.removed td { color: var(--text-muted); }
+tr.removed .rm-name { text-decoration: line-through; }
 
 /* ── cards and metrics ── */
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); }

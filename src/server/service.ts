@@ -785,15 +785,19 @@ export class Service {
     if (node.type !== "dir") throw new HttpError(400, `Not a folder: ${path}`);
     const tree = await loadTree(repo, node.subtree!);
     let marks: Map<string, { change: string | null; added?: number }> | undefined;
-    let comparedWith: { id: string; time: string } | null = null;
+    let comparedWith: { id: string; time: string; source: string; root: string } | null = null;
+    let removed: { name: string; type: string; size?: number; mtime: number }[] | undefined;
     // Compared with its parent, or with any other snapshot of the repository (Compare in Snapshots).
     const base = o.against ? (await repo.findSnapshot(o.against)).id : o.compare ? snapshot.parent : null;
     if (base) {
       const parent = (await repo.listSnapshots()).find((x) => x.id === base);
       if (parent) {
-        comparedWith = { id: parent.id, time: parent.snapshot.time };
+        comparedWith = { id: parent.id, time: parent.snapshot.time, source: parent.snapshot.source, root: parent.snapshot.root };
         const prevNode = await findNodeOrNull(repo, parent.snapshot.tree, path);
-        marks = await new Differ(repo).dir(node.subtree!, prevNode?.type === "dir" ? prevNode.subtree : undefined);
+        const d = await new Differ(repo).dir(node.subtree!, prevNode?.type === "dir" ? prevNode.subtree : undefined);
+        marks = d.marks;
+        // Only what the older snapshot had in this folder; listed once, with the first page.
+        removed = d.removed.sort((a, b) => NAME_ORDER.compare(a.name, b.name)).map((n) => ({ name: n.name, type: n.type, size: n.size, mtime: n.mtime }));
       }
     }
     const offset = o.offset ?? 0;
@@ -809,7 +813,7 @@ export class Service {
     const items = sorted
       .slice(offset, offset + limit)
       .map(({ content, inode, subtree, ...n }) => ({ ...n, ...(marks?.get(n.name) ?? {}), ...(n.type === "file" && content && lost(content) ? { damaged: true } : {}) }));
-    return { snapshot: id, path, total: tree.nodes.length, offset, items, comparedWith };
+    return { snapshot: id, path, total: tree.nodes.length, offset, items, comparedWith, ...(removed ? { removed: offset ? [] : removed } : {}) };
   }
 
   async searchFiles(q: string, f: { repo?: string; source?: string; snapshot?: string; owner?: string; limit?: number }, signal?: AbortSignal) {

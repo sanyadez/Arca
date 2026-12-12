@@ -74,6 +74,8 @@ export async function page(el, { repo, id }, { session, navigate }) {
     }
   }
 
+  // A snapshot of another source or folder has nothing in common path by path.
+  const otherRoot = (c) => c && (c.source !== snap.source || c.root !== snap.root);
   const full = (name) => (path ? `${path}/${name}` : name);
   const root = () => snap.root.replace(/^ssh:\/\/[^/]+/, "");
   const shownPath = (p) => (root() + (p ? `/${p}` : "")).replace(/\/+/g, "/");
@@ -83,6 +85,9 @@ export async function page(el, { repo, id }, { session, navigate }) {
     el.querySelector("#folder").innerHTML = h`
       <div class="card-head" style="font-weight:400;flex-wrap:wrap"><span><span class="mono" style="font-weight:600">${shownPath(path)}</span> <span class="muted small">· ${tn("{n} item", "{n} items", l.total)}</span></span>
         ${l.comparedWith ? h`<span class="muted small">${ht("Compared with {id} {time}", { id: h`<span class="mono" style="color:var(--text)">${l.comparedWith.id.slice(0, 8)}</span>`, time: stamp(Date.parse(l.comparedWith.time)) })}</span>` : ""}</div>
+      ${otherRoot(l.comparedWith) ? h`<div class="notice warn" style="margin:0 16px 12px">${icon("triangle-alert")}<div>${l.comparedWith.source !== snap.source
+        ? t("{id} is a snapshot of another source, {source}: every file here shows as new and its files as removed.", { id: l.comparedWith.id.slice(0, 8), source: l.comparedWith.source })
+        : t("{id} was taken of another folder, {root}: every file here shows as new and its files as removed.", { id: l.comparedWith.id.slice(0, 8), root: l.comparedWith.root.replace(/^ssh:\/\/[^/]+/, "") })}</div></div>` : ""}
       ${path ? h`<button class="list-row btn ghost" id="up" style="width:100%;justify-content:flex-start;border-radius:0">${icon("chevron-left")}<span class="mono small">..</span></button>` : ""}
       <div class="table-wrap"><table class="t">
         <thead><tr><th class="cb"><input type="checkbox" class="cbx" id="all" aria-label="${t("Select all")}" /></th><th>${t("Name")}</th>${compare ? h`<th class="hide-phone">${t("Change")}</th>` : ""}<th class="right hide-phone">${t("Size")}</th><th class="hide-phone">${t("Modified")}</th><th class="hide-phone">${t("Permissions")}</th><th class="hide-phone">${t("Owner")}</th></tr></thead>
@@ -93,13 +98,20 @@ export async function page(el, { repo, id }, { session, navigate }) {
             <td class="cb"><input type="checkbox" class="cbx" data-sel="${p}" ${sel ? raw("checked") : ""} aria-label="${t("Select {name}", { name: it.name })}" /></td>
             <td class="mono" style="font-size:var(--text-sm)">${icon(it.type === "dir" ? "folder" : it.type === "symlink" ? "link" : "file")} ${it.name}${it.type === "dir" ? "/" : ""}${it.target ? h` <span class="muted">→ ${it.target}</span>` : ""}${it.damaged ? h` <span class="tag damaged" title="${t("The last check found part of this file's data missing or damaged")}">${t("damaged")}</span>` : ""}
               <div class="sub show-phone">${it.change === "new" ? h`<span class="tag new">${t("new")}</span> ` : it.change === "changed" ? h`<span class="tag changed">${t("changed")}</span> ` : ""}${it.type === "dir" ? "" : `${bytes(it.size ?? 0)} · `}${stamp(it.mtime)}</div></td>
-            ${compare ? h`<td class="hide-phone">${it.change === "new" ? h`<span class="tag new">${t("new")}</span>` : it.change === "changed" ? h`<span class="tag changed">${t("changed")}</span>` : ""}${it.type === "dir" && it.added ? h` <span class="mono small muted">${bytes(it.added, { plus: true })}</span>` : ""}</td>` : ""}
+            ${compare ? h`<td class="hide-phone nowrap">${it.change === "new" ? h`<span class="tag new">${t("new")}</span>` : it.change === "changed" ? h`<span class="tag changed">${t("changed")}</span>` : ""}${it.type === "dir" && it.added ? h` <span class="mono small muted">${bytes(it.added, { plus: true })}</span>` : ""}</td>` : ""}
             <td class="num hide-phone">${it.type === "dir" ? "—" : bytes(it.size ?? 0)}</td>
             <td class="mono nowrap hide-phone">${stamp(it.mtime)}</td>
             <td class="mono muted hide-phone">${modeString(it.mode, it.type)}</td>
             <td class="mono muted hide-phone">${it.uid}:${it.gid}</td></tr>`;
-        })}</tbody></table></div>
-      <div class="pager"><span>${t("{shown} of {total} in this folder", { shown: num(l.items.length), total: num(l.total) })}</span>
+        })}${(l.removed ?? []).map((it) => h`<tr class="removed" title="${t("Only in {id}: it cannot be restored from this snapshot", { id: l.comparedWith.id.slice(0, 8) })}">
+            <td class="cb"></td>
+            <td class="mono" style="font-size:var(--text-sm)">${icon(it.type === "dir" ? "folder" : it.type === "symlink" ? "link" : "file")} <span class="rm-name">${it.name}${it.type === "dir" ? "/" : ""}</span>
+              <div class="sub show-phone"><span class="tag removed">${t("removed")}</span> ${it.type === "dir" ? "" : `${bytes(it.size ?? 0)} · `}${stamp(it.mtime)}</div></td>
+            ${compare ? h`<td class="hide-phone nowrap"><span class="tag removed">${t("removed")}</span></td>` : ""}
+            <td class="num hide-phone">${it.type === "dir" ? "—" : bytes(it.size ?? 0)}</td>
+            <td class="mono nowrap hide-phone">${stamp(it.mtime)}</td>
+            <td class="hide-phone"></td><td class="hide-phone"></td></tr>`)}</tbody></table></div>
+      <div class="pager"><span>${t("{shown} of {total} in this folder", { shown: num(l.items.length), total: num(l.total) })}${l.removed?.length ? h` · ${tn("{n} removed", "{n} removed", l.removed.length)}` : ""}</span>
         <div class="btns">${l.items.length < l.total ? h`<button class="btn secondary" id="load-more">${icon("chevron-down")}${t("Load more")}</button>` : ""}</div></div>`.s;
     const f = el.querySelector("#folder");
     f.querySelector("#up")?.addEventListener("click", () => openFolder(path.split("/").slice(0, -1).join("/")));

@@ -65,7 +65,8 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
   for a failed last run. A run page has Open snapshot, Back up again, Copy path for a failed file, links in its details
   and what retention and prune did after it. Repositories, Access and Runs (Filters) fit a phone. Snapshots has a date
   range, select all shown, busy days that fold into "N more", and Compare for two snapshots of one source
-  (`browse?against=`). Overview names the cause for an inbox: "Upload token expired", "Last upload rejected".
+  (`browse?against=`; it also lists what only the older one has as removed, and says when the two are of different
+  sources or folders). Overview names the cause for an inbox: "Upload token expired", "Last upload rejected".
 - Settings can be edited: name, time zone, listen address and session length (new optional config keys `name`,
   `timeZone`, `sessionDays`; `GET/PUT /api/settings`). The config can be downloaded (`GET /api/config/file`) and
   reloaded from disk after a check (`POST /api/config/reload`). HTTPS stays outside: put a reverse proxy in front.
