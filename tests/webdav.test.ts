@@ -310,3 +310,35 @@ describe("admin API: WebDAV connection test, a new repository, a new address, th
     }
   }, 30_000);
 });
+
+// A real server: ARCA_WEBDAV_TEST=1 ARCA_WEBDAV_URL=webdav://host/folder ARCA_WEBDAV_USER=… ARCA_WEBDAV_PASSWORD=…
+// [ARCA_WEBDAV_FINGERPRINT=…]. Works in a fresh subfolder and removes it afterwards.
+const liveDav = process.env.ARCA_WEBDAV_TEST === "1" && process.env.ARCA_WEBDAV_URL;
+describe.skipIf(!liveDav)("WebDAV on a real server (ARCA_WEBDAV_TEST=1)", () => {
+  test("a whole repository in a fresh folder; quota; the pinned certificate; removed afterwards", async () => {
+    const sub = `arca-test-${Date.now().toString(36)}`;
+    const url = `${process.env.ARCA_WEBDAV_URL!.replace(/\/$/, "")}/${sub}`;
+    const fingerprint = process.env.ARCA_WEBDAV_FINGERPRINT;
+    const b = openBackend(url, { webdav: { fingerprint } }) as WebdavBackend;
+    const top = openBackend(process.env.ARCA_WEBDAV_URL!, { webdav: { fingerprint } }) as WebdavBackend;
+    try {
+      await repositoryLife(b);
+      expect((await b.list("data")).length).toBeGreaterThan(0);
+      expect((await b.list("data")).some((f) => f.name.includes(".arca-tmp-"))).toBe(false);
+      // Range on a real file
+      const f = (await b.list("data"))[0]!;
+      expect((await b.get(f.name, { offset: 1, length: 10 })).length).toBe(10);
+      if (fingerprint) {
+        const wrong = await (openBackend(url, { webdav: { fingerprint: "00".repeat(32) } }) as WebdavBackend).exists("config").catch((e) => e);
+        expect(wrong).toMatchObject({ name: "WebdavError", kind: "tls" });
+      }
+      const bad = await (openBackend(url, { webdav: { fingerprint, password: "wrong" } }) as WebdavBackend).exists("config").catch((e) => e);
+      expect(bad).toMatchObject({ name: "WebdavError", kind: "auth" });
+    } finally {
+      // remove the folder (a collection DELETE is recursive)
+      const all = [...(await b.list("data").catch(() => [])), ...(await b.list("index").catch(() => [])), ...(await b.list("snapshots").catch(() => [])), ...(await b.list("keys").catch(() => []))];
+      for (const x of all) await b.delete(x.name).catch(() => {});
+      await top.delete(sub).catch(() => {});
+    }
+  }, 120_000);
+});

@@ -205,8 +205,17 @@ export class WebdavBackend implements Backend {
     for (let i = 1; i <= parts.length; i++) {
       const d = parts.slice(0, i).join("/");
       if (this.dirs.has(d)) continue;
-      const res = await this.request("MKCOL", this.url(d, true), `create folder ${d}`);
+      let res = await this.request("MKCOL", this.url(d, true), `create folder ${d}`);
       await res.body?.cancel().catch(() => {});
+      if (res.status === 409 && i === 1 && !this.dirs.has("/")) {
+        // The repository folder itself is not there yet: create it (only it; its parent must exist), then go on.
+        const top = await this.request("MKCOL", this.o.base, "create the repository folder");
+        await top.body?.cancel().catch(() => {});
+        if (top.status === 409) throw new WebdavError(`WebDAV: the folder above ${this.label} does not exist`, "http", 409);
+        this.dirs.add("/");
+        res = await this.request("MKCOL", this.url(d, true), `create folder ${d}`);
+        await res.body?.cancel().catch(() => {});
+      }
       // 201 created; 405 (or 301 on some servers) it is already there
       if (res.status !== 201 && res.status !== 405 && res.status !== 301 && !res.ok) this.fail(res, `create folder ${d}`);
       this.dirs.add(d);
