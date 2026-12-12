@@ -410,7 +410,9 @@ export class Service {
   runRepair(repoName: string, trigger: string, dryRun = false) {
     return this.enqueue("repair", repoName, null, trigger, async (repo, _ctl, runId) => {
       await repo.reloadIndex();
-      const bad = loadCheck(this.db, repoName)?.result.badBlobs ?? [];
+      // Damaged blobs only from a check made after the last repair: since then a backup may have uploaded them again.
+      const last = loadCheck(this.db, repoName);
+      const bad = last && !last.repaired ? last.result.badBlobs : [];
       const r = await withLock(repo, true, "repair", () => repairIndex(repo, { badBlobs: bad, dryRun }));
       if (!dryRun) noteRepaired(this.db, repoName, runId, trigger, r);
       const what = `${r.dropped} index entr${r.dropped === 1 ? "y" : "ies"} (${r.missingPacks.length} missing pack${r.missingPacks.length === 1 ? "" : "s"}, ${r.damagedBlobs} damaged blob${r.damagedBlobs === 1 ? "" : "s"})`;

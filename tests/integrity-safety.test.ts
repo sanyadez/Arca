@@ -180,3 +180,38 @@ test("a refresh does not write back a lock another process removed", async () =>
   await expect(lock.assertHeld()).rejects.toThrow("gone");
   await lock.release();
 });
+
+test("a second repair does not reuse damaged blobs from a check made before the first: a backup has uploaded them again", async () => {
+  const { Service } = await import("../src/server/service");
+  const { RunsDb } = await import("../src/server/db");
+  const { validateConfig } = await import("../src/server/config");
+  const { saveCheck } = await import("../src/server/integrity");
+  const root = await tmp("arca-rv-repair-");
+  const src = join(root, "src");
+  await mkdir(src);
+  await writeFile(join(src, "a.bin"), rnd(60_000));
+  await Repository.init(new LocalBackend(join(root, "repo")), "pw", { kdf: FAST_KDF, chunker: SMALL_CHUNKER });
+  await writeFile(join(root, "pass"), "pw\n");
+  const cfg = validateConfig(
+    { dataDir: join(root, "data"), tokens: [], repos: { main: { url: join(root, "repo"), passwordFile: join(root, "pass"), prune: "", check: "" } }, sources: { s: { path: src, repo: "main" } } },
+    root,
+  );
+  const svc = new Service(cfg, () => {}, new RunsDb(":memory:"));
+  try {
+    await svc.runBackup("s", "t").done;
+    const repo = await svc.repo("main");
+    await repo.loadIndex();
+    const blob = [...repo.entries()].find(([, e]) => e.type === "data")![0];
+    // a check that read the data called this blob damaged
+    const c = await check(repo);
+    saveCheck(svc.db, "main", 1, 1, { ...c, badBlobs: [blob] });
+    expect((await svc.runRepair("main", "t").done).details.dropped).toBe(1);
+    await svc.runBackup("s", "t").done; // uploads it again
+    const second = await svc.runRepair("main", "t").done;
+    expect(second.details.dropped).toBe(0);
+    await repo.reloadIndex();
+    expect(repo.has(blob)).toBe(true);
+  } finally {
+    await svc.stop();
+  }
+});
