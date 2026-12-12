@@ -1,6 +1,6 @@
 // One source: size history, recent snapshots, the last run, schedule, retention, excludes, repository, connection.
 import { inboxPage } from "./inbox.js";
-import { api, badge, bytes, can, clientBadge, copyText, cronText, duration, esc, h, ht, icon, locale, menu, num, raw, rel, t, tn, toast, toastError, when, clock, stamp, zone, dayKey, dayName, dayKeyLabel, zoneTag, loadFailed } from "../lib.js";
+import { api, badge, bytes, can, clientBadge, dayTime, copyText, cronText, duration, esc, h, ht, icon, locale, menu, num, raw, rel, t, tn, toast, toastError, when, clock, stamp, zone, dayKey, dayName, dayKeyLabel, zoneTag, loadFailed } from "../lib.js";
 import { listOpenIn } from "../dropdown.js";
 import { sourceRestoreTestCard, startRestoreTest } from "../restoretest.js";
 
@@ -45,7 +45,7 @@ export async function page(el, { name }, { session, navigate }) {
           <div class="sub" style="display:flex;align-items:center;gap:6px"><span class="mono small">${d.path}</span><button class="btn ghost icon sm" id="copy-path" aria-label="${t("Copy path")}">${icon("copy")}</button></div></div>
         <div class="actions">
           <button class="btn primary" id="backup" ${can(session, "backup") && d.status !== "running" && d.status !== "queued" ? "" : "disabled"}>${icon("play")}${t("Back up now")}</button>
-          <a class="btn secondary" href="#/sources/${encodeURIComponent(d.name)}/edit">${icon("settings")}${t("Edit")}</a>
+          <a class="btn secondary" href="#/sources/${encodeURIComponent(d.name)}/edit">${icon("pencil")}${t("Edit")}</a>
           <button class="btn secondary icon" id="more" aria-label="${t("More")}">${icon("ellipsis")}</button>
         </div>
       </div>
@@ -89,7 +89,7 @@ export async function page(el, { name }, { session, navigate }) {
           ${d.ssh ? h`<div class="card pad side-card"><h3>${t("Connection")}</h3><dl class="kv">
             <dt>${t("Transport")}</dt><dd>SSH</dd>
             <dt>${t("Forced command")}</dt><dd>${d.ssh.forced ? h`<span class="badge ok"><span class="dot"></span>${t("On")}</span>` : h`<span class="muted">${t("Off")}</span>`}</dd>
-            <dt>${t("Key")}</dt><dd class="small">${d.ssh.identity ? t("own key file") : t("the server user's key")}</dd>
+            <dt>${t("Key")}</dt><dd class="small">${d.ssh.fingerprint ? h`<span class="fp"><span class="mono ellipsis" title="${d.ssh.fingerprint}">${d.ssh.fingerprint}</span><button type="button" class="btn ghost icon sm" data-copy-fp="${d.ssh.fingerprint}" aria-label="${t("Copy")}">${icon("copy")}</button></span>` : ""}<div class="muted">${d.ssh.identity ? t("own key file") : t("the server user's key")}</div></dd>
             <dt>${t("Last connected")}</dt><dd class="mono">${d.ssh.lastConnected ? when(d.ssh.lastConnected) : "—"}</dd>
           </dl>${d.ssh.forced ? "" : h`<p class="muted small" style="margin:12px 0 0">${ht("Without a forced command the key can run anything on the source. {link}.", { link: h`<a href="https://github.com/sanyadez/Arca/blob/main/docs/ssh-sources.md" target="_blank" rel="noopener">${t("How to limit it")}</a>` })}</p>`}</div>` : ""}
         </div>
@@ -103,6 +103,7 @@ export async function page(el, { name }, { session, navigate }) {
         { label: t("Runs of this source"), icon: "activity", onClick: () => navigate(`runs?source=${encodeURIComponent(d.name)}`) },
         { label: t("Snapshots"), icon: "camera", onClick: () => navigate(`snapshots?source=${encodeURIComponent(d.name)}`) },
       ]);
+    el.querySelectorAll("[data-copy-fp]").forEach((b) => (b.onclick = () => copyText(b.dataset.copyFp)));
     el.querySelectorAll("[data-rt-skip]").forEach((b) => (b.onclick = async () => {
       const skip = b.dataset.rtSkip === "1";
       if (skip === !!d.restoreTest?.skip) return;
@@ -156,7 +157,7 @@ export async function page(el, { name }, { session, navigate }) {
     if (!recent.length) return h`${head}<div class="empty-ok" style="padding:24px 0 0">${icon("info")}${t("No snapshots in the last 30 days.")}</div>`;
     if (tableView)
       return h`${head}<div class="table-wrap" style="margin-top:12px;max-height:320px;overflow:auto"><table class="t"><thead><tr><th>${t("Time")}</th><th class="right">${t("Size")}</th><th class="right">${t("New data")}</th></tr></thead>
-        <tbody>${[...recent].reverse().map((s) => h`<tr><td class="mono">${stamp(Date.parse(s.time))}</td><td class="num">${bytes(s.stats?.bytes ?? 0)}</td><td class="num">${bytes(s.stats?.newBytes ?? 0, { plus: true })}</td></tr>`)}</tbody></table></div>`;
+        <tbody>${[...recent].reverse().map((s) => h`<tr><td class="nowrap">${dayTime(s.time)}</td><td class="num">${bytes(s.stats?.bytes ?? 0)}</td><td class="num">${bytes(s.stats?.newBytes ?? 0, { plus: true })}</td></tr>`)}</tbody></table></div>`;
     return h`${head}${raw(sizeChart(recent))}`;
   }
 
@@ -183,9 +184,9 @@ export async function page(el, { name }, { session, navigate }) {
     return h`<div class="card pad">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
         <div><h3 style="margin:0;display:flex;gap:8px;align-items:center">${t("Last run")} ${badge(r.status)}</h3>
-          <div class="mono small muted" style="margin-top:4px">${stamp(Date.parse(r.started))} · ${rel(r.finished ?? r.started)} · ${t("started by {trigger}", { trigger: r.trigger.replace(":", ": ") })}</div></div>
+          <div class="mono small muted" style="margin-top:4px">${dayTime(r.started)} · ${t("started by {trigger}", { trigger: r.trigger.replace(":", ": ") })}</div></div>
         <a class="btn ghost" href="#/runs/${r.id}">${icon("activity")}${t("View run")}</a></div>
-      ${r.summary ? h`<div class="notice ${r.status === "error" ? "danger" : errs.length ? "warn" : "info"}" style="margin-top:14px">${icon(r.status === "ok" ? "check" : "triangle-alert")}<div>
+      ${r.summary ? h`<div class="notice ${r.status === "error" ? "danger" : errs.length ? "warn" : r.status === "ok" ? "ok" : "info"}" style="margin-top:14px">${icon(r.status === "ok" ? "check" : "triangle-alert")}<div>
         ${errs.length ? h`<b>${tn("{n} file unreadable", "{n} files unreadable", errs.length)}</b><div>${errs.length === 1 ? t("The snapshot was saved without this file. Give the source user read access, or exclude it, then back up again.") : t("The snapshot was saved without these files. Give the source user read access, or exclude them, then back up again.")}</div>` : h`<span class="mono">${r.summary}</span>`}</div></div>` : ""}
       ${errs.length ? h`<div class="mono small" style="margin-top:12px;display:flex;flex-direction:column;gap:6px">${errs.slice(0, 10).map((e) => h`<div title="${e.error}">${e.path || "/"} <span class="muted">— ${e.error}</span></div>`)}${errs.length > 10 ? h`<a href="#/runs/${r.id}">${t("{n} more…", { n: num(errs.length - 10) })}</a>` : ""}</div>` : ""}
     </div>`;

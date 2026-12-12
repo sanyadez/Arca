@@ -1,5 +1,5 @@
 // Snapshot browser: folder tree, files with new/changed marks against the parent snapshot, restore.
-import { api, bytes, can, clock, copyText, duration, h, ht, icon, modal, modeString, num, raw, stamp, t, tn, toast, toastError, trigger } from "../lib.js";
+import { api, bytes, can, clock, dayTime, copyText, duration, h, ht, icon, modal, modeString, num, raw, stamp, t, tn, toast, toastError, trigger } from "../lib.js";
 
 const PAGE = 200;
 
@@ -19,7 +19,7 @@ export async function page(el, { repo, id }, { session, navigate }) {
     <div class="crumbs"><a href="#/snapshots">${t("Snapshots")}</a>${icon("chevron-right")}<a href="#/sources/${encodeURIComponent(snap.source)}">${snap.source}</a>${icon("chevron-right")}<span class="cur mono">${snap.id.slice(0, 8)}</span></div>
     <div class="page-head">
       <div><h1>${ht("Snapshot {id}", { id: h`<span class="mono" style="font-weight:600">${snap.id.slice(0, 8)}</span>` })}</h1>
-        <div class="meta-line"><span class="mono">${stamp(Date.parse(snap.time))}</span>·<span>${ht("host {host}", { host: h`<span class="mono">${snap.host}</span>` })}</span>·<span>${tn("{n} file", "{n} files", st.files)}</span>·<span class="mono">${bytes(st.bytes ?? null)}</span>·<span>${ht("{size} new", { size: h`<span class="mono">${bytes(st.newBytes ?? null, { plus: true })}</span>` })}</span>·<span class="mono">${duration(st.seconds)}</span>${snap.tags.length ? h`·<span>${ht("tags {tags}", { tags: h`${snap.tags.map((tag) => h`<span class="tag">${tag}</span> `)}` })}</span>` : ""}</div></div>
+        <div class="meta-line"><span>${dayTime(snap.time)}</span>·<span>${ht("host {host}", { host: h`<span class="mono">${snap.host}</span>` })}</span>·<span>${tn("{n} file", "{n} files", st.files)}</span>·<span class="mono">${bytes(st.bytes ?? null)}</span>·<span>${ht("{size} new", { size: h`<span class="mono">${bytes(st.newBytes ?? null, { plus: true })}</span>` })}</span>·<span class="mono">${duration(st.seconds)}</span>${snap.tags.length ? h`·<span>${ht("tags {tags}", { tags: h`${snap.tags.map((tag) => h`<span class="tag">${tag}</span> `)}` })}</span>` : ""}</div></div>
       <div class="actions">
         ${snap.parent ? h`<label class="switch"><input type="checkbox" id="cmp" ${compare ? raw("checked") : ""} />${t("Compare with previous")}</label>` : ""}
         <button class="btn secondary" id="restore-all" ${can(session, "restore") ? "" : "disabled"}>${icon("history")}${t("Restore whole snapshot…")}</button>
@@ -252,7 +252,7 @@ export async function page(el, { repo, id }, { session, navigate }) {
       <div class="crumbs"><a href="#/snapshots">${t("Snapshots")}</a>${icon("chevron-right")}<a href="#/sources/${encodeURIComponent(snap.source)}">${snap.source}</a>${icon("chevron-right")}<span class="cur mono">${snap.id.slice(0, 8)}</span></div>
       <div class="page-head">
         <div><h1>${ht("Snapshot {id}", { id: h`<span class="mono" style="font-weight:600">${snap.id.slice(0, 8)}</span>` })} <span class="tag">${icon("database")}${c?.preset === "custom" ? t("Command") : t("Database")}</span></h1>
-          <div class="meta-line"><span class="mono">${stamp(Date.parse(snap.time))}</span>·<span>${t("from {host}", { host })}</span>·<span>${t("kept in {repo}", { repo })}</span></div></div>
+          <div class="meta-line"><span>${dayTime(snap.time)}</span>·<span>${t("from {host}", { host })}</span>·<span>${t("kept in {repo}", { repo })}</span></div></div>
         <div class="actions">
           <button class="btn secondary" id="restore-file" ${can(session, "restore") ? "" : "disabled"}>${icon("history")}${t("Restore…")}</button>
           <button class="btn primary" id="download" ${can(session, "restore") ? "" : "disabled"}>${icon("download")}${t("Download")}</button>
@@ -282,7 +282,7 @@ export async function page(el, { repo, id }, { session, navigate }) {
             <div class="dump-sizes">${last5.map((x, i) => {
               const prev = last5[i + 1]?.stats?.bytes;
               const d = prev === undefined ? null : x.stats.bytes - prev;
-              return h`<a class="dump-size ${x.id === snap.id ? "cur" : ""}" href="#/snapshots/${encodeURIComponent(repo)}/${x.id}"><span class="mono">${stamp(Date.parse(x.time))}</span><span class="mono right">${bytes(x.stats.bytes)}</span><span class="mono muted right ${d !== null && prev && d < -prev * 0.2 ? "bad-text" : ""}">${d === null ? "" : bytes(d, { plus: true })}</span></a>`;
+              return h`<a class="dump-size ${x.id === snap.id ? "cur" : ""}" href="#/snapshots/${encodeURIComponent(repo)}/${x.id}"><span>${dayTime(x.time)}</span><span class="mono right">${bytes(x.stats.bytes)}</span><span class="mono muted right ${d !== null && prev && d < -prev * 0.2 ? "bad-text" : ""}">${d === null ? "" : bytes(d, { plus: true })}</span></a>`;
             })}</div></div>` : ""}
           <div class="card pad stack"><h3 style="margin:0">${t("How it was made")}</h3>
             ${c ? h`<div><span class="muted small">${t("Command")}</span><div class="code wrap" style="padding-right:56px;margin-top:6px">${c.text}<button class="btn ghost sm icon copy" data-copy="${c.text}" aria-label="${t("Copy")}">${icon("copy")}</button></div></div>` : ""}

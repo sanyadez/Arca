@@ -1,5 +1,5 @@
 // Snapshots of all repositories: filters, per-day chart, grouping by day, file search, bulk forget.
-import { adminTag, api, bytes, can, clock, copyText, duration, esc, h, ht, icon, locale, menu, modal, num, raw, select, shortAt, stamp, t, tn, toast, toastError, zone, dayKey, dayName, lastDays, dayKeyLabel } from "../lib.js";
+import { adminTag, api, badge, bytes, can, clock, copyText, duration, esc, h, ht, icon, locale, menu, modal, num, raw, select, shortAt, stamp, t, tn, toast, toastError, zone, dayKey, dayName, lastDays, dayKeyLabel } from "../lib.js";
 import { checkMode, damageWhy, forgetUnreadable, marksTitle, reasonText, short } from "../integrity.js";
 
 const DAY_PAGE = 7; // days shown at first; "Load older days" adds more
@@ -10,12 +10,13 @@ export async function page(el, _params, { session, navigate }) {
   let all = [];
   let marks = {}; // repo → what its last check found (unreadable snapshot files, snapshots with damaged files)
   let days = DAY_PAGE;
+  let active = []; // backups running now: shown in the Today row, their snapshot comes when they end
   const selected = new Map(); // key repo/id → row
   let searchCtl = null;
 
   el.innerHTML = h`
     <div class="page-head">
-      <div><h1>${t("Snapshots")}</h1><div class="sub" id="sub">&nbsp;</div></div>
+      <div><h1 class="top-h1">${t("Snapshots")}</h1><div class="sub" id="sub">&nbsp;</div></div>
       <div class="actions"><a class="btn primary" href="#/sources">${icon("play")}${t("Back up now…")}</a></div>
     </div>
     <div class="toolbar" id="toolbar"></div>
@@ -27,7 +28,9 @@ export async function page(el, _params, { session, navigate }) {
     <div id="bulk"></div>`.s;
 
   async function fetchAll() {
-    [all, marks] = await Promise.all([api("/api/snapshots"), api("/api/integrity").catch(() => ({}))]);
+    let runs;
+    [all, marks, runs] = await Promise.all([api("/api/snapshots"), api("/api/integrity").catch(() => ({})), api("/api/runs?limit=1").catch(() => ({}))]);
+    active = (runs?.active ?? []).filter((r) => (r.kind === "backup" || r.kind === "upload") && r.status === "running");
     marks = Object.fromEntries(Object.entries(marks ?? {}).filter(([, m]) => m));
   }
 
@@ -177,7 +180,6 @@ export async function page(el, _params, { session, navigate }) {
     const nBad = unreadable().length;
     el.querySelector("#sub").textContent = tn("{count} in {n} repository", "{count} in {n} repositories", repos.size, { count }) + (nBad ? ` · ${tn("{n} cannot be read", "{n} cannot be read", nBad)}` : "");
     drawBanners();
-    drawChart(rows);
     const groups = [];
     for (const s of rows) {
       const k = dayKey(s.time);
@@ -185,6 +187,7 @@ export async function page(el, _params, { session, navigate }) {
       groups.at(-1).rows.push(s);
     }
     const shown = groups.slice(0, days);
+    drawChart(rows, new Set(shown.map((g) => g.key)));
     const nShown = shown.reduce((a, g) => a + g.rows.length, 0);
     const phoneDays = f.status === "problems"
       ? (rows.length ? h`<div class="m-day">${t("Damaged files")}</div>${rows.map(phoneDamaged)}` : "")
@@ -193,7 +196,7 @@ export async function page(el, _params, { session, navigate }) {
       ? h`<div class="show-phone" style="padding:4px 12px 12px">${bad.length ? h`<div class="m-day">${t("Cannot be read")}</div>${bad.map(phoneUnreadable)}` : ""}${phoneDays}</div>
         <div class="table-wrap hide-phone"><table class="t">
         <thead><tr><th class="cb"></th><th>${t("Status")}</th><th>ID</th><th>${t("Time")}</th><th>${t("Source")}</th><th class="hide-phone">${t("Host")}</th><th class="hide-phone">${t("Tags")}</th><th class="right hide-phone">${t("Files")}</th><th class="right">${t("Size")}</th><th class="right">${t("Added")}</th><th class="right hide-phone">${t("Duration")}</th><th></th></tr></thead>
-        <tbody>${unreadableRows(bad)}${shown.map((g) => h`<tr class="day-row"><td colspan="12"><b>${dayName(g.at)}</b> <span class="muted">${new Date(g.at).toLocaleDateString(locale, { timeZone: zone, weekday: "short", month: "short", day: "numeric" })} · ${tn("{n} snapshot, {size} added", "{n} snapshots, {size} added", g.rows.length, { size: bytes(g.rows.reduce((a, s) => a + (s.stats?.newBytes ?? 0), 0), { plus: true }) })}</span></td></tr>
+        <tbody>${unreadableRows(bad)}${shown.map((g) => h`<tr class="day-row"><td colspan="12"><b>${dayName(g.at)}</b> <span class="muted">${new Date(g.at).toLocaleDateString(locale, [t("Today"), t("Yesterday")].includes(dayName(g.at)) ? { timeZone: zone, weekday: "short", month: "short", day: "numeric" } : { timeZone: zone, weekday: "long" })} · ${tn("{n} snapshot, {size} added", "{n} snapshots, {size} added", g.rows.length, { size: bytes(g.rows.reduce((a, s) => a + (s.stats?.newBytes ?? 0), 0), { plus: true }) })}</span>${dayName(g.at) === t("Today") ? runningNote() : ""}</td></tr>
           ${g.rows.map(row)}`)}</tbody></table></div>`
       : h`<div class="empty-ok">${icon("info")}${all.length ? t("No snapshot matches these filters.") : t("No snapshots yet: they appear after the first backup.")}</div>`).s;
     el.querySelector("#more").innerHTML = rows.length
@@ -276,7 +279,15 @@ export async function page(el, _params, { session, navigate }) {
         <div><div class="l">${t("Errors")}</div><div class="v">${errs ? h`<span style="color:var(--warn)">${icon("triangle-alert")}</span> ${errs}` : "0"}</div></div></div></a>`;
   }
 
-  function drawChart(rows) {
+  function runningNote() {
+    return active.map((r) => {
+      const p = r.progress;
+      const pct = p?.bytesToRead ? Math.min(99, Math.floor((p.bytesRead / p.bytesToRead) * 100)) : null;
+      return h`<span class="day-run">${badge("running")} <b>${r.source}</b> <span class="mono small muted">${pct === null ? "…" : `${pct}%`}${p?.bytesToRead ? `, ${bytes(p.bytesRead)} / ${bytes(p.bytesToRead)}` : ""}</span> <span class="muted small hide-phone">${t("Snapshot appears when the run ends")}</span></span>`;
+    });
+  }
+
+  function drawChart(rows, listed = new Set()) {
     const N = 35;
     const keys = lastDays(N);
     const index = new Map(keys.map((k, i) => [k, i]));
@@ -294,7 +305,7 @@ export async function page(el, _params, { session, navigate }) {
       svg += `<rect x="${x}" y="${B - 1}" width="${bw - 6}" height="2" fill="var(--border)"/>`;
       if (!tot) return;
       const hOk = (b.ok / max) * (B - 24), hErr = (b.err / max) * (B - 24);
-      svg += `<rect class="barr" x="${x}" y="${B - hOk}" width="${bw - 6}" height="${hOk}" rx="2"><title>${esc(tn("{n} snapshot", "{n} snapshots", tot))}</title></rect>`;
+      svg += `<rect class="barr${listed.has(keys[i]) ? "" : " old"}" x="${x}" y="${B - hOk}" width="${bw - 6}" height="${hOk}" rx="2"><title>${esc(tn("{n} snapshot", "{n} snapshots", tot))}</title></rect>`;
       if (b.err) svg += `<rect class="barr err" x="${x}" y="${B - hOk - hErr}" width="${bw - 6}" height="${hErr}" rx="2"/>`;
       svg += `<text x="${x + (bw - 6) / 2}" y="${B - hOk - hErr - 6}" text-anchor="middle" style="fill:var(--text)">${tot}</text>`;
     });
@@ -303,7 +314,7 @@ export async function page(el, _params, { session, navigate }) {
     }
     el.querySelector("#chart").innerHTML = h`<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><h3 style="margin:0">${t("Snapshots per day, last 5 weeks")}</h3>
       <div class="muted small" style="margin-top:4px">${t("Older days thin out under each source's retention.")}</div></div>
-      <div class="legend"><span><i style="background:var(--accent)"></i>${t("Snapshots")}</span><span><i style="background:var(--warn)"></i>${t("With read errors")}</span></div></div>${raw(svg + "</svg>")}`.s;
+      <div class="legend"><span><i style="background:var(--accent)"></i>${t("In the list below")}</span><span><i style="background:color-mix(in srgb, var(--accent) 35%, var(--surface))"></i>${t("Older")}</span><span><i style="background:var(--warn)"></i>${t("With read errors")}</span></div></div>${raw(svg + "</svg>")}`.s;
     el.querySelectorAll("#chart .legend i").forEach((i) => Object.assign(i.style, { width: "8px", height: "8px", borderRadius: "2px", display: "inline-block" }));
   }
 
@@ -316,7 +327,7 @@ export async function page(el, _params, { session, navigate }) {
       <span class="mono small muted">${list.length === 1 ? `${list[0].id.slice(0, 8)} ${list[0].source}, ${bytes(list[0].stats?.bytes ?? null)}` : bytes(list.reduce((a, s) => a + (s.stats?.bytes ?? 0), 0))}</span>
       <span class="grow"></span><span class="muted small hide-phone">${t("Forget frees space at the next prune")}</span>
       <button class="btn ghost" id="clear">${icon("x")}${t("Clear")}</button>
-      <button class="btn danger" id="forget" ${isAdmin ? "" : "disabled"}>${icon("x")}${t("Forget…")}</button>${isAdmin ? "" : adminTag()}</div>`.s;
+      <button class="btn danger" id="forget" ${isAdmin ? "" : "disabled"}>${icon("trash-2")}${t("Forget…")}</button>${isAdmin ? "" : adminTag()}</div>`.s;
     box.querySelector("#clear").onclick = () => {
       selected.clear();
       draw();
@@ -329,12 +340,16 @@ export async function page(el, _params, { session, navigate }) {
       title: tn("Forget {n} snapshot?", "Forget {n} snapshots?", list.length),
       body: h`<div class="notice warn">${icon("triangle-alert")}<div>${t("Forgotten snapshots cannot be restored. Their data is freed at the next prune of the repository; files still used by other snapshots stay.")}</div></div>
         <div class="what-list">${list.map((s) => h`<div><span>${s.id.slice(0, 8)} · ${s.source} · ${stamp(Date.parse(s.time))}</span><span>${s.repo}</span></div>`)}</div>
-        <div class="field"><label for="confirm-word">${ht("Type {word} to confirm", { word: h`<b class="mono">forget</b>` })}</label><input class="input mono" id="confirm-word" autocomplete="off" /></div>`,
-      actions: [{ label: t("Forget snapshots"), kind: "danger", value: true }],
+        <div class="field"><label for="confirm-word">${ht("Type {word} to confirm", { word: h`<b class="mono">forget</b>` })}</label><div class="input-wrap"><input class="input mono" id="confirm-word" autocomplete="off" /><span class="word-ok" hidden>${icon("check")}</span></div></div>`,
+      actions: [{ label: tn("Forget {n} snapshot", "Forget {n} snapshots", list.length), kind: "danger", icon: "trash-2", value: true }],
       onMount: (m) => {
         const btn = m.querySelector(".m-foot .btn.danger");
         btn.disabled = true;
-        m.querySelector("#confirm-word").addEventListener("input", (e) => (btn.disabled = e.target.value.trim() !== "forget"));
+        m.querySelector("#confirm-word").addEventListener("input", (e) => {
+          const ok = e.target.value.trim() === "forget";
+          btn.disabled = !ok;
+          m.querySelector(".word-ok").hidden = !ok;
+        });
         m.querySelector("#confirm-word").focus();
       },
     });

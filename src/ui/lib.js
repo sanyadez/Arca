@@ -157,6 +157,15 @@ export function dayName(iso, now = Date.now()) {
   return new Date(iso).toLocaleDateString(locale, { timeZone: zone, month: "short", day: "numeric" });
 }
 
+/** "Today 22:03", "Dec 9 22:03" (and the year when not this one), the exact time on hover. */
+export function dayTime(iso, now = Date.now()) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  const day = dayName(iso, now);
+  const y = d.toLocaleDateString("en-CA", { timeZone: zone, year: "numeric" }) !== new Date(now).toLocaleDateString("en-CA", { timeZone: zone, year: "numeric" });
+  return h`<time datetime="${iso}" title="${exact(iso)}">${y ? d.toLocaleDateString(locale, { timeZone: zone, day: "numeric", month: "short", year: "numeric" }) : day} ${clock(iso)}</time>`;
+}
+
 /** "Dec 9" for a dayKey. */
 export const dayKeyLabel = (k, opts = { month: "short", day: "numeric" }) => new Date(`${k}T12:00:00Z`).toLocaleDateString(locale, { ...opts, timeZone: "UTC" });
 /** The last n dayKeys, oldest first, ending today. */
@@ -344,7 +353,7 @@ export function modal({ title, body, actions = [{ label: t("OK"), kind: "primary
     scrim.className = "scrim";
     const plainTitle = String(title).replace(/<[^>]*>/g, "");
     scrim.innerHTML = h`<div class="modal" role="dialog" aria-modal="true" aria-label="${plainTitle}">
-      <div class="m-head">${title}</div>
+      <div class="m-head"><div class="m-title">${title}</div><button type="button" class="btn ghost icon m-x" data-v="__cancel" aria-label="${t("Close")}">${icon("x", "m-x-close")}${icon("chevron-left", "m-x-back")}</button></div>
       <div class="m-body">${body}</div>
       <div class="m-foot">
         ${actions.map((a, i) => (a.left ? h`<button class="btn ${a.kind ?? "secondary"} m-left" data-i="${i}">${a.icon ? icon(a.icon) : ""}${a.label}</button>` : ""))}
@@ -385,7 +394,7 @@ export function modal({ title, body, actions = [{ label: t("OK"), kind: "primary
     // first focus: what onMount chose, else the first field, else Cancel (never a danger button)
     if (!scrim.contains(document.activeElement)) {
       const field = [...scrim.querySelectorAll(".m-body input:not([type=hidden]):not([disabled]),.m-body select:not([disabled]),.m-body textarea:not([disabled])")].find((x) => x.offsetParent !== null);
-      (field ?? scrim.querySelector("[data-v='__cancel']")).focus({ preventScroll: true });
+      (field ?? scrim.querySelector(".m-foot [data-v='__cancel']")).focus({ preventScroll: true });
     }
   });
 }

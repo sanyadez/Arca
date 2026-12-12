@@ -1,5 +1,5 @@
 // One run: live progress with stages, counters and log (SSE), or the result with per-file errors.
-import { api, badge, bytes, can, clock, copyText, duration, h, ht, icon, num, raw, runDuration, t, tn, toast, toastError, trigger } from "../lib.js";
+import { api, badge, bytes, can, clock, dayTime, copyText, duration, h, ht, icon, num, raw, runDuration, t, tn, toast, toastError, trigger } from "../lib.js";
 import { restoreTestBanner, restoreTestMain, restoreTestProblems, restoreTestProves } from "../restoretest.js";
 
 const KIND_LABEL = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), "restore-test": t("Restore test") };
@@ -48,7 +48,7 @@ export async function page(el, { id }, { session }) {
   function drawHead() {
     const r = state.run;
     $("#h1").innerHTML = h`${KIND_LABEL[r.kind] ?? r.kind} · ${r.source ?? r.repo} ${badge(state.status)}`.s;
-    const at = h`<span class="mono">${clock(r.started)}</span>`;
+    const at = dayTime(r.started);
     $("#sub").innerHTML = h`${r.status === "queued" && state.status === "queued" ? ht("Queued {time} by {trigger}", { time: at, trigger: trigger(r.trigger) }) : ht("Started {time} by {trigger}", { time: at, trigger: trigger(r.trigger) })}${
       !live() && r.finished ? h` · ${t("took {duration}", { duration: duration(runDuration(r)) })}` : ""}`.s;
     $("#actions").innerHTML = live() && can(session, "backup") ? h`<button class="btn secondary" id="cancel">${icon("x")}${t("Cancel run")}</button>`.s : "";
@@ -70,7 +70,7 @@ export async function page(el, { id }, { session }) {
     if (r.kind === "restore-test" && !live() && r.details?.restoreTest) return restoreTestMain($("#main"), r, { session });
     $("#main").innerHTML = h`<div class="run-main">
       ${state.status === "queued" ? h`<div class="notice info">${icon("clock")}<div>${ht("Waiting for the previous job on {repo} to finish.", { repo: h`<b>${r.repo}</b>` })}</div></div>`
-        : h`<div class="notice ${state.status === "error" ? "danger" : state.status === "warning" ? "warn" : "info"}">${icon(state.status === "ok" ? "check" : state.status === "running" ? "loader-circle" : "info")}<div class="mono">${r.summary ?? t("In progress…")}</div></div>`}
+        : live() ? h`<div class="notice info">${icon("loader-circle", "spin")}<div>${r.summary ?? t("In progress…")}</div></div>` : summaryNotice(r, state.status)}
       ${st ? statsGrid(st) : ""}
     </div>`.s;
   }
@@ -126,7 +126,7 @@ export async function page(el, { id }, { session }) {
           <div><div class="v">${num(p.chunksNew ?? 0)}</div><div class="l">${t("new")}</div></div>
           <div><div class="v">${num(p.chunksReused ?? 0)}</div><div class="l">${t("reused")}</div></div></div>
       </div>
-      ${finished && state.run.summary ? h`<div class="notice ${state.status === "error" ? "danger" : state.status === "warning" ? "warn" : state.status === "ok" ? "info" : "warn"}" style="margin-top:20px">${icon(state.status === "ok" ? "check" : "info")}<div class="mono">${state.run.summary}</div></div>` : ""}
+      ${finished && state.run.summary ? h`<div style="margin-top:20px">${summaryNotice(state.run, state.status)}</div>` : ""}
     </div>`.s;
   }
 
@@ -156,6 +156,7 @@ export async function page(el, { id }, { session }) {
   function drawLog() {
     const box = $("#log");
     const lines = state.log;
+    $("#pause").hidden = !live(); // a finished log does not move: nothing to pause
     $("#log-state").innerHTML = live() ? (paused ? t("Paused") : h`<span style="color:var(--info)">●</span> ${t("Following new lines")}`.s) : tn("{n} line", "{n} lines", lines.length);
     box.innerHTML = lines.length
       ? lines.map((l, i) => h`<div class="line ${i === lines.length - 1 && live() ? "last" : ""} ${/^(Cannot|Failed)/.test(l.text) ? "fail" : ""}"><span class="t">${clock(l.t)}:${new Date(l.t).getSeconds().toString().padStart(2, "0")}</span><span class="s">${l.stage}</span><span class="x">${l.text}</span></div>`.s).join("")
@@ -172,7 +173,7 @@ export async function page(el, { id }, { session }) {
       [t("Run"), h`<span class="mono small">#${r.id}</span>`],
       r.snapshot && [t("Snapshot"), h`<span class="mono small">${r.snapshot.slice(0, 8)}</span>`],
       src?.command && [t("Command"), h`<span class="mono small" style="word-break:break-all">${src.command.text}</span>`],
-      src && [t("Retention"), src.retention ? h`<span>${badge("ok")}</span>` : h`<span class="muted">${t("Off")}</span>`],
+      src && [t("Retention"), src.retention ? h`<span class="tag">${t("On")}</span>` : h`<span class="muted">${t("Off")}</span>`],
     ].filter(Boolean);
     const ret = src?.retention ? Object.entries(src.retention).map(([k, v]) => `${k} ${v}`).join(", ") : "";
     $("#details").innerHTML = h`<b style="font-weight:600">${t("Details")}</b>
@@ -302,3 +303,16 @@ export async function page(el, { id }, { session }) {
   return () => es?.close();
 }
 
+/** A finished run in words: a headline by kind and status, the server's summary under it. */
+function summaryNotice(r, status) {
+  const head =
+    status === "error" ? (r.kind === "check" ? t("The check found problems") : t("The run failed"))
+    : status === "warning" ? t("Finished with warnings")
+    : status === "cancelled" ? t("Cancelled")
+    : r.kind === "backup" || r.kind === "upload" ? (r.snapshot ? t("Snapshot {id} saved", { id: String(r.snapshot).slice(0, 8) }) : t("Backup finished"))
+    : r.kind === "check" ? t("The repository is fine")
+    : r.kind === "prune" ? t("Prune finished")
+    : t("Finished");
+  const cls = status === "error" ? "danger" : status === "warning" ? "warn" : status === "ok" ? "ok" : "info";
+  return h`<div class="notice ${cls}">${icon(status === "ok" ? "circle-check" : status === "error" ? "circle-x" : "info")}<div style="min-width:0"><b style="font-weight:500">${head}</b>${r.summary ? h`<div class="small" style="overflow-wrap:anywhere">${r.summary}</div>` : ""}</div></div>`;
+}

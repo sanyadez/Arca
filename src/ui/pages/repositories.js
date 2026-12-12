@@ -9,6 +9,7 @@ export async function page(el, _params, { session, navigate }) {
   const isAdmin = can(session, "admin");
   let data = null;
   let history = [];
+  const keys = {}; // repo name → key list, null while loading, "error"
   let stopped = false;
   let timer = null;
   let focus = new URLSearchParams(location.hash.split("?")[1] ?? "").get("check"); // scroll to this check result once
@@ -31,7 +32,7 @@ export async function page(el, _params, { session, navigate }) {
     const attention = repos.filter((r) => repoStatus(r) !== "ok").length;
     el.innerHTML = h`
       <div class="page-head">
-        <div><h1>${t("Repositories")}</h1><div class="sub">${attention
+        <div><h1 class="top-h1">${t("Repositories")}</h1><div class="sub">${attention
           ? tn("Encrypted storage for {host}: {repos}, {n} needs attention", "Encrypted storage for {host}: {repos}, {n} need attention", attention, { host: data.server.host, repos: tn("{n} repository", "{n} repositories", repos.length) })
           : t("Encrypted storage for {host}: {repos}", { host: data.server.host, repos: tn("{n} repository", "{n} repositories", repos.length) })}</div></div>
         <div class="actions"><button class="btn primary" id="add" ${isAdmin ? "" : "disabled"}>${icon("plus")}${t("Add repository")}</button>${isAdmin ? "" : adminTag()}</div>
@@ -40,17 +41,19 @@ export async function page(el, _params, { session, navigate }) {
       <div class="card" style="margin-top:24px">
         <div class="card-head"><div>${t("Maintenance history")}<div class="muted small" style="font-weight:400">${t("Latest checks, prunes and restore tests")}</div></div><a class="btn ghost" href="#/runs?kind=check">${icon("activity")}${t("View all runs")}</a></div>
         ${history.length ? h`<div class="table-wrap"><table class="t"><thead><tr><th>${t("Status")}</th><th>${t("Operation")}</th><th>${t("Repository")}</th><th class="hide-phone">${t("Summary")}</th><th>${t("When · trigger")}</th><th class="right">${t("Duration")}</th></tr></thead>
-          <tbody>${history.map((r) => h`<tr class="click" data-run="${r.id}"><td>${badge(r.status)}</td><td class="nowrap">${r.kind === "check" ? t("Check") : r.kind === "prune" ? t("Prune") : t("Restore test")}</td><td class="mono">${r.repo}</td>
+          <tbody>${history.map((r) => h`<tr class="click" data-run="${r.id}"><td>${badge(r.status)}</td><td class="nowrap">${r.kind === "check" ? h`${t("Check")}${checkModeOf(r.summary) ? h` <span class="muted small">· ${checkModeOf(r.summary)}</span>` : ""}` : r.kind === "prune" ? t("Prune") : t("Restore test")}</td><td class="mono">${r.repo}</td>
             <td class="hide-phone muted wrap-any">${r.summary ?? ""}</td><td class="mono small nowrap">${when(r.started)} · ${r.trigger === "schedule" ? t("schedule") : r.trigger.split(":")[0]}</td><td class="num">${duration(runDuration(r))}</td></tr>`)}</tbody></table></div>`
           : h`<div class="empty-ok">${icon("info")}${t("No checks or prunes yet.")}</div>`}
       </div>
-      <div class="card pad" style="margin-top:24px;display:grid;grid-template-columns:1fr 1fr;gap:32px">
+      <div class="card pad enc-card" style="margin-top:24px">
         <div><h3 style="display:flex;gap:8px;align-items:center">${icon("key-round")}${t("Encryption")}</h3><div class="mono">AES-256-GCM</div>
           <div class="notice warn" style="margin-top:14px">${icon("triangle-alert")}<div>${t("A lost password cannot be recovered. Keep the recovery kit.")}<div style="margin-top:6px"><a href="#/recovery">${t("Open recovery kit")} ${icon("arrow-right")}</a></div></div></div></div>
-        <div><b>${t("Passwords by repository")}</b><div style="margin-top:10px">${repos.map((r) => h`<div class="list-row" style="padding:0">${icon("key-round")}<span class="mono small">${r.name}</span><span class="muted small">${t("stored in a password file next to the config")}</span></div>`)}</div></div>
+        <div><b>${t("Passwords by repository")}</b><div style="margin-top:10px">${repos.map((r) => h`<div class="list-row" style="padding:0">${icon("key-round")}<span class="mono small">${r.name}</span><span class="muted small grow" style="min-width:0;overflow-wrap:anywhere">${keysText(r.name)}</span>${isAdmin ? h`<button type="button" class="btn ghost sm" data-keys="${r.name}">${t("Manage")}</button>` : ""}</div>`)}</div></div>
       </div>`.s;
 
     el.querySelector("#add").onclick = () => addRepo();
+    el.querySelectorAll("[data-keys]").forEach((b) => (b.onclick = () => passwordsDialog(data.repos.find((x) => x.name === b.dataset.keys)).then(() => loadKeys(b.dataset.keys))));
+    if (isAdmin) for (const r of data.repos) if (!(r.name in keys)) loadKeys(r.name);
     el.querySelector("#add2")?.addEventListener("click", () => addRepo());
     el.querySelectorAll("tr[data-run]").forEach((r) => (r.onclick = () => navigate(`runs/${r.dataset.run}`)));
     el.querySelectorAll("[data-check]").forEach((b) => (b.onclick = () => checkMenu(b, b.dataset.check)));
@@ -62,6 +65,31 @@ export async function page(el, _params, { session, navigate }) {
       el.querySelector(`[data-cr="${CSS.escape(focus)}"]`)?.scrollIntoView({ block: "start" });
       focus = null;
     }
+  }
+
+  /** Password key files per repository (admin): fetched once per page, again after the Passwords dialog. */
+  async function loadKeys(name) {
+    keys[name] = keys[name] ?? null;
+    try {
+      keys[name] = (await api(`/api/repos/${encodeURIComponent(name)}/keys`)).keys;
+    } catch {
+      keys[name] = "error";
+    }
+    if (!stopped && !listOpenIn(el) && !document.querySelector(".scrim")) draw();
+  }
+
+  function keysText(name) {
+    const k = keys[name];
+    if (!Array.isArray(k)) return t("stored in a password file next to the config");
+    const named = k.filter((x) => x.label).map((x) => x.label);
+    const newest = k.at(-1)?.created;
+    return [tn("{n} password", "{n} passwords", k.length), named.length ? named.join(", ") : "", newest ? t("last added {when}", { when: rel(newest) }) : ""].filter(Boolean).join(" · ");
+  }
+
+  /** The mode of a finished check, from its summary ("read all data", "read 10% of data", "structure only"). */
+  function checkModeOf(summary) {
+    const m = /^(read all data|read (\d+)% of data|structure only)/.exec(summary ?? "");
+    return !m ? "" : m[1] === "read all data" ? checkMode(1) : m[2] ? checkMode(Number(m[2]) / 100) : checkMode(0);
   }
 
   function repoStatus(r) {
@@ -86,22 +114,22 @@ export async function page(el, _params, { session, navigate }) {
     const rtFailed = r.lastRestoreTest?.status === "error";
     const full = pct >= 85 ? h`<span class="badge warning"><span class="dot"></span>${t("Warning: disk {pct}% full", { pct })}</span>` : "";
     return h`<div class="card pad" style="display:flex;flex-direction:column;gap:14px;${iv?.errors || rtFailed ? "border-color:var(--danger)" : ""}">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="display:flex;gap:8px;align-items:center"><b style="font-size:18px">${r.name}</b><span class="tag">${s3 ? "S3" : sftp ? "SFTP" : t("Local folder")}</span></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="display:flex;gap:8px;align-items:center"><b style="font-size:18px">${r.name}</b><span class="tag">${s3 ? "S3" : sftp ? "SFTP" : t("Local")}</span></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">${iv?.errors ? h`${full}<span class="badge error"><span class="dot"></span>${problemCounts(iv)}</span>` : rtFailed ? h`${full}<span class="badge error"><span class="dot"></span>${t("Restore test failed")}</span>` : full || badge(status)}</div></div>
       <div class="path" style="max-width:100%;margin-top:-8px">${r.url}</div>
       ${s3 ? h`<div class="muted small" style="margin-top:-10px">${[providerOf(r.url)?.name ?? t("S3-compatible"), r.s3?.region, r.s3?.pathStyle ? t("path-style") : t("virtual-hosted")].filter(Boolean).join(" · ")}</div>` : ""}
-      ${s3 && !u ? h`<div><div style="display:flex;justify-content:space-between;font-size:var(--text-sm)"><span class="muted">${t("Space")}</span><span class="mono small">${t("no limit set")}</span></div>
-        <div class="space-note" style="margin-top:8px">${icon("infinity")}<span>${t("Quota unknown: the provider bills per GiB. Set a soft limit in ⋯ to get “Repository almost full” alerts.")}</span></div></div>` : ""}
+      ${s3 && !u ? h`<div><div style="display:flex;justify-content:space-between;font-size:var(--text-sm)"><span class="muted">${t("Space")}</span><span class="mono small">${t("no limit set")}<span class="show-phone-inline"> · ${t("quota unknown")}</span></span></div>
+        <div class="space-note hide-phone" style="margin-top:8px">${icon("infinity")}<span>${t("Quota unknown: the provider bills per GiB. Set a soft limit in ⋯ to get “Repository almost full” alerts.")}</span></div></div>` : ""}
       ${u ? h`<div><div style="display:flex;justify-content:space-between;font-size:var(--text-sm)"><span class="muted">${s3 ? t("Space") : t("Disk usage")}</span><span class="mono small">${s3 ? t("{used} of {total} limit · {pct}%", { used: bytes(u.used), total: bytes(u.total), pct }) : t("{used} of {total} · {pct}%", { used: bytes(u.used), total: bytes(u.total), pct })}</span></div>
         <div class="bar ${pct >= 85 ? "warn" : "neutral"}" style="margin-top:8px"><span style="width:${pct}%"></span></div></div>` : ""}
       <div class="grid" style="grid-template-columns:repeat(3,1fr);gap:14px 16px">
-        ${big(t("Stored"), st ? bytes(st.stored) : "—")}${big(t("Logical"), st ? bytes(st.protected) : "—")}${big(t("Dedup"), st?.dedup ? `${st.dedup}×` : "—")}
-        ${big(t("Snapshots"), st ? num(st.snapshots) : "—")}${big(t("Sources"), num(sources))}${big(t("Packs"), st ? num(st.packs) : "—")}
+        ${big(t("Stored"), st ? bytes(st.stored) : "—")}${big(t("Logical"), st ? bytes(st.protected) : "—", "hide-phone")}${big(t("Dedup"), st?.dedup ? `${st.dedup}×` : "—")}
+        ${big(t("Snapshots"), st ? num(st.snapshots) : "—")}${big(t("Sources"), num(sources), "hide-phone")}${big(t("Packs"), st ? num(st.packs) : "—", "hide-phone")}
       </div>
       <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;flex-direction:column;gap:8px;font-size:var(--text-sm)">
-        <div class="rrow">${icon("shield")}<b class="rl">${t("Check")}</b><span class="mono small">${cronText(r.schedules?.check)}</span>
+        <div class="rrow">${icon("shield")}<b class="rl">${t("Check")}</b><span class="mono small">${cronText(r.schedules?.check)}</span>${r.schedules?.check ? h`<span class="muted small">· ${checkMode(r.schedules.checkReadData)}</span>` : ""}
           ${r.lastCheck ? h`<span class="muted small">· ${ht("last {when}", { when: when(r.lastCheck.finished) })}</span> ${badge(r.lastCheck.status)}` : h`<span class="muted small">· ${t("never ran")}</span>`}</div>
-        <div class="rrow">${icon("scissors")}<b class="rl">${t("Prune")}</b><span class="mono small">${cronText(r.schedules?.prune)}</span>
+        <div class="rrow">${icon("scissors")}<b class="rl">${t("Prune")}</b><span class="mono small">${cronText(r.schedules?.prune)}</span>${r.schedules?.nextPrune && !paused ? h`<span class="muted small">· ${t("next {when}", { when: rel(r.schedules.nextPrune) })}</span>` : ""}
           ${paused ? h`<span class="warn-text" style="display:inline-flex;gap:4px;align-items:center" title="${r.prunePause ?? ""}">${icon("pause")}${r.damage ? t("paused until a clean Read all check") : t("paused until a clean check")}</span>` : ""}</div>
         ${restoreTestRow(r, { isAdmin })}
       </div>
@@ -306,7 +334,7 @@ export async function page(el, _params, { session, navigate }) {
     return true;
   }
 
-  const big = (l, v) => h`<div><div class="muted small">${l}</div><div class="mono" style="font-size:22px;margin-top:2px">${v}</div></div>`;
+  const big = (l, v, cls = "") => h`<div class="${cls}"><div class="muted small">${l}</div><div class="mono" style="font-size:22px;margin-top:2px">${v}</div></div>`;
 
   function checkMenu(anchor, name) {
     const st = data.repos.find((r) => r.name === name)?.stats;
@@ -515,13 +543,13 @@ export async function repoDialog() {
       <div class="field"><label>${t("Type")}</label><div class="seg wide" id="type"><button type="button" data-t="local" class="on">${icon("folder")}${t("Local folder")}</button><button type="button" data-t="sftp">${icon("server")}SFTP</button><button type="button" data-t="s3">${icon("cloud")}S3</button></div></div>
       <div class="field"><label>${t("Mode")}</label><div class="seg wide" id="mode"><button type="button" data-m="create" class="on">${t("Create new")}</button><button type="button" data-m="connect">${t("Connect existing")}</button></div></div>
       <div class="f-row name-row"><div class="field" id="name-field"><label for="r-name">${t("Name")}</label><input class="input big" id="r-name" placeholder="nas" autocomplete="off" /></div>
-        <div class="field s3-only hidden"><label for="s3-provider">${t("Provider")}</label><select class="input big" id="s3-provider">${PROVIDERS.map((p) => h`<option value="${p.id}">${p.id === "other" ? t("Other S3-compatible") : p.name}</option>`)}</select></div></div>
+        <div class="field s3-only hidden"><label for="s3-provider">${t("Provider")}</label><select class="input big" id="s3-provider"><option value="">${t("Choose a provider")}</option>${PROVIDERS.map((p) => h`<option value="${p.id}" ${p.domain ? h`data-meta="${p.domain}"` : ""}>${p.id === "other" ? t("Other S3-compatible") : p.name}</option>`)}</select></div></div>
       <div class="field not-s3"><label for="r-url">${t("Address")}</label><input class="input big mono" id="r-url" placeholder="/mnt/backup/arca" autocomplete="off" />
-        <div style="display:flex;gap:10px;align-items:center;margin-top:6px"><button type="button" class="btn secondary" id="test">${icon("refresh-cw")}${t("Test connection")}</button><span id="test-res"></span></div></div>
+        <div style="display:flex;gap:10px;align-items:center;margin-top:6px"><button type="button" class="btn secondary" id="test">${icon("plug")}${t("Test connection")}</button><span id="test-res"></span></div></div>
       <div class="s3-only hidden s3-fields">
         <div class="f-row wide-first"><div class="field"><label for="s3-endpoint">${t("Endpoint")}</label><input class="input big mono" id="s3-endpoint" placeholder="s3.example.com" autocomplete="off" spellcheck="false" /></div>
           <div class="field"><label for="s3-region">${t("Region")}</label><input class="input big mono" id="s3-region" placeholder="us-east-1" autocomplete="off" spellcheck="false" /></div></div>
-        <div class="f-row"><div class="field"><label for="s3-bucket">${t("Bucket")}</label><input class="input big mono" id="s3-bucket" placeholder="arca-backups" autocomplete="off" spellcheck="false" /></div>
+        <div class="f-row keep2"><div class="field"><label for="s3-bucket">${t("Bucket")}</label><input class="input big mono" id="s3-bucket" placeholder="arca-backups" autocomplete="off" spellcheck="false" /></div>
           <div class="field"><label for="s3-prefix">${t("Prefix")} <span class="muted small" style="font-weight:400">${t("optional")}</span></label><div class="input-wrap"><input class="input big mono" id="s3-prefix" placeholder="vault" autocomplete="off" spellcheck="false" /><span class="suffix mono muted">/</span></div></div></div>
         <div class="muted small mono" id="s3-addr"></div>
         <div class="f-row"><div class="field"><label for="s3-key">${t("Access key ID")}</label><input class="input big mono" id="s3-key" autocomplete="off" spellcheck="false" /></div>
@@ -529,7 +557,7 @@ export async function repoDialog() {
             <div class="err-text hidden small" id="s3-secret-err"></div></div></div>
         <div class="switch-row"><label class="tgl"><input type="checkbox" id="s3-path" /><span></span></label><div><label for="s3-path"><b style="font-weight:500">${t("Path-style addressing")}</b></label>
           <div class="muted small">${t("endpoint/bucket instead of bucket.endpoint. Needed for MinIO and most self-hosted S3; off for AWS, Backblaze, R2 and Wasabi.")}</div></div></div>
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="btn secondary" id="s3-test" disabled>${icon("plug")}${t("Test connection")}</button><span class="muted small" id="s3-test-hint">${t("Writes, reads and deletes one small test object")}</span></div>
+        <div class="test-row"><button type="button" class="btn secondary" id="s3-test" disabled>${icon("plug")}${t("Test connection")}</button><span class="muted small" id="s3-test-hint">${t("Writes, reads and deletes one small test object")}</span></div>
         <div id="s3-res"></div>
       </div>
       <div class="field" id="pass-new"><label>${t("Password")}</label>
@@ -548,7 +576,7 @@ export async function repoDialog() {
       m.classList.add("tall");
       const $ = (s) => m.querySelector(s);
       const go = $(".m-foot .btn.primary");
-      const state = { type: "local", mode: "create", provider: "aws", region: "" };
+      const state = { type: "local", mode: "create", provider: "", region: "" };
       const s3Body = () => ({
         type: "s3",
         endpoint: $("#s3-endpoint").value.trim(),
@@ -583,7 +611,7 @@ export async function repoDialog() {
         m.dataset.mode = state.mode;
       };
       const applyProvider = () => {
-        const p = PROVIDERS.find((x) => x.id === $("#s3-provider").value);
+        const p = PROVIDERS.find((x) => x.id === $("#s3-provider").value) ?? { id: "", region: "", endpoint: "", pathStyle: false };
         state.provider = p.id;
         $("#s3-region").value = p.region;
         $("#s3-endpoint").value = p.endpoint.replace("{region}", p.region);
@@ -668,7 +696,7 @@ export async function repoDialog() {
         }
         sync();
       };
-      $("#s3-provider").value = "aws";
+      $("#s3-provider").value = "";
       applyProvider();
       sync();
       $("#r-name").focus();

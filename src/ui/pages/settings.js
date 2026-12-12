@@ -8,7 +8,7 @@ export async function page(el, _params, { session }) {
   const [version, build] = s.version.split(" ");
 
   el.innerHTML = h`
-    <div class="page-head"><div><h1>${t("Settings")}</h1><div class="sub">${t("Server, web interface and configuration for {host}", { host: s.host })}</div></div></div>
+    <div class="page-head"><div><h1 class="top-h1">${t("Settings")}</h1><div class="sub">${t("Server, web interface and configuration for {host}", { host: s.host })}</div></div></div>
     <div class="side-grid">
       <div class="stack" style="gap:24px">
         <div class="card">

@@ -1,7 +1,7 @@
 // Arca web UI: shell (sidebar / phone tab bar), hash router, session, theme, sign-in, connection banner.
 import { SPRITE } from "./icons.js";
-import { watch as watchDropdowns } from "./dropdown.js";
-import { api, bindLang, h, ht, icon, langSelect, onApi, raw, setZone, t, tn, toast } from "./lib.js";
+import { close as closeDropdown, watch as watchDropdowns } from "./dropdown.js";
+import { api, bindLang, h, ht, icon, langSelect, num, onApi, raw, setZone, t, tn, toast } from "./lib.js";
 
 const NAV = [
   { path: "", label: t("Overview"), icon: "layout-grid" },
@@ -108,7 +108,7 @@ function renderShell() {
         </div>
       </aside>
       <div class="main-col">
-        <header class="topbar"><span class="logo-mark">${icon("archive")}</span><span class="title" id="topbar-title"></span><span class="host">${icon("server")}${session.server.host}</span></header>
+        <header class="topbar"><span class="logo-mark">${icon("archive")}</span><span class="brand">Arca</span><span class="title" id="topbar-title"></span><span class="host">${icon("server")}${session.server.host}</span></header>
         <div id="banner"></div>
         <main class="content"><div class="page" id="page"></div></main>
         <nav class="tabbar" id="tabbar"></nav>
@@ -133,7 +133,7 @@ function updateNav(path) {
   document.getElementById("nav-bottom").innerHTML = NAV_BOTTOM.map((n) => navLink(n, n.path === top).s).join("");
   const inTabs = TABS.some((t) => t.path === top);
   document.getElementById("tabbar").innerHTML = TABS.map((n) => navLink(n, n.path === top || (n.path === "more" && !inTabs), "").s).join("");
-  const label = [...NAV, ...NAV_BOTTOM, ...TABS].find((n) => n.path === top)?.label ?? "Arca";
+  const label = [...NAV, ...NAV_BOTTOM, ...TABS].find((n) => n.path === top)?.label ?? "";
   document.getElementById("topbar-title").textContent = label;
 }
 
@@ -141,6 +141,10 @@ async function route() {
   if (!session) return;
   const path = currentPath();
   updateNav(path);
+  // Back, Forward or a typed address leave the page: its dialogs, menus and open lists go with it
+  closeDropdown(false);
+  document.querySelector(".menu")?.remove();
+  document.querySelectorAll(".scrim .m-foot [data-v='__cancel']").forEach((b) => b.click());
   cleanup?.();
   cleanup = null;
   const pageEl = document.getElementById("page");
@@ -172,6 +176,18 @@ function renderMore(el) {
     const c = el.querySelector('[data-count="recovery"]');
     if (c && left) c.innerHTML = h`<span class="badge warning"><span class="dot"></span>${tn("{n} step left", "{n} steps left", left)}</span>`.s;
   }).catch(() => {});
+  const count = (path, html) => {
+    const c = el.querySelector(`[data-count="${path}"]`);
+    if (c) c.innerHTML = html.s;
+  };
+  api("/api/overview").then((o) => {
+    const bad = (r) => (r.lastCheck?.status === "error" || r.integrity?.errors || r.lastRestoreTest?.status === "error" ? "error" : r.lastCheck?.status === "warning" || (r.stats?.usage?.total && r.stats.usage.used / r.stats.usage.total >= 0.85) ? "warning" : null);
+    const errors = o.repos.filter((r) => bad(r) === "error").length;
+    const warnings = o.repos.filter((r) => bad(r) === "warning").length;
+    count("repositories", h`<span class="more-n">${num(o.repos.length)}</span>${errors ? h`<span class="badge error"><span class="dot"></span>${tn("{n} error", "{n} errors", errors)}</span>` : warnings ? h`<span class="badge warning"><span class="dot"></span>${tn("{n} warning", "{n} warnings", warnings)}</span>` : ""}`);
+  }).catch(() => {});
+  if (session.scopes.includes("admin")) api("/api/tokens").then((tk) => count("access", h`<span class="more-n">${tn("{n} token", "{n} tokens", tk.length)}</span>`)).catch(() => {});
+  api("/api/clients").then((cl) => cl.length && count("clients", h`<span class="more-n">${tn("{n} client", "{n} clients", cl.length)}</span>`)).catch(() => {});
 }
 
 /** Pages of later stages: a clear note instead of a broken screen. */
@@ -191,8 +207,8 @@ onApi("offline", () => {
   if (!b) return;
   let left = 8;
   const draw = () =>
-    (b.innerHTML = h`<div class="banner">${icon("unplug")}<span class="grow">${t("Lost connection to the server. Retrying in {n} s…", { n: left })}</span>
-      <button class="btn secondary sm" id="retry-now">${t("Retry now")}</button></div>`.s);
+    (b.innerHTML = h`<div class="banner">${icon("unplug")}<span class="grow">${t("Lost connection to {host}. Retrying in {n} s…", { host: serverHost ?? location.host, n: left })}</span>
+      <button class="btn secondary sm" id="retry-now">${icon("rotate-cw")}${t("Retry now")}</button></div>`.s);
   const tick = async () => {
     if (left <= 0) {
       left = 8;
@@ -233,6 +249,9 @@ fetch("/api/health")
   })
   .catch(() => {});
 
+/** Text with the commands in it ("arca token <name>") set as code. */
+const codeChips = (s) => raw(String(s).split(/(arca token <name>|arca token \S+)/).map((p, i) => (i % 2 ? h`<code>${p}</code>`.s : h`${p}`.s)).join(""));
+
 function renderSignIn(error) {
   const note =
     reason === "revoked"
@@ -242,17 +261,17 @@ function renderSignIn(error) {
         : null;
   app.innerHTML = h`
     <div class="signin-bg">
+      ${note ? h`<div class="notice info signin-note" role="status">${icon("info")}<div>${note}</div></div>` : ""}
       <form class="signin card" id="signin" autocomplete="off">
         <div class="logo"><span class="logo-mark">${icon("archive")}</span>Arca</div>
         <h1>${t("Sign in to {host}", { host: serverHost ?? "Arca" })}</h1>
-        ${note ? h`<div class="notice warn">${icon("triangle-alert")}<div>${note}</div></div>` : ""}
         <div class="field">
           <label for="token">${t("Access token")}</label>
           <div class="input-wrap">
-            <input class="input big mono" id="token" type="password" autocomplete="current-password" spellcheck="false" required ${error ? raw('aria-invalid="true" style="border-color:var(--danger)"') : ""} />
+            <input class="input big mono" id="token" type="password" autocomplete="current-password" spellcheck="false" required aria-describedby="token-err" ${error ? raw('aria-invalid="true" style="border-color:var(--danger)"') : ""} />
             <button type="button" class="btn ghost icon sm" id="reveal" aria-label="${t("Show token")}">${icon("eye")}</button>
           </div>
-          ${error ? h`<div class="err-text">${icon("triangle-alert")}<span>${error}</span></div>` : ""}
+          <div id="token-err" aria-live="polite">${error ? h`<div class="err-text">${icon("triangle-alert")}<span>${codeChips(error)}</span></div>` : ""}</div>
         </div>
         <label class="check"><input type="checkbox" id="remember" /> ${t("Keep me signed in on this device")}</label>
         <button class="btn primary lg" type="submit">${t("Sign in")}</button>

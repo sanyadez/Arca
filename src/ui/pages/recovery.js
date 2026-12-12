@@ -12,7 +12,7 @@ export async function page(el, _params, { session }) {
     const first = k.repos[0];
     el.innerHTML = h`
       <div class="page-head">
-        <div><h1>${t("Recovery kit")}</h1><div class="sub">${t("If {host} is gone: three things to do now, while it still works", { host })}</div></div>
+        <div><h1 class="top-h1">${t("Recovery kit")}</h1><div class="sub">${t("If {host} is gone: three things to do now, while it still works", { host })}</div></div>
         <div class="actions">${left ? h`<span class="badge warning"><span class="dot"></span>${tn("{n} step left", "{n} steps left", left)}</span>` : h`<span class="badge ok"><span class="dot"></span>${t("Ready")}</span>`}</div>
       </div>
       <div class="notice info" style="padding:20px 24px;margin-bottom:24px;display:grid;grid-template-columns:auto 1fr auto;gap:16px">
@@ -33,7 +33,7 @@ export async function page(el, _params, { session }) {
             k.restoreBinary
               ? h`<div class="list-row" style="padding:12px 0;height:auto;border-top:1px solid var(--border);margin-top:14px">
                   <div class="grow"><div class="mono small">arca-restore-${k.version}</div><div class="mono small muted" style="word-break:break-all;white-space:normal">sha256 ${k.restoreBinary.sha256}</div></div>
-                  <a class="btn secondary" href="/api/recovery/arca-restore" download>${icon("upload")}${t("Download ({size})", { size: bytes(k.restoreBinary.size) })}</a></div>
+                  <a class="btn secondary" href="/api/recovery/arca-restore" download>${icon("download")}${t("Download ({size})", { size: bytes(k.restoreBinary.size) })}</a></div>
                 <p class="muted small" style="margin:8px 0 0">${ht("Other platforms: {link}, checked against their SHA256SUMS.", { link: h`<a href="https://github.com/sanyadez/Arca/releases" target="_blank" rel="noopener">${t("GitHub releases")}</a>` })}</p>`
               : h`<p class="muted" style="margin:12px 0 0">${ht("Get it from {link} (a file per platform, with SHA256SUMS to check it).", { link: h`<a href="https://github.com/sanyadez/Arca/releases" target="_blank" rel="noopener">${t("GitHub releases")}</a>` })}</p>`)}
           ${step(2, t("Keep the repository address and password away from this server"), t("The address says where the data is. The password unlocks it. Keep both somewhere that survives losing {host}, such as a password manager or paper in a drawer. Don't keep the password only inside a backup it protects.", { host }),
@@ -61,7 +61,7 @@ export async function page(el, _params, { session }) {
             <div class="small muted" style="margin-top:12px">${t("Command")}</div><div class="mono small">arca-restore snapshots --repo &lt;${t("address")}&gt;</div>
             <div class="small" style="margin-top:12px"><b>${t("To restore")}</b><ol style="margin:4px 0 0;padding-left:18px"><li>${t("Get arca-restore on any Linux machine (github.com/sanyadez/Arca/releases).")}</li><li>${t("Run the command above for each repository.")}</li><li>${t("Enter the password, then: {cmd}.", { cmd: `arca-restore restore latest --target <${t("folder")}>` })}</li></ol></div>
           </div>
-          <button class="btn primary lg" id="print" style="margin-top:16px">${icon("file")}${t("Print")}</button>
+          <button class="btn primary lg" id="print" style="margin-top:16px">${icon("printer")}${t("Print")}</button>
           <p class="muted small" style="text-align:center;margin:10px 0 0">${t("Print it again whenever you add a repository.")}</p>
         </div>
       </div>`.s;

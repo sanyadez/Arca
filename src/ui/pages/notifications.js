@@ -109,7 +109,7 @@ export async function page(el, _params, { session }) {
   function draw() {
     const crumbs = h`<div class="crumbs"><a href="#/settings">${t("Settings")}</a>${icon("chevron-right")}<span class="cur">${t("Notifications")}</span></div>`;
     if (!isAdmin) {
-      el.innerHTML = h`${crumbs}<div class="page-head"><div><h1>${t("Notifications")}</h1></div></div>
+      el.innerHTML = h`${crumbs}<div class="page-head"><div><h1 class="top-h1">${t("Notifications")}</h1></div></div>
         <div class="card"><div class="empty-ok">${icon("shield")}${t("Only tokens with the admin scope can see and change notification channels.")}</div></div>`.s;
       return;
     }
@@ -118,7 +118,7 @@ export async function page(el, _params, { session }) {
     const counts = [tn("{n} channel", "{n} channels", chans.length), failing && tn("{n} failing", "{n} failing", failing)].filter(Boolean).join(", ");
     el.innerHTML = h`${crumbs}
       <div class="page-head">
-        <div><h1>${t("Notifications")}</h1><div class="sub">${t("Where {host} sends alerts when a backup, a check or a client breaks", { host })}${chans.length ? ` · ${counts}` : ""}</div></div>
+        <div><h1 class="top-h1">${t("Notifications")}</h1><div class="sub">${t("Where {host} sends alerts when a backup, a check or a client breaks", { host })}${chans.length ? ` · ${counts}` : ""}</div></div>
         <div class="actions hide-phone"><button class="btn primary" data-add>${icon("plus")}${t("Add channel")}</button></div>
       </div>
       ${chans.length ? channelsCard(chans) : emptyCard()}

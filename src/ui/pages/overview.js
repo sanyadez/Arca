@@ -1,5 +1,5 @@
 // Overview: is everything protected, and what to do if not. First run shows a checklist instead.
-import { shortAt, api, badge, bytes, can, clock, h, ht, icon, locale, num, rel, sourcePath, stripe, t, tn, toast, toastError, menu, when, zone, dayKey, zoneTag, zoneNote, loadFailed } from "../lib.js";
+import { duration, shortAt, api, badge, bytes, can, clock, h, ht, icon, locale, num, rel, sourcePath, stripe, t, tn, toast, toastError, menu, when, zone, dayKey, zoneTag, zoneNote, loadFailed } from "../lib.js";
 import { listOpenIn } from "../dropdown.js";
 
 const KIND = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), repair: t("Index repair"), upload: t("Upload"), download: t("Download") };
@@ -27,13 +27,12 @@ export async function page(el, _params, { session, navigate }) {
     if (o.repos.length === 0) return drawFirstRun(o);
     const m = o.metrics;
     const canBackup = can(session, "backup");
+    const pageActions = () => h`<button class="btn secondary" data-all="check" ${canBackup ? "" : "disabled"}>${icon("shield-check")}${t("Check repositories")}</button>
+          <button class="btn primary" data-all="backup" ${canBackup && o.sources.length ? "" : "disabled"}>${icon("play")}${t("Back up all now")}</button>`;
     el.innerHTML = h`
       <div class="page-head">
-        <div><h1>${t("Overview")}</h1><div class="sub">${o.server.host} · Arca ${o.server.version.split(" ")[0]} · ${zoneNote() ? t("times in {zone}", { zone: zoneNote() }) : t("all times local")}</div></div>
-        <div class="actions">
-          <button class="btn secondary" id="check-all" ${canBackup ? "" : "disabled"}>${icon("shield-check")}${t("Check repositories")}</button>
-          <button class="btn primary" id="backup-all" ${canBackup && o.sources.length ? "" : "disabled"}>${icon("play")}${t("Back up all now")}</button>
-        </div>
+        <div><h1 class="top-h1">${t("Overview")}</h1><div class="sub">${o.server.host} · Arca ${o.server.version.split(" ")[0]} · ${zoneNote() ? t("times in {zone}", { zone: zoneNote() }) : t("all times local")}</div></div>
+        <div class="actions hide-phone">${pageActions()}</div>
       </div>
       ${banners(o)}
       <div class="grid metrics">
@@ -54,13 +53,14 @@ export async function page(el, _params, { session, navigate }) {
         </div>
       </div>
 
-      <div class="section-row"><h2 class="section">${t("Sources")}</h2>
+      <div class="section-row"><h2 class="section">${t("Sources")}</h2><span class="muted small show-phone">${t("{n} · problems first", { n: o.sources.length })}</span>
         <div class="legend hide-phone">${t("Oldest to newest")}
           ${[["ok", t("OK")], ["warning", t("Warning")], ["error", t("Error")], ["interrupted", t("Interrupted")], ["running", t("Running")]].map(([c, l]) => h`<span><i class="stripe-dot" style="background:var(--${c === "warning" ? "warn" : c === "error" ? "danger" : c === "running" ? "info" : c})"></i>${l}</span>`)}
         </div>
       </div>
       <div class="card hide-phone">${sourcesTable(o.sources)}</div>
       <div class="card show-phone">${phoneSources(o.sources)}</div>
+      <div class="actions show-phone ov-acts">${pageActions()}</div>
 
       <div class="two-col">
         <div><h2 class="section">${t("Repositories")}</h2><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr))">${o.repos.map(repoCard)}</div></div>
@@ -69,8 +69,8 @@ export async function page(el, _params, { session, navigate }) {
       </div>`.s;
 
     el.querySelectorAll(".legend i").forEach((i) => Object.assign(i.style, { width: "8px", height: "8px", borderRadius: "2px", display: "inline-block" }));
-    el.querySelector("#backup-all").onclick = () => runAll("backup", o.sources.map((s) => s.name));
-    el.querySelector("#check-all").onclick = () => runAll("check", o.repos.map((r) => r.name));
+    el.querySelectorAll("[data-all=backup]").forEach((b) => (b.onclick = () => runAll("backup", o.sources.map((s) => s.name))));
+    el.querySelectorAll("[data-all=check]").forEach((b) => (b.onclick = () => runAll("check", o.repos.map((r) => r.name))));
     el.querySelectorAll("[data-retry]").forEach((b) => (b.onclick = () => runAll("backup", [b.dataset.retry])));
     el.querySelectorAll("[data-cancel]").forEach((b) => (b.onclick = () => cancel(b.dataset.cancel)));
     el.querySelectorAll("[data-menu]").forEach((b) => (b.onclick = (e) => {
@@ -144,8 +144,10 @@ export async function page(el, _params, { session, navigate }) {
     }
   }
 
-  el.innerHTML = h`<div class="page-head"><div><h1>${t("Overview")}</h1><div class="sub"><span class="sk" style="width:220px"></span></div></div></div>
-    <div class="grid metrics">${[1, 2, 3, 4].map(() => h`<div class="card metric"><span class="sk" style="width:60px"></span><span class="sk big"></span><span class="sk" style="width:120px"></span></div>`)}</div>`.s;
+  el.innerHTML = h`<div class="page-head"><div><h1 class="top-h1">${t("Overview")}</h1><div class="sub"><span class="sk" style="width:220px"></span></div></div></div>
+    <div class="grid metrics">${[1, 2, 3, 4].map(() => h`<div class="card metric"><span class="sk" style="width:60px"></span><span class="sk big"></span><span class="sk" style="width:120px"></span></div>`)}</div>
+    <h2 class="section">${t("Sources")}</h2>
+    <div class="card sk-table" aria-busy="true">${[160, 120, 200, 140, 180].map((w) => h`<div class="sk-tr"><span class="sk" style="width:56px"></span><span class="sk" style="width:${w}px"></span><span class="sk grow"></span><span class="sk" style="width:64px"></span></div>`)}</div>`.s;
   await load();
   return () => {
     stopped = true;
@@ -202,9 +204,20 @@ function metric(label, value, notes) {
   return h`<div class="card metric"><div class="label">${label}</div><div class="value">${value}</div><div class="note">${notes.filter(Boolean).join(" · ")}</div></div>`;
 }
 
+/** A short cause for a failed backup, from its error text; null when it is not one of the common ones. */
+function failReason(s = "") {
+  if (/publickey|Permission denied \(|host key|Host key verification/i.test(s)) return t("SSH login refused");
+  if (/ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ETIMEDOUT|timed out|No route to host|Could not resolve|Connection refused|unreachable/i.test(s)) return t("Host unreachable");
+  if (/ENOSPC|No space left/i.test(s)) return t("Out of space");
+  if (/EACCES|Permission denied/i.test(s)) return t("Permission denied");
+  if (/ENOENT|No such file or directory|does not exist/i.test(s)) return t("Folder not found");
+  if (/client .*(offline|not connected)|not seen/i.test(s)) return t("Client offline");
+  return null;
+}
+
 function attentionItem(a) {
   const isRepo = a.kind === "repo";
-  const title = isRepo ? t("Check failed") : a.status === "error" ? t("Last backup failed") : t("Last backup finished with warnings");
+  const title = isRepo ? t("Check failed") : a.status === "error" ? failReason(a.summary) ?? t("Last backup failed") : t("Last backup finished with warnings");
   return h`<div class="card alert-item ${a.status}">
     <div class="body">
       <div class="title">${a.name} ${badge(a.status)}</div>
@@ -226,6 +239,16 @@ export function progressOf(p) {
   return { pct, line: t("{done} of {total}", { done: bytes(p.bytesRead), total: bytes(p.bytesToRead) }), files: t("{done} of {total} files", { done: num(p.filesRead), total: num(p.toRead) }) };
 }
 
+/** Time left from the reading rate so far; nothing in the first seconds or while scanning, when it would only guess. */
+export function etaOf(r, now = Date.now()) {
+  const p = r.progress;
+  if (!p || p.stage !== "read" || !p.bytesToRead || !p.bytesRead || !r.started) return "";
+  const spent = (now - Date.parse(r.started)) / 1000;
+  const share = p.bytesRead / p.bytesToRead;
+  if (spent < 15 || share < 0.02 || share >= 1) return "";
+  return duration((spent / share) * (1 - share));
+}
+
 function runningCard(r, o) {
   const src = r.source && o.sources.find((s) => s.name === r.source);
   const pr = progressOf(r.progress);
@@ -234,7 +257,7 @@ function runningCard(r, o) {
     ${src ? h`<div>${sourcePath(src.path)}</div>` : h`<div class="muted small">${kindTag(r.kind)} · ${r.repo}</div>`}
     ${r.status === "queued"
       ? h`<div class="muted small">${t("Waits for the previous job on {repo}", { repo: r.repo })}</div>`
-      : h`<div class="row"><span class="mono" style="font-size:22px">${pr.pct === null ? "…" : `${pr.pct}%`}</span></div>
+      : h`<div class="row"><span class="mono" style="font-size:22px">${pr.pct === null ? "…" : `${pr.pct}%`}</span>${etaOf(r) ? h`<span class="muted small">${t("~{time} left", { time: etaOf(r) })}</span>` : ""}</div>
         <div class="bar ${pr.pct === null ? "indeterminate" : ""}"><span style="width:${pr.pct ?? 0}%"></span></div>
         <div class="row mono small muted"><span>${pr.line}</span><span>${pr.files ?? ""}</span></div>`}
     <div class="row" style="justify-content:flex-end"><button class="btn secondary" data-cancel="${r.id}">${icon("x")}${t("Cancel")}</button></div>
@@ -242,7 +265,7 @@ function runningCard(r, o) {
 }
 
 function sourcesTable(sources) {
-  if (!sources.length) return h`<div class="empty-ok">${icon("info")}${t("No sources yet. Add one to the config (or the Sources page, coming soon).")}</div>`;
+  if (!sources.length) return h`<div class="empty-ok">${icon("info")}${t("No sources yet.")}<a class="btn primary sm" href="#/sources/new" style="margin-left:auto">${icon("plus")}${t("New source")}</a></div>`;
   return h`<div class="table-wrap"><table class="t">
     <thead><tr><th>${t("Status")}</th><th>${t("Name")}</th><th class="hide-phone">${t("Repository")}</th><th class="hide-phone">${t("Next")}</th><th>${t("Last backup")}</th><th class="right hide-phone">${t("Size")}</th><th class="hide-phone">${t("Last 14 runs")}</th><th></th></tr></thead>
     <tbody>${sources.map((s) => {

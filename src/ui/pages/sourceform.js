@@ -330,8 +330,8 @@ export async function page(el, params, { session, navigate }) {
     st.timeBad = false; // the time field is drawn again with the last good time
     el.innerHTML = h`<div class="wiz-root" data-wiz="${wizId}">
       <div class="crumbs"><a href="#/sources">${t("Sources")}</a>${icon("chevron-right")}${editing ? h`<a href="#/sources/${encodeURIComponent(editing)}">${editing}</a>${icon("chevron-right")}<span class="cur">${t("Edit")}</span>` : h`<span class="cur">${t("New source")}</span>`}</div>
-      <div class="page-head"><div><h1>${editing ? t("Edit {name}", { name: editing }) : t("New source")}</h1><div class="sub">${t("Step {n} of {total}", { n: pos() + 1, total: flow().length })} · ${isInbox() && st.step === 0 ? t("Where the files come from") : isCmd() && st.step === 0 ? t("Where the data comes from") : isCmd() && st.step === 1 ? t("What to dump") : SUBTITLE[st.step]}</div></div>
-        <div class="actions">${editing ? h`<button class="btn ghost" id="remove" style="color:var(--danger)">${icon("x")}${t("Remove source")}</button>` : ""}<a class="btn ghost" href="#/sources${editing ? `/${encodeURIComponent(editing)}` : ""}">${icon("x")}${t("Cancel")}</a></div></div>
+      <div class="page-head"><div><h1>${editing ? t("Edit {name}", { name: editing }) : t("New source")}</h1><div class="sub">${t("Step {n} of {total}", { n: pos() + 1, total: flow().length })} · ${isInbox() && st.step === 0 ? t("Where the files come from") : isCmd() && st.step === 0 ? t("Where the data comes from") : isCmd() && st.step === 1 ? t("What to dump") : editing && st.step === 4 ? t("Check and save") : SUBTITLE[st.step]}</div></div>
+        <div class="actions">${editing ? h`<button class="btn ghost" id="remove" style="color:var(--danger)">${icon("trash-2")}${t("Remove source")}</button>` : ""}<a class="btn ghost" href="#/sources${editing ? `/${encodeURIComponent(editing)}` : ""}">${icon("x")}${t("Cancel")}</a></div></div>
       <div class="stepper">${flow().map((i, n) => h`<button type="button" class="stp ${i < st.step ? "done" : i === st.step ? "cur" : ""}" data-go="${i}" ${i > st.step && !canGo(i) ? "disabled" : ""}><span class="c">${i < st.step ? icon("check") : n + 1}</span><span>${STEPS[i]}</span></button>${n < flow().length - 1 ? raw(`<span class="stp-line ${i < st.step ? "done" : ""}"></span>`) : ""}`)}${isInbox() ? h`<span class="muted small stp-note">${t("An inbox skips What and When: agents choose the files, and uploads start the backup.")}</span>` : ""}</div>
       <div id="body">${[stepWhere, stepWhat, stepWhen, stepKeep, stepReview][st.step]()}</div>
       <div class="wiz-foot"><div class="grow">${footSummary()}</div>
@@ -678,6 +678,7 @@ export async function page(el, params, { session, navigate }) {
       const ex = excludedSize();
       return h`${ht("{size} in {files}", { size: h`<span class="mono">~${bytes(p.size - ex)}</span>`, files: tn("{n} file", "{n} files", p.files) })}${ex ? h` · <span class="muted">${t("{size} excluded", { size: bytes(ex) })}</span>` : ""}`;
     }
+    if (st.step === 2 && st.timeBad && (st.schedMode === "daily" || st.schedMode === "weekly")) return h`<span style="color:var(--danger)">${t("Set a time as HH:MM to continue")}</span>`;
     if (st.step === 2) return h`${t("{schedule} to {repo}", { schedule: cronText(schedule()), repo: st.repo })}`;
     if (st.step === 3) return h`${t("{rules} · this source only", { rules: Object.keys(st.retention).length ? t("Retention") : t("Keep everything") })}`;
     return h`<span class="muted">${t("Nothing is saved until you press the button.")}</span>`;

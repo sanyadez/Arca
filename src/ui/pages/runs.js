@@ -17,7 +17,7 @@ export async function page(el, _params, { navigate }) {
 
   el.innerHTML = h`
     <div class="page-head">
-      <div><h1>${t("Runs")}</h1><div class="sub" id="runs-sub">${tn("Every backup, prune, check and restore in the last {n} day", "Every backup, prune, check and restore in the last {n} days", DAYS)}</div></div>
+      <div><h1 class="top-h1">${t("Runs")}</h1><div class="sub" id="runs-sub">${tn("Every backup, prune, check and restore in the last {n} day", "Every backup, prune, check and restore in the last {n} days", DAYS)}</div></div>
       <div class="actions"><label class="search">${icon("search")}<input class="input" id="q" type="search" placeholder="${t("Search source, token or summary")}" value="${f.q}" /></label></div>
     </div>
     <div id="active"></div>

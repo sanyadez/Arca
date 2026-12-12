@@ -26,7 +26,7 @@ export async function page(el, _params, { session, navigate }) {
     const online = list.filter((c) => c.online).length;
     el.innerHTML = h`
       <div class="page-head">
-        <div><h1>${t("Clients")}</h1><div class="sub">${list.length ? t("{clients}, {online} online", { clients: tn("{n} machine", "{n} machines", list.length), online }) : t("Machines that back up their own folders to this server")}</div></div>
+        <div><h1 class="top-h1">${t("Clients")}</h1><div class="sub">${list.length ? t("{clients}, {online} online", { clients: tn("{n} machine", "{n} machines", list.length), online }) : t("Machines that back up their own folders to this server")}</div></div>
         <div class="actions"><button class="btn primary" id="new" ${isAdmin ? "" : "disabled"}>${icon("plus")}${t("New client")}</button>${isAdmin ? "" : adminTag()}</div>
       </div>
       ${list.length ? table() : empty()}`.s;
@@ -63,7 +63,7 @@ export async function page(el, _params, { session, navigate }) {
           <td style="width:44px">${rowActions(c)}</td></tr>`)}</tbody></table></div></div>`;
   }
 
-  const rowActions = (c) => (isAdmin ? h`<button class="btn ghost icon sm" data-remove="${c.name}" aria-label="${t("Remove {name}", { name: c.name })}" title="${t("Remove {name}", { name: c.name })}">${icon("x")}</button>` : "");
+  const rowActions = (c) => (isAdmin ? h`<button class="btn ghost icon sm" data-remove="${c.name}" aria-label="${t("Remove {name}", { name: c.name })}" title="${t("Remove {name}", { name: c.name })}">${icon("trash-2")}</button>` : "");
 
   async function remove(name) {
     const c = list.find((x) => x.name === name);

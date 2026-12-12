@@ -243,6 +243,8 @@ function upgradeTime(inp) {
     else if (e.key === "Enter") (e.preventDefault(), commit(inp.value));
   });
   inp.addEventListener("blur", () => setTimeout(() => current?.ctl !== ctl && commit(inp.value), 120));
+  // A change from anywhere (the browser's own on blur, a script) shows the field's own error too
+  inp.addEventListener("change", () => setErr(!parse(inp.value)));
 }
 
 // ── the open list: a panel, or a bottom sheet on a phone ──

@@ -14,7 +14,7 @@ export async function page(el, _params, { session, navigate }) {
 
   el.innerHTML = h`
     <div class="page-head">
-      <div><h1>${t("Sources")}</h1><div class="sub" id="sub">&nbsp;</div></div>
+      <div><h1 class="top-h1">${t("Sources")}</h1><div class="sub" id="sub">&nbsp;</div></div>
       <div class="actions">
         <label class="search">${icon("search")}<input class="input" id="q" type="search" placeholder="${t("Search sources")}" /></label>
         <div class="chip-group" id="chips"></div>
@@ -129,7 +129,7 @@ export async function page(el, _params, { session, navigate }) {
   function rowMenu(anchor, name) {
     const items = [];
     if (can(session, "backup")) items.push({ label: t("Back up now"), icon: "play", onClick: () => backupNow(name) });
-    items.push({ label: t("Edit"), icon: "settings", onClick: () => navigate(`sources/${encodeURIComponent(name)}/edit`) });
+    items.push({ label: t("Edit"), icon: "pencil", onClick: () => navigate(`sources/${encodeURIComponent(name)}/edit`) });
     items.push({ label: t("Snapshots"), icon: "camera", onClick: () => navigate(`snapshots?source=${encodeURIComponent(name)}`) });
     items.push({ label: t("Runs"), icon: "activity", onClick: () => navigate(`runs?source=${encodeURIComponent(name)}`) });
     menu(anchor, items);

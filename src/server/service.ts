@@ -17,7 +17,8 @@ import { isEmptyPolicy, applyRetention } from "../core/retention";
 import { Differ, searchSnapshots } from "../core/diff";
 import { loadTree } from "../core/tree";
 import { formatBytes, formatDuration } from "../util";
-import { hostname } from "node:os";
+import { homedir, hostname } from "node:os";
+import { existsSync } from "node:fs";
 import { VERSION_STRING } from "../version";
 import { commandPlace, hookPlace, isClientSource, isInboxSource, isRemoteSource, openSource, parseClientUrl, runnerFor } from "../sources";
 import { CommandSource, SshRunner, commandText, defaultFileName, runHook, type CommandResult, type HookResult, type Stage } from "../sources/command";
@@ -792,7 +793,7 @@ export class Service {
       progress: st.running?.progress ?? null,
       tags: s.tags ?? [],
       client: isClientSource(s.path) ? this.clients.state(parseClientUrl(s.path).client) : null,
-      ssh: s.path.startsWith("ssh://") ? { forced: !!s.ssh?.forced, identity: s.ssh?.identity ? true : false, lastConnected: st.good?.finished ?? null } : null,
+      ssh: s.path.startsWith("ssh://") ? { forced: !!s.ssh?.forced, identity: s.ssh?.identity ? true : false, fingerprint: keyFingerprint(s.ssh?.identity), lastConnected: st.good?.finished ?? null } : null,
       repoInfo: { name: s.repo, url: this.cfg.repos[s.repo]?.url ?? "", stats: this.repoStats(s.repo), lastCheck: this.db.list({ kind: "check", repo: s.repo, limit: 1 })[0] ?? null },
       restoreTest: {
         skip: s.restoreTest === "skip",
@@ -1093,7 +1094,10 @@ export class Service {
       return {
         name,
         url: r.url,
-        schedules: { check: r.check ?? DEFAULT_CHECK, prune: r.prune ?? DEFAULT_PRUNE, checkReadData: r.checkReadData ?? 0.05 },
+        schedules: {
+          check: r.check ?? DEFAULT_CHECK, prune: r.prune ?? DEFAULT_PRUNE, checkReadData: r.checkReadData ?? 0.05,
+          nextCheck: this.nextAt(r.check ?? DEFAULT_CHECK), nextPrune: this.nextAt(r.prune ?? DEFAULT_PRUNE),
+        },
         stats: this.repoStats(name),
         lastCheck: check && { id: check.id, status: check.status, finished: check.finished, summary: check.summary },
         integrity: integrityView(this.db, name, Object.keys(this.cfg.sources)),
@@ -1401,4 +1405,17 @@ export type { Snapshot };
 function commandInfo(c: NonNullable<SourceConf["command"]>) {
   const { passwordFile, ...rest } = c;
   return { ...rest, passwordSet: !!passwordFile, text: commandText(c, { password: !!passwordFile }) };
+}
+
+const fingerprints = new Map<string, string | null>();
+/** The SHA256 fingerprint of the key an SSH source logs in with: its own key file, or the first default key of this user. */
+export function keyFingerprint(identity?: string): string | null {
+  const pubs = identity ? [`${identity}.pub`] : ["id_ed25519", "id_ecdsa", "id_rsa"].map((k) => join(homedir(), ".ssh", `${k}.pub`));
+  const pub = pubs.find((p) => existsSync(p));
+  if (!pub) return null;
+  if (!fingerprints.has(pub)) {
+    const r = Bun.spawnSync(["ssh-keygen", "-l", "-f", pub], { stdout: "pipe", stderr: "ignore" });
+    fingerprints.set(pub, r.exitCode === 0 ? (r.stdout.toString().trim().split(/\s+/)[1] ?? null) : null);
+  }
+  return fingerprints.get(pub) ?? null;
 }

@@ -38,7 +38,7 @@ export async function page(el, _params, { session }) {
     const never = tokens ? tokens.filter((tk) => !tk.lastUsed).length : 0;
     el.innerHTML = h`
       <div class="page-head">
-        <div><h1>${t("Access")}</h1><div class="sub">${t("Tokens for the API, the web UI and MCP agents")}</div></div>
+        <div><h1 class="top-h1">${t("Access")}</h1><div class="sub">${t("Tokens for the API, the web UI and MCP agents")}</div></div>
         <div class="actions"><button class="btn primary" id="new" ${isAdmin ? "" : "disabled"}>${icon("plus")}${t("New token")}</button>${isAdmin ? "" : adminTag()}</div>
       </div>
       <div class="card">
@@ -129,19 +129,34 @@ export async function page(el, _params, { session }) {
     }
   }
 
+  /** What a token with these scopes may do, in one sentence. */
+  function rightsText(on, inboxes) {
+    const name = on.join(" + ");
+    if (on.includes("admin")) return t("admin: everything, including prune, forget, settings and tokens.");
+    const can = [on.includes("read") && t("look through sources, snapshots and runs"), on.includes("backup") && t("start backups and checks"), on.includes("restore") && t("restore into a new folder")].filter(Boolean);
+    const cannot = [!on.includes("backup") && t("back up"), !on.includes("restore") && t("restore"), t("prune or forget")].filter(Boolean);
+    if (!can.length) return inboxes ? t("Only uploads into the checked inboxes.") : t("Choose at least one scope.");
+    return t("{scopes}: the agent can {can}, but cannot {cannot}.", { scopes: name, can: can.join(", "), cannot: cannot.join(", ") });
+  }
+
   async function newToken() {
     let mEl;
     const v = await modal({
       title: t("New token"),
-      body: h`<div class="name-exp"><div class="field"><label for="t-name">${t("Name")}</label><input class="input big" id="t-name" placeholder="claude-code" autocomplete="off" /><span class="hint">${t("Who or what uses it: lowercase letters, digits, - and _.")}</span></div>
+      body: h`<p class="muted" style="margin:-6px 0 0">${t("For the API, the web UI or an MCP agent. You see the token once.")}</p><div class="name-exp"><div class="field"><label for="t-name">${t("Name")}</label><input class="input big" id="t-name" placeholder="claude-code" autocomplete="off" /><span class="hint">${t("Who or what uses it: lowercase letters, digits, - and _.")}</span></div>
         <div class="field"><label for="t-exp">${t("Expires")}</label><select class="input" id="t-exp">${expiryOptions(0)}</select></div></div>
         <div class="field"><label>${t("Scopes")}</label><div style="display:flex;gap:16px;flex-wrap:wrap">${["read", "backup", "restore", "admin"].map((s) => h`<label class="check"><input type="checkbox" data-scope="${s}" ${s === "read" ? raw("checked") : ""} /> ${s}</label>`)}</div></div>
+        <div class="notice info" id="t-rights" aria-live="polite"></div>
         ${inboxes.length ? h`<div class="field"><label>${t("Can upload into")} <span class="muted">${t("(inbox scope, optional)")}</span></label>${inboxChecks()}</div>` : ""}`,
       actions: [{ label: t("Create token"), kind: "primary", icon: "plus", value: "go" }],
       onMount: (m) => {
         mEl = m;
         const go = m.querySelector(".m-foot .btn.primary");
-        const sync = () => (go.disabled = !m.querySelector("#t-name").value.trim() || !m.querySelector("[data-scope]:checked,[data-inbox]:checked"));
+        const sync = () => {
+          go.disabled = !m.querySelector("#t-name").value.trim() || !m.querySelector("[data-scope]:checked,[data-inbox]:checked");
+          const on = [...m.querySelectorAll("[data-scope]:checked")].map((c) => c.dataset.scope);
+          m.querySelector("#t-rights").innerHTML = h`${icon("info")}<div>${rightsText(on, m.querySelectorAll("[data-inbox]:checked").length)}</div>`.s;
+        };
         m.addEventListener("input", sync);
         m.addEventListener("change", sync);
         sync();
