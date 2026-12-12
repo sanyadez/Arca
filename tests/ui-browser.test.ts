@@ -319,6 +319,35 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     }
   }, 60_000);
 
+  test("a client source in a repository with other sources gets the shared-password warning; its own repository does not", async () => {
+    const saved = svc.cfg;
+    svc.applyConfig({
+      ...saved,
+      tokens: [...saved.tokens, { name: "laptop", sha256: hashToken("laptop-token"), scopes: ["client"] }],
+      repos: { ...saved.repos, "laptop-own": { ...saved.repos.main! } },
+    });
+    try {
+      await browser.viewport(1280, 900);
+      await browser.go("sources/new?client=laptop");
+      const r = await browser.eval(`(async () => {
+        const w = (ms) => new Promise((r) => setTimeout(r, ms));
+        const q = (s) => document.querySelector(s);
+        await w(300);
+        const shared = q("#shared-repo")?.textContent ?? null;
+        const sel = q("#f-repo");
+        sel.value = "laptop-own";
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+        await w(300);
+        return { shared, own: !!q("#shared-repo") };
+      })()`);
+      expect(r.shared).toContain("can read all of them");
+      expect(r.own).toBe(false);
+      expect(browser.errors).toEqual([]);
+    } finally {
+      svc.applyConfig(saved);
+    }
+  }, 60_000);
+
   test("a run whose After command failed offers to run it again", async () => {
     await browser.viewport(1440, 900);
     await browser.go(`runs/${hookRun}`);
