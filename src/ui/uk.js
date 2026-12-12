@@ -1124,6 +1124,7 @@ export const UK = {
   "{repo} also holds the snapshots of {sources}. The client gets this repository's password with each job, so whoever controls {client} can read all of them. For a machine you do not fully trust, use a repository of its own.":
     "У {repo} уже лежать знімки {sources}. Клієнт отримує пароль цього репозиторію з кожним завданням, тож той, хто керує {client}, може прочитати їх усі. Для машини, якій ви не довіряєте повністю, візьміть окремий репозиторій.",
   "{n} other sources": ["{n} іншого джерела", "{n} інших джерел", "{n} інших джерел"],
+  "saved for this host · leave empty to keep": "збережено для цього хоста · лиште порожнім, щоб не міняти",
   "Stop signing (remove the saved secret)": "Не підписувати (видалити збережений секрет)",
   "Telegram does not know this bot token: copy it from @BotFather again.": "Telegram не знає цього токена бота: скопіюйте його з @BotFather ще раз.",
   "Test failed: {error}": "Тест не вдався: {error}",

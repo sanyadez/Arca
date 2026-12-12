@@ -222,6 +222,21 @@ describe("admin API: S3 connection test and a new repository", () => {
       expect(svc.repoStats("cloud")?.usage).toEqual({ used: 0, total: 1024 ** 3 });
       await admin.updateRepo(svc, "cloud", { softLimit: null });
       expect(svc.repoStats("cloud")?.usage).toBeNull();
+
+      // A blank secret keeps the saved one only on the same host: it is never sent to another.
+      const repoadmin = await import("../src/server/repoadmin");
+      const seen: string[] = [];
+      const other = Bun.serve({ port: 0, fetch: (req) => (seen.push(req.headers.get("authorization") ?? ""), new Response("", { status: 403 })) });
+      try {
+        const moved = { ...body, endpoint: `http://127.0.0.1:${other.port}`, secretAccessKey: "" };
+        const e = await repoadmin.testConnection(svc, "cloud", moved).catch((x) => x);
+        expect([e?.status, e?.message]).toEqual([400, expect.stringContaining("secret key again")]);
+        expect(seen).toEqual([]);
+        // the same host with another prefix keeps it
+        expect(await repoadmin.testConnection(svc, "cloud", { ...body, prefix: "/elsewhere/", secretAccessKey: "" })).toMatchObject({ reachable: true });
+      } finally {
+        other.stop(true);
+      }
     } finally {
       await svc.stop();
       s3.server.stop(true);

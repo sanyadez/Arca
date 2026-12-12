@@ -47,7 +47,16 @@ export async function repoConnection(svc: Service, name: string) {
   return { type: "local", url: r.url, path: r.url };
 }
 
-/** The new address from a form: S3 fields (a blank secret keeps the saved one) or a URL. */
+/** host:port of an address; a saved secret goes only to the host it was saved for. */
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).host.toLowerCase();
+  } catch {
+    return null;
+  }
+};
+
+/** The new address from a form: S3 fields (a blank secret keeps the saved one on the same host) or a URL. */
 async function target(svc: Service, name: string, b: any) {
   const r = conf(svc, name);
   if (b?.type === "s3") {
@@ -55,6 +64,9 @@ async function target(svc: Service, name: string, b: any) {
     const keys = { accessKeyId: String(b.accessKeyId ?? "").trim() || old.accessKeyId, secretAccessKey: String(b.secretAccessKey ?? "").trim() || old.secretAccessKey };
     if (keys.accessKeyId !== old.accessKeyId && !String(b.secretAccessKey ?? "").trim()) throw new HttpError(400, "A new access key needs its secret key too");
     const s3 = s3FromBody({ ...b, ...keys });
+    const kept = !String(b.secretAccessKey ?? "").trim() && !!old.secretAccessKey;
+    if (kept && (!isS3Url(r.url) || hostOf(parseS3Url(s3.url).endpoint) !== hostOf(parseS3Url(r.url).endpoint)))
+      throw new HttpError(400, "The address is on another host: enter the secret key again (the saved one is not sent there)");
     return { url: s3.url, s3, dav: null, backend: s3.backend() };
   }
   if (b?.type === "webdav") {
@@ -65,6 +77,9 @@ async function target(svc: Service, name: string, b: any) {
     if (!password) throw new HttpError(400, "A new login needs its password too");
     const keepCa = !b.ca && b.keepCa !== false && !b.fingerprint && r.webdav?.caFile ? await readFile(r.webdav.caFile, "utf8").catch(() => undefined) : undefined;
     const dav = webdavFromBody({ ...b, username, password, ca: b.ca || keepCa });
+    const kept = !(typeof b.password === "string" && b.password);
+    if (kept && (!isWebdavUrl(r.url) || hostOf(parseWebdavUrl(dav.url).base) !== hostOf(parseWebdavUrl(r.url).base)))
+      throw new HttpError(400, "The address is on another host: enter the password again (the saved one is not sent there)");
     return { url: dav.url, s3: null, dav, backend: dav.backend() };
   }
   const url = typeof b?.url === "string" ? b.url.trim() : "";

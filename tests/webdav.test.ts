@@ -393,8 +393,18 @@ describe("admin API: WebDAV connection test, a new repository, a new address, th
       const conn = await repoadmin.repoConnection(svc, "cloud");
       expect(conn).toMatchObject({ type: "webdav", username: "arca", passwordSet: true, fingerprint: "", caSet: false });
       expect(JSON.stringify(conn)).not.toContain("dav-secret");
-      // The same storage under another name: a blank password keeps the saved one.
-      const moved = await repoadmin.updateConnection(svc, "cloud", { type: "webdav", address: address.replace("127.0.0.1", "localhost"), username: "arca", password: "" });
+      // Another host gets no saved password: a blank one there is refused before anything is sent.
+      const seen: string[] = [];
+      const other = Bun.serve({ port: 0, fetch: (req) => (seen.push(req.headers.get("authorization") ?? ""), new Response("", { status: 401 })) });
+      try {
+        const e = await repoadmin.testConnection(svc, "cloud", { type: "webdav", address: `http://127.0.0.1:${other.port}/dav`, username: "arca", password: "" }).catch((x) => x);
+        expect([e?.status, e?.message]).toEqual([400, expect.stringContaining("password again")]);
+        expect(seen).toEqual([]);
+      } finally {
+        other.stop(true);
+      }
+      // The same storage under another name, with the password typed again.
+      const moved = await repoadmin.updateConnection(svc, "cloud", { type: "webdav", address: address.replace("127.0.0.1", "localhost"), username: "arca", password: "dav-secret" });
       expect(moved.url).toContain("localhost");
       const now = JSON.parse(await Bun.file(cfgPath).text()).repos.cloud;
       expect(now.webdav.keysFile).not.toBe(saved.webdav.keysFile);
