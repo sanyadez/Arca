@@ -1098,6 +1098,42 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(browser.errors).toEqual([]);
   }, 60_000);
 
+  test("phone: the Review footer is a checkbox row above the buttons, and a field reached with Tab stays above the footer", async () => {
+    for (const lang of ["en", "uk"]) {
+      await browser.viewport(390, 844);
+      await browser.go("");
+      await browser.eval(`localStorage.setItem("arca-lang", ${JSON.stringify(lang)})`);
+      try {
+        await browser.go("sources/new");
+        // C6: on Review the footer and the bottom menu leave most of the screen to the page
+        const r = await browser.eval(`(async () => {
+          const w = (ms) => new Promise((r) => setTimeout(r, ms));
+          const $ = (s) => document.querySelector(s);
+          const i = $("#f-path"); i.value = "/tmp"; i.dispatchEvent(new Event("input", { bubbles: true }));
+          await w(200);
+          for (let n = 0; n < 6 && !$("#save"); n++) { $("#next").click(); await w(900); }
+          const foot = $(".wiz-foot").getBoundingClientRect(), check = $(".foot-check").getBoundingClientRect(), save = $("#save").getBoundingClientRect(), back = $("#back").getBoundingClientRect();
+          return { review: !!$("#f-backup-after"), above: check.bottom <= Math.min(save.top, back.top), fullRow: check.width > 300, oneRow: Math.abs(save.top - back.top) < 2, covered: Math.round(window.innerHeight - foot.top) };
+        })()`);
+        expect({ lang, ...r, covered: r.covered < 844 / 4 }).toEqual({ lang, review: true, above: true, fullRow: true, oneRow: true, covered: true });
+      } finally {
+        await browser.eval(`localStorage.removeItem("arca-lang")`);
+      }
+    }
+    // C7: Tab through a long step on a short phone screen; every field it lands on is above the footer
+    await browser.viewport(390, 600);
+    await browser.go("sources/new");
+    await browser.eval(`(async () => { const $ = (s) => document.querySelector(s); const i = $("#f-path"); i.value = "/tmp"; i.dispatchEvent(new Event("input", { bubbles: true })); await new Promise((r) => setTimeout(r, 200)); $("#next").click(); await new Promise((r) => setTimeout(r, 900)); window.scrollTo(0, 0); document.activeElement?.blur(); })()`);
+    const hidden: string[] = [];
+    for (let n = 0; n < 40; n++) {
+      await browser.key("Tab");
+      const f = await browser.eval(`(() => { const a = document.activeElement; if (!a || a === document.body || a.closest(".wiz-foot, .bottom-nav, nav, header")) return null; const r = a.getBoundingClientRect(); const top = document.querySelector(".wiz-foot").getBoundingClientRect().top; return r.bottom > top + 1 ? (a.id || a.tagName) + " " + Math.round(r.bottom) + ">" + Math.round(top) : ""; })()`);
+      if (f) hidden.push(f);
+    }
+    expect(hidden).toEqual([]);
+    await browser.viewport(1440, 900);
+  }, 120_000);
+
   test("a wrong or empty time keeps Next and Save off", async () => {
     await browser.viewport(1440, 900);
     await browser.go("sources/documents-with-a-rather-long-name/edit");
