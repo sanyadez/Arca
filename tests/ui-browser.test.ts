@@ -1201,6 +1201,46 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(browser.errors).toEqual([]);
   }, 60_000);
 
+  test("restore tests on, but no channel gets Restore test failed: the channel and the test settings say so", async () => {
+    const saved = svc.cfg;
+    const old = { name: "old-hook", type: "webhook" as const, url: "http://127.0.0.1:9/hook", events: ["run-failed", "check-failed"] as any };
+    svc.applyConfig({ ...saved, notifications: [old], repos: { ...saved.repos, main: { ...saved.repos.main!, restoreTest: { enabled: true, schedule: "0 7 1 * *" } } } });
+    try {
+      await browser.viewport(1440, 900);
+      await browser.go("settings/notifications");
+      const ch = await browser.eval(`(() => { const n = [...document.querySelectorAll('[data-rt-gap="old-hook"]')].find((x) => x.getClientRects().length); return n ? { text: n.textContent.trim(), edit: !!n.querySelector('[data-edit="old-hook"]') } : null; })()`);
+      expect(ch?.text).toContain("Restore tests are on in main, but no channel gets “Restore test failed”");
+      expect(ch?.edit).toBe(true);
+      // the settings of the test say it too, with a link to the channels
+      const open = () => browser.eval(`(async () => {
+        const { api } = await import("/assets/lib.js");
+        const o = await api("/api/overview");
+        const repo = o.repos.find((r) => r.name === "main");
+        import("/assets/restoretest.js").then((m) => m.restoreTestSettings(repo, [{ name: "never-run" }]));
+        for (let i = 0; i < 30 && !document.querySelector("#rt-on"); i++) await new Promise((r) => setTimeout(r, 100));
+        const n = document.querySelector("#rt-unheard");
+        const out = n ? { text: n.textContent.trim(), link: n.querySelector("a")?.getAttribute("href") } : null;
+        document.querySelector(".scrim [data-v=__cancel], .scrim .m-close")?.click();
+        return out;
+      })()`);
+      const rt = await open();
+      expect(rt?.text).toContain("No channel gets “Restore test failed”");
+      expect(rt?.link).toBe("#/settings/notifications");
+      // with the event on the channel, neither note
+      svc.applyConfig({ ...svc.cfg, notifications: [{ ...old, events: [...old.events, "restore-test-failed"] }] });
+      await browser.go("settings/notifications");
+      expect(await browser.eval(`document.querySelectorAll("[data-rt-gap]").length`)).toBe(0);
+      expect(await open()).toBeNull();
+      // a paused channel with the event does not count
+      svc.applyConfig({ ...svc.cfg, notifications: [{ ...old, events: [...old.events, "restore-test-failed"], enabled: false }] });
+      expect(await open()).not.toBeNull();
+    } finally {
+      svc.applyConfig(saved);
+      await browser.eval(`document.querySelector(".scrim [data-v=__cancel], .scrim .m-close")?.click()`);
+    }
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
+
   test("a wrong or empty time keeps Next and Save off", async () => {
     await browser.viewport(1440, 900);
     await browser.go("sources/documents-with-a-rather-long-name/edit");

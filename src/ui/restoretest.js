@@ -85,6 +85,9 @@ export async function restoreTestSettings(repo, sources, { isAdmin = true } = {}
     on: Object.fromEntries(sources.map((x) => [x.name, included.has(x.name)])),
     est: null,
   };
+  // Channels that are on and get "Restore test failed": none means nobody hears of a failed test.
+  const chans = isAdmin ? await api("/api/notifications").then((d) => d.channels, () => null) : null;
+  const unheard = () => !!chans && !chans.some((c) => c.enabled && c.events.includes("restore-test-failed"));
   const chosen = () => sources.filter((x) => st.pick === "all" || st.on[x.name]).map((x) => x.name);
   const values = () => ({ mode: st.mode, files: st.files, maxBytes: st.maxBytes, ...(st.dir.trim() ? { dir: st.dir.trim() } : {}), sources: st.pick === "all" ? "all" : chosen() });
   const schedule = () => (st.every === "custom" ? st.cron.trim() : toCron(st));
@@ -127,6 +130,7 @@ export async function restoreTestSettings(repo, sources, { isAdmin = true } = {}
   const body = () => h`<div class="rt-form">
     <div class="rt-toggle"><div><b>${t("Test restores on a schedule")}</b><div class="muted small">${t("Restores files into a temporary folder and compares them.")}</div></div>
       <label class="switch"><input type="checkbox" id="rt-on" aria-label="${t("Test restores on a schedule")}" ${st.enabled ? raw("checked") : ""} ${isAdmin ? "" : raw("disabled")} /></label></div>
+    ${st.enabled && unheard() ? h`<div class="notice warn" id="rt-unheard">${icon("triangle-alert")}<div>${ht("No channel gets “Restore test failed”: a failed test is seen only here. {link}", { link: h`<a href="#/settings/notifications">${chans.length ? t("Add the event to a channel") : t("Add a channel")}</a>` })}</div></div>` : ""}
     <div class="field"><label>${t("Schedule")}</label>
       <div class="rt-sched">
         <select class="input big" id="rt-every" aria-label="${t("How often")}">${[["monthly", t("Monthly|schedule")], ["weekly", t("Weekly|schedule")], ["daily", t("Daily|schedule")], ["custom", t("Custom (cron)")]].map(([v, l]) => h`<option value="${v}" ${st.every === v ? raw("selected") : ""}>${l}</option>`)}</select>
@@ -198,7 +202,10 @@ export async function restoreTestSettings(repo, sources, { isAdmin = true } = {}
   };
   const wire = () => {
     const q = (s) => m.querySelector(s);
-    q("#rt-on")?.addEventListener("change", (e) => ((st.enabled = e.target.checked), (q("#rt-sched-note").innerHTML = scheduleNote().s)));
+    q("#rt-on")?.addEventListener("change", (e) => {
+      st.enabled = e.target.checked;
+      redraw(); // the schedule note, and whether any channel hears of a failure
+    });
     q("#rt-every")?.addEventListener("change", (e) => {
       st.every = e.target.value;
       st.day = st.every === "monthly" ? 1 : st.every === "weekly" ? 1 : st.day;

@@ -895,6 +895,8 @@ export async function listNotifications(svc: Service) {
     events: EVENTS,
     repeatHours: REPEAT_MS / 3_600_000,
     channels: await Promise.all(svc.cfg.notifications.map((n) => notificationView(svc, n))),
+    // Repositories that test restores on a schedule: a channel without "restore-test-failed" misses their failures.
+    restoreTestRepos: Object.entries(svc.cfg.repos).filter(([, r]) => r.restoreTest?.enabled).map(([name]) => name),
     recent: svc.notifier.recent(Date.now() - 7 * 86_400_000).slice(0, 50),
   };
 }

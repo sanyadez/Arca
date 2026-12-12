@@ -202,6 +202,11 @@ export async function page(el, _params, { session }) {
     </div>`;
   }
 
+  /** Restore tests run, but no channel that is on gets "Restore test failed": nobody hears of a failure. */
+  const rtGap = () => (data.restoreTestRepos ?? []).length > 0 && !data.channels.some((c) => c.enabled && c.events.includes("restore-test-failed"));
+  const rtNote = (c) =>
+    h`<div class="notice warn rt-gap" data-rt-gap="${c.name}" style="margin:8px 0 0">${icon("triangle-alert")}<div class="grow">${t("Restore tests are on in {repos}, but no channel gets “Restore test failed”: a failed test is seen only in Arca.", { repos: data.restoreTestRepos.join(", ") })}</div><button class="btn secondary sm" data-edit="${c.name}">${icon("pencil")}${t("Add the event")}</button></div>`;
+
   function channelRow(c) {
     const ld = lastDelivery(c);
     const bad = c.enabled && c.failing;
@@ -216,10 +221,12 @@ export async function page(el, _params, { session }) {
         <div><button class="btn ghost icon sm" data-menu="${c.name}" aria-label="${t("Actions")}">${icon("ellipsis")}</button></div>
       </div>
       ${note ? h`<div class="ch-note hide-phone"><div class="grow"><div style="font-weight:500">${note.text}</div><div class="mono small muted">${note.req}</div></div><button class="btn secondary sm" data-test="${c.name}">${icon("send")}${t("Send test")}</button></div>` : ""}
+      ${c.enabled && rtGap() ? h`<div class="hide-phone">${rtNote(c)}</div>` : ""}
       <div class="ch-phone show-phone" data-card="${c.name}">
         <div class="row1"><span class="type-tile">${icon(typeIcon(c.type))}</span><div class="grow" style="min-width:0"><div class="nm">${c.name}</div><div class="small muted">${typeLabel(c.type)} · ${t("{n} of {total} events", { n: c.events.length, total: EVENTS.length })}</div></div>${sw}<button class="btn ghost icon t44" data-menu="${c.name}" aria-label="${t("Actions")}">${icon("ellipsis")}</button></div>
         <div class="ch-last row2">${ld.badge}${ld.line}</div>
         ${note ? h`<div style="margin-top:8px">${note.text}</div>` : ""}
+        ${c.enabled && rtGap() ? rtNote(c) : ""}
         <div class="row3"><button class="btn secondary" data-test="${c.name}">${icon("send")}${t("Send test")}</button><button class="btn secondary" data-edit="${c.name}">${icon("pencil")}${t("Edit")}</button></div>
       </div>
     </div>`;
