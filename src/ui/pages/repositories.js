@@ -381,6 +381,7 @@ export async function page(el, _params, { session, navigate }) {
     const s3 = /^s3(\+https?)?:\/\//.test(r.url);
     const adm = (item) => [isAdmin ? item : { ...item, onClick: undefined, disabled: true, disabledTag: "admin" }];
     menu(anchor, [
+      ...adm({ label: t("Test restore now"), icon: "archive-restore", onClick: () => startRestoreTest(name).then((x) => x && navigate(`runs/${x.runId}`)) }),
       { label: t("Restore test settings…"), icon: "sliders-horizontal", disabled: !isAdmin, disabledTag: isAdmin ? undefined : "admin", onClick: () => rtSettings(name) },
       ...(s3 && isAdmin ? [{ label: t("Set soft limit…"), icon: "gauge", onClick: () => softLimitDialog(r) }] : []),
       ...adm({ label: t("Edit connection…"), icon: "pencil", onClick: () => editConnection(r).then((ok) => ok && load()) }),

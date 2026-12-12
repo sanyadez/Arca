@@ -121,7 +121,7 @@ export function rel(iso, now = Date.now()) {
   const d = (Date.parse(iso) - now) / 1000;
   const a = Math.abs(d);
   let s;
-  if (a < 45) return d < 0 ? t("just now") : t("in a moment");
+  if (a < 45) return d <= 1 ? t("just now") : t("in a moment");
   if (a < 3600) s = t("{n} min", { n: Math.round(a / 60) });
   else if (a < 86400) s = t("{n} h", { n: Math.round(a / 3600) });
   else if (a < 86400 * 60) s = t("{n} d", { n: Math.round(a / 86400) });

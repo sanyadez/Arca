@@ -49,6 +49,16 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
   them is open. A wrong or empty schedule time keeps Next and Save off (Enter no longer takes the highlighted time
   instead). Sources and run pages fit a 390 px phone in Ukrainian and with a long time zone name. The details of an
   upload span the whole table; on a phone an upload opens as a sheet with a grabber, `⋯` and ×.
+- Dumps, hooks and restore test, fixes from a review: the source wizard shows one `allowDumps` / `allowCommands` pair
+  for a client's `client.json`, with what its other sources need (the second key used to replace the first). A skipped
+  test holds only for the command it was skipped for; a change or a failed test asks again, also when editing. Hooks
+  over SSH on an old `arca-src`, or a dump the client does not allow yet, block the wizard instead of failing every run.
+  A failed dump says why and what to do next. When After fails and no snapshot was made, the run no longer says the
+  backup is saved. A restore test stopped by the storage or the folder without finding damage shows as **Not
+  finished** (yellow) on the repository and source cards, the run page and in the notification; the run stays Error.
+  Each source card shows its own result. Overview lists a failed or stopped restore test and a paused prune.
+- Edit connection: when the server has no record of the repository id and the old address does not answer, it says it
+  cannot confirm the repository is the same one and asks for an explicit confirmation of the id.
 
 - Database dumps and hooks. A new source type, **command**, stores the output of a command as one file of the snapshot:
   presets for PostgreSQL (`pg_dump --no-owner`, or `pg_dumpall`), MySQL / MariaDB, SQLite and a custom command line. It

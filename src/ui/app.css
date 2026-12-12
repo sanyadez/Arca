@@ -242,6 +242,8 @@ textarea.input:focus { padding: 7px 11px; }
 /* code and log */
 .code { position: relative; background: var(--surface-2); border-radius: 8px; padding: 12px 14px; font-family: var(--font-mono); font-size: var(--text-xs); overflow-x: auto; white-space: pre; }
 .code .copy { position: absolute; top: 6px; right: 6px; }
+/* A long line scrolls under the button: the button keeps a background of its own. */
+.code .copy.icon { background-color: inherit; }
 .log {
   background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px 18px;
   font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.75; max-height: 460px; overflow: auto;

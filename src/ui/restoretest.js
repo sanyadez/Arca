@@ -129,7 +129,7 @@ export async function restoreTestSettings(repo, sources, { isAdmin = true } = {}
       <label class="switch"><input type="checkbox" id="rt-on" aria-label="${t("Test restores on a schedule")}" ${st.enabled ? raw("checked") : ""} ${isAdmin ? "" : raw("disabled")} /></label></div>
     <div class="field"><label>${t("Schedule")}</label>
       <div class="rt-sched">
-        <select class="input big" id="rt-every" aria-label="${t("How often")}">${[["monthly", t("Monthly")], ["weekly", t("Weekly")], ["daily", t("Daily")], ["custom", t("Custom (cron)")]].map(([v, l]) => h`<option value="${v}" ${st.every === v ? raw("selected") : ""}>${l}</option>`)}</select>
+        <select class="input big" id="rt-every" aria-label="${t("How often")}">${[["monthly", t("Monthly|schedule")], ["weekly", t("Weekly|schedule")], ["daily", t("Daily|schedule")], ["custom", t("Custom (cron)")]].map(([v, l]) => h`<option value="${v}" ${st.every === v ? raw("selected") : ""}>${l}</option>`)}</select>
         ${st.every === "monthly" ? h`<select class="input big" id="rt-day" aria-label="${t("Day")}">${Array.from({ length: 28 }, (_, i) => i + 1).map((d) => h`<option value="${d}" ${st.day === d ? raw("selected") : ""}>${dayOf(d)}</option>`)}</select>` : ""}
         ${st.every === "weekly" ? h`<select class="input big" id="rt-day" aria-label="${t("Day")}">${DAYS().map((d, i) => h`<option value="${i}" ${st.day === i ? raw("selected") : ""}>${d}</option>`)}</select>` : ""}
         ${st.every === "custom" ? h`<input class="input big mono" id="rt-cron" value="${st.cron}" aria-label="${t("Cron expression")}" />` : h`<input class="input big mono" id="rt-time" type="time" value="${st.time}" aria-label="${t("Time")}" />`}
