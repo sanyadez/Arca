@@ -20,7 +20,7 @@ import { INBOX_DEFAULTS, type TokenConf } from "./config";
 import type { Service } from "./service";
 import { HttpError } from "./service";
 import { isInboxSource } from "../sources";
-import { nodeSize, snapshotTar, zstdStream } from "./tarout";
+import { DownloadStopped, nodeSize, snapshotTar, zstdStream } from "./tarout";
 
 /** Most an inline reply or upload carries (decoded bytes). */
 export const INLINE_MAX = 8 * 1024 * 1024;
@@ -431,13 +431,19 @@ export class Inbox {
     clearTimeout(d.timer);
     const repo = await this.svc.repo(d.repo);
     const what = d.path || "the snapshot";
+    let ended = false;
     const done = (err?: unknown) => {
-      if (err) this.svc.db.finish(d.runId, "error", `Download of ${what} failed: ${(err as any)?.message ?? err}`, { snapshot: d.snapId, details: { path: d.path, delivery: "link" } });
+      if (ended) return;
+      ended = true;
+      if (err instanceof DownloadStopped)
+        this.svc.db.finish(d.runId, "interrupted", `Download of ${what} ${err.message}`, { snapshot: d.snapId, details: { path: d.path, delivery: "link", bytes: err.bytes } });
+      else if (err) this.svc.db.finish(d.runId, "error", `Download of ${what} failed: ${(err as any)?.message ?? err}`, { snapshot: d.snapId, details: { path: d.path, delivery: "link" } });
       else this.svc.db.finish(d.runId, "ok", `Downloaded ${what} as ${d.filename}`, { snapshot: d.snapId, details: { path: d.path, delivery: "link" } });
     };
     if (d.raw) {
       const ids = d.raw;
       let i = 0;
+      let sent = 0;
       const body = new ReadableStream<Uint8Array>({
         async pull(c) {
           try {
@@ -446,11 +452,16 @@ export class Inbox {
               done();
               return;
             }
-            c.enqueue(await repo.loadBlob(ids[i++]!));
+            const b = await repo.loadBlob(ids[i++]!);
+            sent += b.length;
+            c.enqueue(b);
           } catch (e) {
             done(e);
             c.error(e);
           }
+        },
+        cancel() {
+          done(new DownloadStopped(sent));
         },
       });
       return new Response(body, { headers: { "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename="${d.filename}"`, "Cache-Control": "no-store" } });

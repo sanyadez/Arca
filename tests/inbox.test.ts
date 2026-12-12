@@ -267,6 +267,24 @@ describe("inbox and restore_get over MCP", () => {
     expect((await handler(new Request(dir.data.url))).status).toBe(410);
   });
 
+  test("a download the browser stops is recorded as cancelled, not as an error; also a raw one", async () => {
+    const before = svc.db.list({ kind: "download" }).length;
+    for (const raw of [false, true]) {
+      const r: any = await (await api(RESTORER, "/api/repos/main/snapshots/latest/download", { method: "POST", body: JSON.stringify({ path: raw ? "dump/db.sql.gz" : "", raw }) })).json();
+      const res = await handler(new Request(r.url));
+      expect(res.status).toBe(200);
+      const reader = res.body!.getReader();
+      await reader.read();
+      await reader.cancel();
+      await Bun.sleep(50);
+    }
+    const runs = svc.db.list({ kind: "download" }).slice(0, svc.db.list({ kind: "download" }).length - before);
+    expect(runs.map((x) => [x.status, x.summary])).toEqual([
+      ["interrupted", expect.stringContaining("stopped by the browser")],
+      ["interrupted", expect.stringContaining("stopped by the browser")],
+    ]);
+  });
+
   test("admin: inbox sources and upload tokens from the API", async () => {
     const s = await api(ADMIN, "/api/sources", { method: "POST", headers: {}, body: JSON.stringify({ name: "agents", type: "inbox", repo: "main", inbox: { maxBytes: 2048, allowedExt: [".PDF", "md"] }, description: "From agents" }) });
     expect(s.status).toBe(200);

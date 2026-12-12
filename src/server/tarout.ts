@@ -111,8 +111,17 @@ export async function nodeSize(repo: Repository, node: TreeNode, limit = Infinit
 }
 
 /** An async generator as a byte stream, compressed with zstd. */
+/** The receiver stopped reading (the browser cancelled the download): not a failure of the snapshot. */
+export class DownloadStopped extends Error {
+  override name = "DownloadStopped";
+  constructor(readonly bytes: number) {
+    super(`stopped by the browser after ${bytes} bytes`);
+  }
+}
+
 export function zstdStream(gen: AsyncGenerator<Uint8Array>, onEnd: (err?: unknown) => void): ReadableStream<Uint8Array> {
   let total = 0;
+  let stopped = false;
   const raw = new ReadableStream<Uint8Array>({
     async pull(ctl) {
       try {
@@ -125,13 +134,15 @@ export function zstdStream(gen: AsyncGenerator<Uint8Array>, onEnd: (err?: unknow
           ctl.enqueue(value);
         }
       } catch (e) {
+        if (stopped) return; // a read still on its way when the receiver went
         onEnd(e);
         ctl.error(e);
       }
     },
     async cancel() {
-      await gen.return(undefined);
-      onEnd(new Error(`download stopped after ${total} bytes`));
+      stopped = true;
+      onEnd(new DownloadStopped(total));
+      await gen.return(undefined).catch(() => {});
     },
   });
   return raw.pipeThrough(new CompressionStream("zstd" as any) as unknown as TransformStream<Uint8Array, Uint8Array>);
