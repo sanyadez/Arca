@@ -1274,6 +1274,40 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     }
   }, 60_000);
 
+  test("settings: missed runs and the heartbeat are saved, tested and turned off; a caught-up run says when it was due", async () => {
+    const hits: string[] = [];
+    const ping = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (r) => (hits.push(new URL(r.url).pathname), new Response("OK")) });
+    const w = `const w = (ms) => new Promise((r) => setTimeout(r, ms)); const q = (s) => document.querySelector(s); const put = (s, v) => { q(s).value = v; q(s).dispatchEvent(new Event("input", { bubbles: true })); };`;
+    try {
+      await browser.viewport(1280, 900);
+      await browser.go("settings");
+      // The condition alone, without an address, is nothing to save.
+      expect(await browser.eval(`(async () => { ${w} q("#hb-healthy").click(); await w(50); return q("#save-bar").hidden; })()`)).toBe(true);
+      expect(await browser.eval(`(async () => { ${w} put("#hb-url", "hc-ping.com/x"); q("#save").click(); await w(200); return q("#hb-err").textContent; })()`)).toContain("http://");
+      const typed = await browser.eval(`(async () => { ${w} put("#hb-url", "http://127.0.0.1:${ping.port}/s3cret"); q("#hb-test").click(); await w(500); q("#set-catchup").click(); await w(50); const state = q("#hb-state").textContent; const what = q("#save-what").textContent; q("#save").click(); await w(900); return { state, what, err: q("#hb-err").hidden }; })()`);
+      expect(typed.state).toContain("Delivered");
+      expect(typed.what).toContain("Missed runs, Heartbeat address, Heartbeat condition");
+      expect(hits).toEqual(["/s3cret"]);
+      expect(svc.cfg).toMatchObject({ catchUp: false, heartbeat: { onlyWhenHealthy: true } });
+      const shown = await browser.eval(`({ ph: document.querySelector("#hb-url").placeholder, html: document.documentElement.innerHTML.includes("s3cret"), catchUp: document.querySelector("#set-catchup").checked, bar: document.querySelector("#save-bar").hidden })`);
+      expect(shown).toEqual({ ph: `http://127.0.0.1:${ping.port}/•••`, html: false, catchUp: false, bar: true });
+      await browser.eval(`(async () => { ${w} q("#hb-off").click(); q("#set-catchup").click(); await w(50); q("#save").click(); await w(900); return true; })()`);
+      expect([svc.cfg.heartbeat, svc.cfg.catchUp]).toEqual([undefined, undefined]);
+
+      const day = new Date(Date.now() - 2 * 86400_000).toISOString();
+      const id = svc.db.start("check", "main", null, `schedule:missed ${day}`);
+      svc.db.finish(id, "ok", "fine");
+      await browser.go("runs?trigger=schedule");
+      expect(await browser.eval(`document.querySelector("tr[data-id='${id}']").textContent`)).toContain("caught up, was due on");
+      await browser.go(`runs/${id}`);
+      expect(await browser.eval(`document.querySelector("#sub").textContent`)).toMatch(/, caught up, was due on .+ at \d\d:\d\d/);
+      expect(browser.errors).toEqual([]);
+    } finally {
+      await ping.stop(true);
+      svc.applyConfig({ ...svc.cfg, heartbeat: undefined, catchUp: undefined });
+    }
+  }, 60_000);
+
   test("a wrong or empty time keeps Next and Save off", async () => {
     await browser.viewport(1440, 900);
     await browser.go("sources/documents-with-a-rather-long-name/edit");

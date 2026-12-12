@@ -1,5 +1,5 @@
 // One run: live progress with stages, counters and log (SSE), or the result with per-file errors.
-import { zoneTag, api, badge, bytes, can, clock, cronText, dayTime, copyText, duration, h, ht, icon, num, raw, runDuration, t, tn, toast, toastError, trigger } from "../lib.js";
+import { zoneTag, api, badge, bytes, can, clock, cronText, dayTime, copyText, duration, h, ht, icon, isCaughtUp, num, raw, runDuration, t, tn, toast, toastError, trigger } from "../lib.js";
 import { restoreTestBanner, restoreTestMain, restoreTestProblems, restoreTestProves, startRestoreTest } from "../restoretest.js";
 
 const KIND_LABEL = { backup: t("Backup"), prune: t("Prune"), check: t("Check"), restore: t("Restore"), forget: t("Forget"), "restore-test": t("Restore test") };
@@ -53,7 +53,7 @@ export async function page(el, { id }, { session, navigate }) {
     const stopped = r.kind === "restore-test" && state.status === "error" && r.details?.restoreTest && !r.details.restoreTest.errors;
     $("#h1").innerHTML = h`${KIND_LABEL[r.kind] ?? r.kind} · ${r.source ?? r.repo} ${stopped ? h`<span class="badge warning"><span class="dot"></span>${t("Not finished")}</span>` : badge(state.status)}`.s;
     const at = h`${dayTime(r.started)}${zoneTag()}`;
-    $("#sub").innerHTML = h`${r.status === "queued" && state.status === "queued" ? ht("Queued {time} by {trigger}", { time: at, trigger: trigger(r.trigger) }) : ht("Started {time} by {trigger}", { time: at, trigger: trigger(r.trigger) })}${
+    $("#sub").innerHTML = h`${r.status === "queued" && state.status === "queued" ? isCaughtUp(r) ? ht("Queued {time}, {caught}", { time: at, caught: trigger(r.trigger, r.started) }) : ht("Queued {time} by {trigger}", { time: at, trigger: trigger(r.trigger) }) : isCaughtUp(r) ? ht("Started {time}, {caught}", { time: at, caught: trigger(r.trigger, r.started) }) : ht("Started {time} by {trigger}", { time: at, trigger: trigger(r.trigger) })}${
       !live() && r.finished ? h` · ${t("took {duration}", { duration: duration(runDuration(r)) })}` : ""}`.s;
     const again = !live() && r.kind === "backup" && src && !src.path.startsWith("inbox://");
     $("#actions").innerHTML = live()

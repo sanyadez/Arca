@@ -1,5 +1,5 @@
 // Settings: what this server is and how it is set up; the web UI's own preferences; the config file.
-import { api, ApiError, bindLang, can, h, ht, icon, langField, leaveGuard, locale, modal, raw, rel, t, tn, toast, toastError, zone } from "../lib.js";
+import { api, ApiError, bindLang, can, h, ht, icon, langField, leaveGuard, locale, modal, raw, rel, shortAt, t, tn, toast, toastError, zone } from "../lib.js";
 
 export async function page(el, _params, { session }) {
   const s = session.server;
@@ -26,6 +26,7 @@ export async function page(el, _params, { session }) {
           ${saved ? h`
           ${row(h`${t("Name")}<span class="tag edited" data-edited="name" hidden>${t("Edited")}</span>`, t("How this server is labelled in the interface and in notifications"), h`<input class="input" id="set-name" maxlength="64" value="${form.name}" placeholder="${saved.hostName}">`)}
           ${row(h`${t("Time zone")}<span class="tag edited" data-edited="timeZone" hidden>${t("Edited")}</span>`, t("Schedules run in this time zone"), zoneSelect(form.timeZone, saved))}
+          ${row(h`${t("Missed runs")}<span class="tag edited" data-edited="catchUp" hidden>${t("Edited")}</span>`, t("Backups and checks whose time passed while the server was off or asleep run once when it is back"), h`<label class="switch"><input type="checkbox" id="set-catchup" ${form.catchUp ? raw("checked") : ""}>${t("Catch up")}</label>`)}
           ${row(h`${t("Listen address")}<span class="tag edited" data-edited="listen" hidden>${t("Edited")}</span>`, t("Applies after a server restart"), h`<input class="input mono" id="set-listen" value="${form.listen}" spellcheck="false" aria-describedby="listen-err"><div class="err-text" id="listen-err" role="alert" hidden></div>
             ${listenText(saved.listenActive) !== listenText(saved.listen) ? h`<div class="hint warn-text">${t("Saved; the server still listens on {addr} until it restarts.", { addr: listenText(saved.listenActive) })}</div>` : ""}`)}`
           : h`
@@ -35,6 +36,7 @@ export async function page(el, _params, { session }) {
           ${row("HTTPS", t("Arca serves plain HTTP; put it behind a reverse proxy for HTTPS"), h`<span class="badge ${location.protocol === "https:" ? "ok" : "never"}"><span class="dot"></span>${location.protocol === "https:" ? t("This page came over HTTPS") : t("Not over HTTPS")}</span>`)}
           ${row(t("Restore folder"), t("Restores from the web UI and MCP land below it"), h`<span class="mono">${s.restoreRoot}</span>`)}
         </div>
+        ${saved ? heartbeatCard(saved.heartbeat, form) : ""}
         <div class="card">
           <div class="card-head"><span style="display:flex;gap:8px;align-items:center">${icon("monitor")}${t("Web UI")}</span></div>
           ${row(t("Theme"), t("Applies to this browser"), h`<div class="seg wide" id="theme">${[["light", "sun", t("Light")], ["dark", "moon", t("Dark")], ["system", "monitor", t("System")]].map(([v, i, l]) => h`<button type="button" data-t="${v}" class="${theme === v ? "on" : ""}">${icon(i)}${l}</button>`)}</div>`)}
@@ -71,16 +73,23 @@ export async function page(el, _params, { session }) {
     </div>
     ${saved ? h`<div class="save-bar" id="save-bar" hidden><span class="dot"></span><span class="grow" id="save-what"></span><button class="btn secondary" id="discard">${t("Discard")}</button><button class="btn primary" id="save">${icon("check")}${t("Save changes")}</button></div>` : ""}`.s;
 
-  const FIELD = { name: t("Name"), timeZone: t("Time zone"), listen: t("Listen address"), sessionDays: t("Session length") };
+  const FIELD = { name: t("Name"), timeZone: t("Time zone"), listen: t("Listen address"), sessionDays: t("Session length"), catchUp: t("Missed runs"), hbUrl: t("Heartbeat address"), hbEvery: t("Heartbeat interval"), hbHealthy: t("Heartbeat condition"), hbOff: t("Heartbeat off") };
   const read = () => ({
     name: el.querySelector("#set-name").value.trim(),
     timeZone: el.querySelector("#set-tz").value,
     listen: el.querySelector("#set-listen").value.trim(),
     sessionDays: Number(el.querySelector("#set-days").value),
+    catchUp: el.querySelector("#set-catchup").checked,
+    hbUrl: el.querySelector("#hb-url").value.trim(),
+    hbEvery: Number(el.querySelector("#hb-every").value),
+    hbHealthy: el.querySelector("#hb-healthy").checked,
+    hbOff: !!el.querySelector("#hb-off")?.checked,
   });
   const changed = () => {
     const now = read();
-    return Object.keys(FIELD).filter((k) => now[k] !== form[k]);
+    // Without an address there is nothing to set up; turned off, the rest does not matter.
+    const skip = now.hbOff ? ["hbUrl", "hbEvery", "hbHealthy"] : !now.hbUrl && !saved.heartbeat ? ["hbEvery", "hbHealthy"] : [];
+    return Object.keys(FIELD).filter((k) => !skip.includes(k) && now[k] !== form[k]);
   };
   const refresh = () => {
     const ch = changed();
@@ -90,8 +99,31 @@ export async function page(el, _params, { session }) {
   };
   if (saved) {
     leaveGuard.dirty = () => changed().length > 0;
-    for (const id of ["#set-name", "#set-listen"]) el.querySelector(id).addEventListener("input", refresh);
-    for (const id of ["#set-tz", "#set-days"]) el.querySelector(id).addEventListener("change", refresh);
+    for (const id of ["#set-name", "#set-listen", "#hb-url"]) el.querySelector(id).addEventListener("input", refresh);
+    for (const id of ["#set-tz", "#set-days", "#set-catchup", "#hb-every", "#hb-healthy", "#hb-off"]) el.querySelector(id)?.addEventListener("change", refresh);
+    const hbErr = (msg) => {
+      const box = el.querySelector("#hb-err");
+      box.hidden = !msg;
+      box.innerHTML = msg ? h`${icon("triangle-alert")}<span>${msg}</span>`.s : "";
+      el.querySelector("#hb-url").classList.toggle("error", !!msg);
+      if (msg) el.querySelector("#hb-url").focus();
+    };
+    const hbUrlOk = (u) => /^https?:\/\/\S+$/.test(u) && URL.canParse(u);
+    el.querySelector("#hb-url").addEventListener("input", () => hbErr(null));
+    el.querySelector("#hb-test").onclick = async (e) => {
+      const btn = e.currentTarget; // null after an await
+      const url = read().hbUrl;
+      if (url ? !hbUrlOk(url) : !saved.heartbeat) return hbErr(t("An http:// or https:// address"));
+      btn.disabled = true;
+      try {
+        const r = await api("/api/settings/heartbeat-test", { method: "POST", body: url ? { url } : {} });
+        el.querySelector("#hb-state").innerHTML = beatLine(r, null).s;
+      } catch (err) {
+        toastError(err);
+      } finally {
+        btn.disabled = false;
+      }
+    };
     el.querySelector("#discard").onclick = () => page(el, _params, { session });
     const listenErr = (msg) => {
       const box = el.querySelector("#listen-err");
@@ -108,11 +140,14 @@ export async function page(el, _params, { session }) {
       const m = /^(.+):(\d+)$/.exec(now.listen);
       if (!m) return listenErr(t("Listen address: host:port, for example 0.0.0.0:7350"));
       const listen = { host: m[1].replace(/^\[|\]$/g, ""), port: Number(m[2]) };
+      if (now.hbUrl && !now.hbOff && !hbUrlOk(now.hbUrl)) return hbErr(t("An http:// or https:// address"));
+      const ch = changed();
+      const heartbeat = now.hbOff ? null : { ...(now.hbUrl ? { url: now.hbUrl } : {}), everyMinutes: now.hbEvery, onlyWhenHealthy: now.hbHealthy };
       btn.disabled = true;
       try {
         // A new address: the server checks it can listen there, then the person confirms where the UI will be.
         if (now.listen !== form.listen && !(await confirmListen(listen, saved, listenErr))) return;
-        saved = await api("/api/settings", { method: "PUT", body: { name: now.name, timeZone: now.timeZone === saved.timeZoneNow && !saved.timeZone ? null : now.timeZone, sessionDays: now.sessionDays, listen } });
+        saved = await api("/api/settings", { method: "PUT", body: { name: now.name, timeZone: now.timeZone === saved.timeZoneNow && !saved.timeZone ? null : now.timeZone, sessionDays: now.sessionDays, listen, catchUp: now.catchUp, ...(ch.some((k) => k.startsWith("hb")) ? { heartbeat } : {}) } });
         // The name and the time zone show everywhere: reload so every page uses them.
         if (now.name !== form.name || now.timeZone !== form.timeZone) return (leaveGuard.dirty = null), location.reload();
         toast(t("Settings saved"), "ok");
@@ -187,7 +222,29 @@ function channelLine(c) {
 }
 
 const listenText = (l) => (l ? `${l.host.includes(":") ? `[${l.host}]` : l.host}:${l.port}` : "");
-const formOf = (st) => ({ name: st.name ?? "", timeZone: st.timeZone ?? st.timeZoneNow, listen: listenText(st.listen), sessionDays: st.sessionDays });
+const formOf = (st) => ({ name: st.name ?? "", timeZone: st.timeZone ?? st.timeZoneNow, listen: listenText(st.listen), sessionDays: st.sessionDays, catchUp: st.catchUp, hbUrl: "", hbEvery: st.heartbeat?.everyMinutes ?? 5, hbHealthy: !!st.heartbeat?.onlyWhenHealthy, hbOff: false });
+
+/** Heartbeat: someone else notices when this server is dead. The saved address holds a secret: only its host is shown. */
+function heartbeatCard(hb, form) {
+  return h`<div class="card">
+    <div class="card-head"><span style="display:flex;gap:8px;align-items:center">${icon("activity")}${t("Heartbeat")}</span>${hb ? "" : h`<span class="badge never">${t("Off")}</span>`}</div>
+    <div class="muted small" style="padding:0 24px 16px">${t("A dead server cannot send an alert. Arca calls this address while its scheduler works; when the calls stop, the service behind it (Healthchecks.io, an Uptime Kuma push monitor) tells you.")}</div>
+    ${row(h`${t("Address")}<span class="tag edited" data-edited="hbUrl" hidden>${t("Edited")}</span>`, t("Called with GET. Kept like a password: never shown again"), h`<input class="input mono" id="hb-url" spellcheck="false" autocomplete="off" aria-label="${t("Heartbeat address")}" aria-describedby="hb-err" placeholder="${hb ? (hb.address ?? t("the file with the address cannot be read")) : "https://hc-ping.com/…"}"><div class="err-text" id="hb-err" role="alert" hidden></div>
+      ${hb ? h`<div class="hint">${t("Saved. Type to replace.")}</div><label class="check small" style="margin-top:8px"><input type="checkbox" id="hb-off"> ${t("Turn off (remove the saved address)")}</label>` : ""}`)}
+    ${row(h`${t("Interval")}<span class="tag edited" data-edited="hbEvery" hidden>${t("Edited")}</span>`, t("Set the same period in the service, with some grace"), h`<select class="input" id="hb-every" aria-label="${t("Heartbeat interval")}">${[...new Set([1, 5, 10, 15, 30, 60, form.hbEvery])].sort((a, b) => a - b).map((n) => h`<option value="${n}" ${n === form.hbEvery ? raw("selected") : ""}>${n === 60 ? t("Every hour") : n === 1 ? t("Every minute") : tn("Every {n} minutes", "Every {n} minutes", n)}</option>`)}</select>`)}
+    ${row(h`${t("Condition")}<span class="tag edited" data-edited="hbHealthy" hidden>${t("Edited")}</span>`, t("The service then also tells you when a backup keeps failing"), h`<label class="switch"><input type="checkbox" id="hb-healthy" ${form.hbHealthy ? raw("checked") : ""}>${t("Only while no source is failing")}</label>`)}
+    <div class="set-row"><div id="hb-state" class="small" role="status">${hb ? beatLine(hb.last, hb) : ""}</div><div><button type="button" class="btn secondary" id="hb-test">${icon("send")}${t("Test")}</button></div></div>
+  </div>`;
+}
+
+/** How the last call went. `hb`: the saved heartbeat, null for a test. */
+function beatLine(last, hb) {
+  const warn = (x) => h`<span class="warn-text">${x}</span>`;
+  if (hb?.heldSince) return warn(h`${t("Not called since {time}: a source is failing.", { time: shortAt(hb.heldSince) })} <a href="#/sources">${t("Sources")}</a>`);
+  if (!last) return h`<span class="muted">${t("Not called yet: the first call is within a minute.")}</span>`;
+  if (last.ok) return h`<span class="badge ok"><span class="dot"></span>${t("Delivered")}</span> <span class="muted">${shortAt(last.at)} · ${t("{n} ms", { n: last.ms })}</span>`;
+  return h`<span class="badge error"><span class="dot"></span>${t("Failed|stage")}</span> <span class="muted">${shortAt(last.at)}</span><div style="margin-top:4px;overflow-wrap:anywhere">${last.error}</div>${hb ? h`<div class="muted">${hb.lastOk ? t("Last success: {time}", { time: shortAt(hb.lastOk) }) : t("It has never worked yet.")}</div>` : ""}`;
+}
 
 /** Every IANA zone, its UTC offset now as the meta; the process's zone is the default. */
 function zoneSelect(value, st) {

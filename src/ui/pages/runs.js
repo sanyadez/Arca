@@ -1,5 +1,5 @@
 // Runs: what is running now and the history of every backup, prune, check and restore.
-import { api, badge, h, icon, modal, num, runDuration, sourcePath, t, tn, toast, toastError, trigger, when, duration, dayKey, loadFailed } from "../lib.js";
+import { api, badge, h, icon, isCaughtUp, modal, num, runDuration, sourcePath, t, tn, toast, toastError, trigger, when, duration, dayKey, loadFailed } from "../lib.js";
 import { listOpenIn } from "../dropdown.js";
 import { progressOf } from "./overview.js";
 
@@ -144,7 +144,7 @@ export async function page(el, _params, { navigate }) {
         : h`<div style="display:flex;justify-content:space-between" class="mono small"><span>${pr.pct === null ? "…" : `${pr.pct}%`}</span></div>
            <div class="bar ${pr.pct === null ? "indeterminate" : ""}" style="margin:6px 0"><span style="width:${pr.pct ?? 0}%"></span></div>
            <div class="mono small muted">${pr.line}${pr.files ? `, ${pr.files}` : ""}</div>`}</div>
-      <span class="tag mono">${trigger(a.trigger)}</span>
+      <span class="tag mono">${trigger(a.trigger, a.started)}</span>
       <button class="btn secondary" data-cancel="${a.id}">${icon("x")}${t("Cancel")}</button>
     </div>`;
   }
@@ -158,6 +158,7 @@ export async function page(el, _params, { navigate }) {
       return h`${head}<a class="card m-card" href="#/runs/${r.id}" style="margin-top:8px">
         <div class="top">${badge(r.status)}<span class="meta">${when(r.started)} · ${duration(runDuration(r))}</span></div>
         <div class="top"><span class="ttl">${KIND_LABEL[r.kind] ?? r.kind} · ${r.source ?? r.repo}</span>${icon("chevron-right")}</div>
+        ${isCaughtUp(r) ? h`<div class="meta">${trigger(r.trigger, r.started)}</div>` : ""}
         ${r.summary ? h`<div class="meta" style="white-space:normal;overflow-wrap:anywhere">${r.summary}</div>` : ""}</a>`;
     });
   }
@@ -169,7 +170,7 @@ export async function page(el, _params, { navigate }) {
         <td>${badge(r.status)}</td>
         <td class="nowrap">${icon(KIND_ICON[r.kind] ?? "activity")} ${KIND_LABEL[r.kind] ?? r.kind}</td>
         <td class="name">${target(r)}</td>
-        <td class="hide-phone"><span class="tag mono">${trigger(r.trigger)}</span></td>
+        <td class="hide-phone"><span class="tag mono">${trigger(r.trigger, r.started)}</span></td>
         <td class="mono nowrap">${when(r.started)}</td>
         <td class="num hide-phone">${duration(runDuration(r))}</td>
         <td class="mono hide-phone" style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${r.summary ?? ""}">${r.summary ?? ""}</td>

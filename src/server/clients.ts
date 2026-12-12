@@ -160,6 +160,11 @@ export class ClientHub {
     };
   }
 
+  /** Online, and heard from since this process started: after a restart "last seen" alone may be from before it. */
+  isHere(name: string): boolean {
+    return this.seen.has(name) && this.state(name).online;
+  }
+
   /** Clients known from the config: tokens with the client scope. */
   names(): string[] {
     return this.cfg().tokens.filter((t) => t.scopes.includes("client")).map((t) => t.name);

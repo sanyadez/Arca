@@ -2,6 +2,10 @@
  * 5-field cron schedule (min hour day month weekday) in the process's local time, plus @hourly,
  * @daily, @weekly, @monthly, @yearly. As in classic cron: if both day of month and day of week
  * are restricted, either one matches.
+ *
+ * When the clocks change, a schedule with a set hour still runs once that day: a time the change skips runs in
+ * the first minute after it, a time that comes twice runs the first time. Schedules with * in the hour just follow
+ * the clock.
  */
 
 const ALIASES: Record<string, string> = {
@@ -67,6 +71,8 @@ function parseField(field: FieldName, src: string, min: number, max: number, nam
 
 export class Cron {
   private f: Field[];
+  /** The hour is * or a step of it: such a schedule follows the clock when it changes. */
+  private everyHour: boolean;
   constructor(readonly expr: string) {
     const e = ALIASES[expr.trim().toLowerCase()] ?? expr.trim();
     const parts = e.split(/\s+/);
@@ -80,26 +86,52 @@ export class Cron {
       parseField("month", parts[3]!, 1, 12, MONTHS, 1),
       dow,
     ];
+    this.everyHour = parts[1]!.startsWith("*");
   }
 
   matches(d: Date): boolean {
+    if (this.matchesClock(d.getMinutes(), d.getHours(), d.getDate(), d.getMonth() + 1, d.getDay())) return this.everyHour || !isRepeated(d);
+    if (this.everyHour || d.getMinutes() % 30) return false;
+    // The first minute after the clocks went forward: the skipped times count as this one.
+    const skipped = d.getTimezoneOffset() - new Date(d.getTime() - 60_000).getTimezoneOffset();
+    for (let k = 1; k <= -skipped; k++) {
+      const c = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes() - k));
+      if (this.matchesClock(c.getUTCMinutes(), c.getUTCHours(), c.getUTCDate(), c.getUTCMonth() + 1, c.getUTCDay())) return true;
+    }
+    return false;
+  }
+
+  private matchesClock(minute: number, hour: number, day: number, month: number, weekday: number): boolean {
     const [mi, h, dom, mon, dow] = this.f as [Field, Field, Field, Field, Field];
-    if (!mi.set.has(d.getMinutes()) || !h.set.has(d.getHours()) || !mon.set.has(d.getMonth() + 1)) return false;
-    const domOk = dom.set.has(d.getDate());
-    const dowOk = dow.set.has(d.getDay());
+    if (!mi.set.has(minute) || !h.set.has(hour) || !mon.set.has(month)) return false;
+    const domOk = dom.set.has(day);
+    const dowOk = dow.set.has(weekday);
     if (dom.any || dow.any) return domOk && dowOk;
     return domOk || dowOk;
   }
 
   /** Next matching minute after `from`; null if there is none within ~4 years. */
   next(from = new Date()): Date | null {
-    const d = new Date(from);
-    d.setSeconds(0, 0);
-    d.setMinutes(d.getMinutes() + 1);
+    const d = new Date(Math.floor(from.getTime() / 60_000) * 60_000 + 60_000);
     for (let i = 0; i < 4 * 366 * 24 * 60; i++) {
       if (this.matches(d)) return d;
-      d.setMinutes(d.getMinutes() + 1);
+      d.setTime(d.getTime() + 60_000);
     }
     return null;
   }
+
+  /** The last matching minute from `from` to `to`, both included; null if there is none. */
+  last(from: Date, to: Date): Date | null {
+    const d = new Date(Math.floor(to.getTime() / 60_000) * 60_000);
+    for (; d >= from; d.setTime(d.getTime() - 60_000)) if (this.matches(d)) return d;
+    return null;
+  }
+}
+
+/** Has the clock shown this time already (the hour after the clocks went back)? */
+function isRepeated(d: Date): boolean {
+  const back = d.getTimezoneOffset() - new Date(d.getTime() - 3_600_000).getTimezoneOffset();
+  if (back <= 0) return false;
+  const before = new Date(d.getTime() - back * 60_000);
+  return before.getHours() === d.getHours() && before.getMinutes() === d.getMinutes();
 }

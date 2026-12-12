@@ -1,5 +1,5 @@
 // Repositories: storage state, check and prune (with a dry-run preview), history, adding a repository.
-import { adminTag, api, badFingerprint, badge, bytes, can, copyText, cronText, duration, h, ht, icon, menu, modal, num, raw, rel, repoKind, runDuration, shortAt, t, tn, toast, toastError, when, loadFailed } from "../lib.js";
+import { adminTag, api, badFingerprint, badge, bytes, can, copyText, cronText, duration, h, ht, icon, isCaughtUp, menu, modal, num, raw, rel, repoKind, runDuration, shortAt, t, tn, toast, toastError, when, loadFailed } from "../lib.js";
 import { listOpenIn } from "../dropdown.js";
 import { checkMode, forgetUnreadable, PROBLEM, reasonText, short, who } from "../integrity.js";
 import { editConnection, passwordsDialog, unlockDialog } from "../repomaint.js";
@@ -43,7 +43,7 @@ export async function page(el, _params, { session, navigate }) {
         ${history.length ? h`<div class="show-phone">${history.map((r) => h`<a class="list-row ph-hist" href="#/runs/${r.id}">${badge(r.status)}<span class="grow">${r.kind === "check" ? t("Check") : r.kind === "prune" ? t("Prune") : t("Restore test")} <span class="mono small muted">${r.repo}</span></span><span class="mono small muted right">${rel(r.started)}<br>${duration(runDuration(r))}</span></a>`)}</div>
           <div class="table-wrap hide-phone"><table class="t"><thead><tr><th>${t("Status")}</th><th>${t("Operation")}</th><th>${t("Repository")}</th><th class="hide-phone">${t("Summary")}</th><th>${t("When · trigger")}</th><th class="right">${t("Duration")}</th></tr></thead>
           <tbody>${history.map((r) => h`<tr class="click" data-run="${r.id}"><td>${badge(r.status)}</td><td class="nowrap">${r.kind === "check" ? h`${t("Check")}${checkModeOf(r.summary) ? h` <span class="muted small">· ${checkModeOf(r.summary)}</span>` : ""}` : r.kind === "prune" ? t("Prune") : t("Restore test")}</td><td class="mono">${r.repo}</td>
-            <td class="hide-phone muted wrap-any">${r.summary ?? ""}</td><td class="mono small nowrap">${when(r.started)} · ${r.trigger === "schedule" ? t("schedule") : r.trigger.split(":")[0]}</td><td class="num">${duration(runDuration(r))}</td></tr>`)}</tbody></table></div>`
+            <td class="hide-phone muted wrap-any">${r.summary ?? ""}</td><td class="mono small nowrap">${when(r.started)} · ${r.trigger === "schedule" ? t("schedule") : isCaughtUp(r) ? t("caught up") : r.trigger.split(":")[0]}</td><td class="num">${duration(runDuration(r))}</td></tr>`)}</tbody></table></div>`
           : h`<div class="empty-ok">${icon("info")}${t("No checks or prunes yet.")}</div>`}
       </div>
       <div class="card pad enc-card" style="margin-top:24px">

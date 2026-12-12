@@ -26,6 +26,8 @@ import { CommandSource, SshRunner, commandText, defaultFileName, runHook, type C
 import { type Config, type RestoreTestConf, type SourceConf, repoBackend, repoPassword } from "./config";
 import { setSessionDays } from "./auth";
 import { Cron } from "./cron";
+import { Heartbeat } from "./heartbeat";
+import { Scheduler, type Job } from "./scheduler";
 import { RunsDb, type Run, type RunKind } from "./db";
 import { LiveRun } from "./live";
 import type { ConfigStore } from "./configstore";
@@ -51,6 +53,7 @@ export class Service {
   readonly clients: ClientHub;
   readonly notifier: Notifier;
   readonly inbox: Inbox;
+  readonly heartbeat: Heartbeat;
 
   constructor(
     readonly cfg: Config,
@@ -62,6 +65,7 @@ export class Service {
     this.db = db ?? new RunsDb(join(cfg.dataDir, "runs.sqlite"));
     this.notifier = new Notifier(this);
     this.inbox = new Inbox(this);
+    this.heartbeat = new Heartbeat(this);
     this.clients = new ClientHub(() => this.cfg, { get: (k) => this.db.getValue(k), set: (k, v) => this.db.setValue(k, v), del: (k) => this.db.deleteValue(k) });
     this.listenActive = { ...cfg.listen };
     this.applyServerSettings();
@@ -103,6 +107,8 @@ export class Service {
     this.cfg.timeZone = next.timeZone;
     this.cfg.sessionDays = next.sessionDays;
     this.cfg.listen = next.listen;
+    this.cfg.catchUp = next.catchUp;
+    this.cfg.heartbeat = next.heartbeat;
     this.applyServerSettings();
     this.log("config changed from the API");
   }
@@ -1345,8 +1351,8 @@ export class Service {
   }
 
   /** What to run in this minute. Split out for tests. */
-  dueAt(d: Date): { kind: "backup" | "prune" | "check" | "restore-test"; name: string }[] {
-    const due: { kind: "backup" | "prune" | "check" | "restore-test"; name: string }[] = [];
+  dueAt(d: Date): Job[] {
+    const due: Job[] = [];
     for (const [name, s] of Object.entries(this.cfg.sources))
       if (s.schedule && this.cron(s.schedule).matches(d)) due.push({ kind: "backup", name });
     for (const [name, r] of Object.entries(this.cfg.repos)) {
@@ -1359,31 +1365,57 @@ export class Service {
     return due;
   }
 
-  private tick() {
-    const now = new Date();
+  /** Schedules whose missed runs are caught up: backups and checks. Prunes and restore tests wait for their next time. */
+  private catchUpSchedules(): Map<string, string> {
+    const m = new Map<string, string>();
+    for (const [name, s] of Object.entries(this.cfg.sources)) if (s.schedule) m.set(`backup:${name}`, s.schedule);
+    for (const [name, r] of Object.entries(this.cfg.repos)) if (r.check ?? DEFAULT_CHECK) m.set(`check:${name}`, r.check ?? DEFAULT_CHECK);
+    return m;
+  }
+
+  private isActive(job: Job) {
+    return [...this.active.values()].some((a) => a.kind === job.kind && (job.kind === "backup" ? a.source === job.name : a.repo === job.name));
+  }
+
+  readonly scheduler = new Scheduler({
+    db: { getValue: (k) => this.db.getValue(k), setValue: (k, v) => this.db.setValue(k, v) },
+    log: (m) => this.log(m),
+    cron: (e) => this.cron(e),
+    catchUp: () => this.cfg.catchUp !== false,
+    due: (d) => this.dueAt(d),
+    schedules: () => this.catchUpSchedules(),
+    ranSince: (job, since) => this.isActive(job) || this.db.count({ kind: job.kind, since, ...(job.kind === "backup" ? { source: job.name } : { repo: job.name }) }) > 0,
+    ready: (job) => {
+      const path = job.kind === "backup" ? this.cfg.sources[job.name]?.path : undefined;
+      return !path || !isClientSource(path) || this.clients.isHere(parseClientUrl(path).client);
+    },
+    run: (job, trigger) => {
+      // Don't queue again if the previous identical run hasn't finished yet.
+      if (this.isActive(job)) return this.log(`skipped: ${job.kind} ${job.name} — previous run still in progress`);
+      if (job.kind === "backup") this.runBackup(job.name, trigger);
+      else if (job.kind === "prune") this.runPrune(job.name, trigger);
+      else if (job.kind === "restore-test") this.runRestoreTest(job.name, trigger);
+      else this.runCheck(job.name, trigger);
+    },
+  });
+
+  private tick(now = new Date()) {
     try {
       this.notifier.sweep(now);
     } catch (e: any) {
       this.log(`notifications: ${e?.message ?? e}`);
     }
-    for (const job of this.dueAt(now)) {
-      // Don't queue again if the previous identical run hasn't finished yet.
-      const busy = [...this.active.values()].some(
-        (a) => a.kind === job.kind && (job.kind === "backup" ? a.source === job.name : a.repo === job.name),
-      );
-      if (busy) {
-        this.log(`skipped: ${job.kind} ${job.name} — previous run still in progress`);
-        continue;
-      }
-      if (job.kind === "backup") this.runBackup(job.name, "schedule");
-      else if (job.kind === "prune") this.runPrune(job.name, "schedule");
-      else if (job.kind === "restore-test") this.runRestoreTest(job.name, "schedule");
-      else this.runCheck(job.name, "schedule");
-    }
+    this.scheduler.tick(now);
+    void this.heartbeat.beat(now); // only after a tick that went through
   }
 
   startScheduler() {
     void this.cleanRestoreTestLeftovers();
+    try {
+      this.scheduler.start(new Date());
+    } catch (e: any) {
+      this.log(`scheduler ERROR: ${e?.message ?? e}`);
+    }
     const arm = () => {
       const ms = 60_000 - (Date.now() % 60_000) + 50;
       this.timer = setTimeout(() => {
@@ -1400,6 +1432,7 @@ export class Service {
 
   async stop() {
     clearTimeout(this.timer);
+    await this.heartbeat.stop();
     for (const a of this.active.values()) a.abort.abort();
     await Promise.allSettled([...this.queues.values()]);
     await this.clients.close();
@@ -1442,7 +1475,7 @@ async function uploadedFiles(repo: Repository, tree: string, parent?: string) {
 }
 
 function triggerTag(trigger: string) {
-  return trigger === "schedule" ? "scheduled" : trigger.startsWith("mcp") ? "mcp" : "manual";
+  return trigger.startsWith("schedule") ? "scheduled" : trigger.startsWith("mcp") ? "mcp" : "manual";
 }
 
 async function findNodeOrNull(repo: Repository, tree: string, path: string) {

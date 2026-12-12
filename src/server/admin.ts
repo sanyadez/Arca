@@ -39,7 +39,8 @@ import {
   REPEAT_MS,
   tokenHint,
 } from "./notify";
-import { CHANNEL_NAME, checkRestoreTest, validateConfig } from "./config";
+import { CHANNEL_NAME, checkRestoreTest, validateConfig, type HeartbeatConf } from "./config";
+import { DEFAULT_HEARTBEAT_MINUTES } from "./heartbeat";
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 const SCOPES = ["read", "backup", "restore", "admin", "client", "inbox"] as const;
@@ -726,7 +727,7 @@ export function retentionPreview(schedule: string, policy: RetentionPolicy) {
 
 // ── server settings (Settings page) ──
 
-export function serverSettings(svc: Service) {
+export async function serverSettings(svc: Service) {
   return {
     name: svc.cfg.name ?? null,
     hostName: hostname(),
@@ -735,6 +736,8 @@ export function serverSettings(svc: Service) {
     listen: svc.cfg.listen,
     listenActive: svc.listenActive,
     sessionDays: svc.cfg.sessionDays ?? 30,
+    catchUp: svc.cfg.catchUp !== false,
+    heartbeat: await svc.heartbeat.view(),
     configFile: svc.configStore?.path ?? null,
   };
 }
@@ -751,7 +754,15 @@ export async function setServerSettings(svc: Service, b: any) {
       if (!c.ok) throw new HttpError(400, `Listen address: ${c.error}`);
     }
   }
-  await save(svc, (raw) => {
+  const hb = "heartbeat" in b ? await heartbeatFromBody(svc, b.heartbeat) : undefined;
+  const oldFile = svc.cfg.heartbeat?.urlFile;
+  const change = (raw: any) => {
+    if ("catchUp" in b) {
+      if (b.catchUp === false) raw.catchUp = false;
+      else delete raw.catchUp;
+    }
+    if (hb === null) delete raw.heartbeat;
+    else if (hb) raw.heartbeat = hb.conf;
     if ("name" in b) {
       const v = typeof b.name === "string" ? b.name.trim() : "";
       if (v) raw.name = v;
@@ -767,8 +778,53 @@ export async function setServerSettings(svc: Service, b: any) {
       else raw.sessionDays = Number(b.sessionDays);
     }
     if ("listen" in b) raw.listen = { host: String(b.listen?.host ?? "").trim(), port: Number(b.listen?.port) };
-  });
+  };
+  try {
+    await save(svc, change);
+  } catch (e) {
+    if (hb?.created) await dropHeartbeatFile(hb.created);
+    throw e;
+  }
+  if (hb === null || hb?.created) {
+    await dropHeartbeatFile(oldFile);
+    svc.heartbeat.forget(); // the last result was about another address
+  }
   return serverSettings(svc);
+}
+
+/** The heartbeat from the form: null turns it off; without `url` the saved address stays. */
+async function heartbeatFromBody(svc: Service, h: any): Promise<{ conf: HeartbeatConf; created?: string } | null> {
+  if (h === null) return null;
+  if (typeof h !== "object") throw new HttpError(400, "heartbeat: an object or null");
+  const url = typeof h.url === "string" ? h.url.trim() : "";
+  const old = svc.cfg.heartbeat;
+  if (url) checkHeartbeatUrl(url);
+  else if (!old) throw new HttpError(400, "Heartbeat address: http:// or https:// address");
+  const every = h.everyMinutes === undefined ? (old?.everyMinutes ?? DEFAULT_HEARTBEAT_MINUTES) : Number(h.everyMinutes);
+  if (!Number.isInteger(every) || every < 1 || every > 1440) throw new HttpError(400, "heartbeat.everyMinutes: a whole number of minutes from 1 to 1440");
+  const healthy = h.onlyWhenHealthy === undefined ? !!old?.onlyWhenHealthy : h.onlyWhenHealthy === true;
+  const created = url ? await store(svc).writeSecret(`heartbeat-${randomBytes(6).toString("hex")}.secret`, url) : undefined;
+  return {
+    conf: { urlFile: created ?? old!.urlFile, ...(every === DEFAULT_HEARTBEAT_MINUTES ? {} : { everyMinutes: every }), ...(healthy ? { onlyWhenHealthy: true } : {}) },
+    created,
+  };
+}
+
+function checkHeartbeatUrl(url: string) {
+  if (!/^https?:\/\/\S+$/.test(url) || !URL.canParse(url)) throw new HttpError(400, "Heartbeat address: http:// or https:// address");
+}
+
+/** Only files this server wrote; one named by hand in the config stays. */
+async function dropHeartbeatFile(file: string | undefined) {
+  if (file && /\/heartbeat-[0-9a-f]{12}\.secret$/.test(file)) await rm(file, { force: true }).catch(() => {});
+}
+
+/** Call the address once now: the one from the form, or the saved one. */
+export async function testHeartbeat(svc: Service, b: any) {
+  const url = typeof b?.url === "string" ? b.url.trim() : "";
+  if (url) checkHeartbeatUrl(url);
+  else if (!svc.cfg.heartbeat) throw new HttpError(400, "Heartbeat address: http:// or https:// address");
+  return svc.heartbeat.test(url || undefined);
 }
 
 /** The config file as it is on disk, to keep a copy. Secrets are in their own files, not in it. */
@@ -793,7 +849,7 @@ export async function reloadConfig(svc: Service) {
   const l = cfg.listen;
   const c = l.host === svc.listenActive.host && l.port === svc.listenActive.port ? null : await checkListen(l.host, l.port, svc.listenActive);
   return {
-    ...serverSettings(svc),
+    ...(await serverSettings(svc)),
     sources: Object.keys(cfg.sources).length,
     repos: Object.keys(cfg.repos).length,
     ...(c && !c.ok ? { listenWarning: c.error } : {}),

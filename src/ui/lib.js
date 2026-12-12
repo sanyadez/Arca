@@ -238,8 +238,20 @@ export function shortAt(iso, now = new Date()) {
   return d.toLocaleDateString(locale, { timeZone: zone, day: "numeric", month: "short" });
 }
 
-/** "api:admin-laptop" → "api: admin-laptop". */
-export const trigger = (t) => (t ? t.replace(/^(api|mcp):/, "$1: ") : "");
+/** When a caught-up run should have started ("schedule:missed <ISO time>"), or null. */
+const missedAt = (tr) => /^schedule:missed (\S+)$/.exec(tr ?? "")?.[1] ?? null;
+
+/** "api:admin-laptop" → "api: admin-laptop"; a caught-up run: "caught up, was due at 03:30" (with the date unless it is the day of the run). */
+export function trigger(tr, started) {
+  const at = missedAt(tr);
+  if (!at) return tr ? tr.replace(/^(api|mcp):/, "$1: ") : "";
+  if (started && dayKey(at) === dayKey(started)) return t("caught up, was due at {time}", { time: clock(at) });
+  return t("caught up, was due on {date} at {time}", { date: new Date(at).toLocaleDateString(locale, { timeZone: zone, day: "numeric", month: "short" }), time: clock(at) });
+}
+
+/** "started by api: admin"; for a caught-up run only what trigger() says, it is a sentence of its own. */
+export const startedBy = (run) => (missedAt(run.trigger) ? trigger(run.trigger, run.started) : t("started by {trigger}", { trigger: trigger(run.trigger) }));
+export const isCaughtUp = (run) => !!missedAt(run.trigger);
 
 // ── status badges ──
 

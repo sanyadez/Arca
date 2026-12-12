@@ -1,6 +1,6 @@
 // One source: size history, recent snapshots, the last run, schedule, retention, excludes, repository, connection.
 import { inboxPage } from "./inbox.js";
-import { api, badge, bytes, can, clientBadge, dayTime, copyText, cronText, duration, esc, h, ht, icon, locale, menu, num, raw, rel, t, tn, toast, toastError, when, clock, stamp, zone, dayKey, dayName, dayKeyLabel, zoneTag, loadFailed } from "../lib.js";
+import { api, badge, bytes, can, clientBadge, dayTime, copyText, cronText, duration, startedBy, esc, h, ht, icon, locale, menu, num, raw, rel, t, tn, toast, toastError, when, clock, stamp, zone, dayKey, dayName, dayKeyLabel, zoneTag, loadFailed } from "../lib.js";
 import { listOpenIn } from "../dropdown.js";
 import { sourceRestoreTestCard, startRestoreTest } from "../restoretest.js";
 
@@ -251,7 +251,7 @@ export async function page(el, { name }, { session, navigate }) {
     return h`<div class="card pad">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
         <div><h3 style="margin:0;display:flex;gap:8px;align-items:center">${t("Last run")} ${badge(r.status)}</h3>
-          <div class="mono small muted" style="margin-top:4px">${dayTime(r.started)} · ${t("started by {trigger}", { trigger: r.trigger.replace(":", ": ") })}</div></div>
+          <div class="mono small muted" style="margin-top:4px">${dayTime(r.started)} · ${startedBy(r)}</div></div>
         <a class="btn ghost" href="#/runs/${r.id}">${icon("activity")}${t("View run")}</a></div>
       ${r.summary ? h`<div class="notice ${r.status === "error" ? "danger" : errs.length ? "warn" : r.status === "ok" ? "ok" : "info"}" style="margin-top:14px">${icon(r.status === "ok" ? "check" : "triangle-alert")}<div>
         ${errs.length ? h`<b>${tn("{n} file unreadable", "{n} files unreadable", errs.length)}</b><div>${errs.length === 1 ? t("The snapshot was saved without this file. Give the source user read access, or exclude it, then back up again.") : t("The snapshot was saved without these files. Give the source user read access, or exclude them, then back up again.")}</div>` : h`<span class="mono">${r.summary}</span>`}</div></div>` : ""}

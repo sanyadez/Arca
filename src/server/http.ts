@@ -107,6 +107,7 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
   ["GET", "/api/settings", "admin", async (s) => admin.serverSettings(s)],
   ["PUT", "/api/settings", "admin", async (s, _p, r) => admin.setServerSettings(s, await jsonBody(r))],
   ["POST", "/api/settings/listen-check", "admin", async (s, _p, r) => admin.listenCheck(s, await jsonBody(r))],
+  ["POST", "/api/settings/heartbeat-test", "admin", async (s, _p, r) => admin.testHeartbeat(s, await jsonBody(r))],
   ["GET", "/api/config/file", "admin", async (s) => admin.configFile(s)],
   ["POST", "/api/config/reload", "admin", async (s) => admin.reloadConfig(s)],
   ["GET", "/api/recovery", "read", async (s) => admin.recoveryInfo(s)],

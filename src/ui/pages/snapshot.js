@@ -337,7 +337,7 @@ export async function page(el, { repo, id }, { session, navigate }) {
             <dl class="kv" style="grid-template-columns:110px 1fr">
               <dt>${t("Host")}</dt><dd style="text-align:left">${hostUser ? t("{host}, as {user}", { host, user: hostUser }) : host}</dd>
               ${res ? h`<dt>${t("Took")}</dt><dd style="text-align:left">${duration(Math.max(1, Math.round(res.durationMs / 1000)))}</dd>` : ""}
-              ${snap.made.run ? h`<dt>${t("Started by")}</dt><dd style="text-align:left">${trigger(snap.made.run.trigger)}, <a href="#/runs/${snap.made.run.id}">${t("run #{id}", { id: snap.made.run.id })}</a></dd>` : ""}
+              ${snap.made.run ? h`<dt>${t("Started by")}</dt><dd style="text-align:left">${trigger(snap.made.run.trigger, snap.made.run.started)}, <a href="#/runs/${snap.made.run.id}">${t("run #{id}", { id: snap.made.run.id })}</a></dd>` : ""}
             </dl></div>
         </div>
       </div>`.s;

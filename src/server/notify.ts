@@ -299,7 +299,9 @@ export class Notifier {
       if (ch.events.includes("weekly-summary") && this.cron(ch.weeklyAt ?? DEFAULT_WEEKLY).matches(now)) {
         const k = `${ch.name}|weekly`;
         const minute = Math.floor(now.getTime() / 60_000);
-        if (state[k]?.lastSent !== minute) {
+        // Not twice either when the clock was set back by less than a day.
+        const ahead = (state[k]?.lastSent ?? -Infinity) - minute;
+        if (ahead < 0 || ahead >= 24 * 60) {
           state[k] = { since: now.toISOString(), lastSent: minute };
           changed = true;
           const w = this.host.weekSummary();

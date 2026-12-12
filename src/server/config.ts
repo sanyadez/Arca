@@ -103,6 +103,15 @@ export interface TokenConf {
   expires?: string;
 }
 
+export interface HeartbeatConf {
+  /** File with the address: it holds a secret, so it is not in the config. */
+  urlFile: string;
+  /** Minutes between calls (DEFAULT_HEARTBEAT_MINUTES when unset). */
+  everyMinutes?: number;
+  /** Do not call while the last backup of any source is an error. */
+  onlyWhenHealthy?: boolean;
+}
+
 export interface Config {
   listen: { host: string; port: number };
   /** How this server is labelled in the web UI and notifications; the host name when unset. */
@@ -111,6 +120,10 @@ export interface Config {
   timeZone?: string;
   /** How long "Keep me signed in" lasts, in days (30 when unset). */
   sessionDays?: number;
+  /** Run the backups and checks missed while the server was off or asleep (on unless false). */
+  catchUp?: boolean;
+  /** An address called while the scheduler works, so that something else notices when the server dies. */
+  heartbeat?: HeartbeatConf;
   dataDir: string;
   /** Directory the API/MCP may restore into (only into its subdirectories). */
   restoreRoot: string;
@@ -153,6 +166,18 @@ export function validateConfig(raw: any, baseDir: string): Config {
     const d = raw.sessionDays;
     if (!Number.isInteger(d) || d < 1 || d > 365) err("sessionDays: a whole number of days from 1 to 365");
     cfg.sessionDays = d;
+  }
+  if (raw.catchUp !== undefined) {
+    if (typeof raw.catchUp !== "boolean") err("catchUp: true or false");
+    cfg.catchUp = raw.catchUp;
+  }
+  if (raw.heartbeat !== undefined) {
+    const hb = raw.heartbeat;
+    if (!hb || typeof hb !== "object") err("heartbeat: an object");
+    if (typeof hb.urlFile !== "string" || !hb.urlFile) err("heartbeat.urlFile: the file with the address is required (the address holds a secret, so it is not in the config)");
+    if (hb.everyMinutes !== undefined && !(Number.isInteger(hb.everyMinutes) && hb.everyMinutes >= 1 && hb.everyMinutes <= 1440)) err("heartbeat.everyMinutes: a whole number of minutes from 1 to 1440");
+    if (hb.onlyWhenHealthy !== undefined && typeof hb.onlyWhenHealthy !== "boolean") err("heartbeat.onlyWhenHealthy: true or false");
+    cfg.heartbeat = { ...hb, urlFile: abs(hb.urlFile) };
   }
   if (typeof cfg.listen.host !== "string" || !cfg.listen.host) err("listen.host is required");
   if (!Number.isInteger(cfg.listen.port) || cfg.listen.port < 1 || cfg.listen.port > 65535) err("listen.port: 1 to 65535");

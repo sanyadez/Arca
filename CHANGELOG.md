@@ -5,6 +5,17 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ## Unreleased
 
+### When the server is down
+
+- Backups and checks missed while the server was off or asleep (or its clock jumped forward) run once each when it is
+  back, marked "caught up, was due at 03:30". A source on a client that is not back yet waits for it. On by default;
+  Settings → Server → Missed runs.
+- Heartbeat (Settings): Arca calls an address, such as Healthchecks.io or an Uptime Kuma push monitor, every few
+  minutes while its scheduler works, so that someone else tells you when the server is dead. Optionally only while no
+  source is failing. See [docs/notifications.md](docs/notifications.md#when-the-server-itself-is-down).
+- A clock set back by less than a day no longer runs schedules a second time. When daylight saving time begins or
+  ends, a schedule with a set hour runs exactly once that day (it was skipped or ran twice).
+
 ### Notifications, offline, tests
 
 - Restore tests on, but no channel that is on gets "Restore test failed": the restore test settings (with a link to
