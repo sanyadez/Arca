@@ -4,7 +4,7 @@ import { passphrase } from "./pages/repositories.js";
 
 const short = (id) => (id ?? "").slice(0, 12);
 
-/** Edit connection: S3 endpoint and keys, SFTP host and port, or a folder. Saved only after a test proves it is the same repository. */
+/** Edit connection: S3 endpoint and keys, WebDAV address and login, SFTP host and port, or a folder. Saved only after a test proves it is the same repository. */
 export async function editConnection(repo) {
   let c;
   try {
@@ -18,6 +18,10 @@ export async function editConnection(repo) {
   const body = () => {
     const v = (id) => m.querySelector(id)?.value.trim() ?? "";
     if (c.type === "s3") return { type: "s3", endpoint: v("#ec-endpoint"), region: v("#ec-region"), bucket: v("#ec-bucket"), prefix: v("#ec-prefix"), pathStyle: m.querySelector("#ec-path").checked, accessKeyId: v("#ec-key"), secretAccessKey: v("#ec-secret") };
+    if (c.type === "webdav") {
+      const keepCa = c.caSet && !m.querySelector("#ec-ca-drop")?.checked;
+      return { type: "webdav", address: v("#ec-addr-dav"), username: v("#ec-user"), password: m.querySelector("#ec-pass").value, fingerprint: v("#ec-fp"), ca: v("#ec-ca"), keepCa };
+    }
     if (c.type === "sftp") {
       const port = v("#ec-port");
       const path = v("#ec-sftp-path");
@@ -35,6 +39,16 @@ export async function editConnection(repo) {
           <div class="field"><label for="ec-secret">${t("Secret access key")}</label><input class="input big mono" id="ec-secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="${c.secretSet ? t("saved · leave empty to keep") : ""}" /></div></div>
         <div class="switch-row"><label class="tgl"><input type="checkbox" id="ec-path" ${c.pathStyle ? raw("checked") : ""} /><span></span></label><div><label for="ec-path"><b style="font-weight:500">${t("Path-style addressing")}</b></label>
           <div class="muted small">${t("endpoint/bucket instead of bucket.endpoint. Needed for MinIO and most self-hosted S3; off for AWS, Backblaze, R2 and Wasabi.")}</div></div></div>`
+      : c.type === "webdav"
+      ? h`<div class="field"><label for="ec-addr-dav">${t("Address")}</label><input class="input big mono" id="ec-addr-dav" value="${c.address}" spellcheck="false" autocomplete="off" /></div>
+        <div class="notice warn hidden" id="ec-http">${icon("triangle-alert")}<div>${t("Plain http: the login is sent unencrypted and anyone on the network can read it. The backups themselves stay encrypted. Use https if the server has it.")}</div></div>
+        <div class="f-row"><div class="field"><label for="ec-user">${t("Login")}</label><input class="input big mono" id="ec-user" value="${c.username}" spellcheck="false" autocomplete="off" /></div>
+          <div class="field"><label for="ec-pass">${t("Password")}</label><input class="input big mono" id="ec-pass" type="password" autocomplete="new-password" spellcheck="false" placeholder="${c.passwordSet ? t("saved · leave empty to keep") : ""}" /></div></div>
+        <details class="dav-cert" ${c.fingerprint || c.caSet ? raw("open") : ""}><summary class="small">${t("Server's own certificate (self-signed or a private CA)")}</summary><div class="dav-cert-body">
+          <div class="field"><label for="ec-fp">${t("SHA-256 fingerprint")}</label><input class="input big mono" id="ec-fp" value="${c.fingerprint}" placeholder="AB:CD:…" spellcheck="false" autocomplete="off" /></div>
+          <div class="field"><label for="ec-ca">${t("or the CA certificate (PEM)")}</label><textarea class="input mono small" id="ec-ca" rows="3" placeholder="${c.caSet ? t("saved · leave empty to keep") : "-----BEGIN CERTIFICATE-----"}" spellcheck="false"></textarea></div>
+          ${c.caSet ? h`<label class="check small"><input type="checkbox" id="ec-ca-drop" /> ${t("Forget the saved CA (the server now has a public certificate)")}</label>` : ""}
+          <div class="muted small">${t("Pin one of them. Arca never turns certificate checks off.")}</div></div></details>`
       : c.type === "sftp"
         ? h`<div class="f-row ec-sftp"><div class="field"><label for="ec-user">${t("User")}</label><input class="input big mono" id="ec-user" value="${c.user}" spellcheck="false" autocomplete="off" /></div>
             <div class="field"><label for="ec-host">${t("Host")}</label><input class="input big mono" id="ec-host" value="${c.host}" spellcheck="false" autocomplete="off" /></div>
@@ -57,6 +71,7 @@ export async function editConnection(repo) {
         const b = JSON.stringify(body());
         go.disabled = !(tested === b || (unsure?.body === b && m.querySelector("#ec-confirm")?.checked));
         m.querySelector("#ec-addr").textContent = c.type === "sftp" ? `${t("Address")}  ${body().url}` : "";
+        if (c.type === "webdav") m.querySelector("#ec-http").classList.toggle("hidden", !/^(webdav\+)?http:\/\//i.test(body().address));
       };
       m.addEventListener("input", () => {
         const now = JSON.stringify(body());

@@ -794,8 +794,12 @@ table.t.problems tr.solved .chip { color: var(--text-muted); }
 .f-row.wide-first { grid-template-columns: 1fr 180px; }
 .modal[data-type="s3"] .name-row { grid-template-columns: 180px 1fr; }
 .modal:not([data-type="s3"]) .name-row { grid-template-columns: 1fr; }
-.s3-fields { display: flex; flex-direction: column; gap: 14px; }
-.s3-fields .field { margin: 0; }
+.s3-fields, .dav-fields { display: flex; flex-direction: column; gap: 14px; }
+.s3-fields .field, .dav-fields .field { margin: 0; }
+.dav-cert summary { cursor: pointer; color: var(--text-muted); }
+.dav-cert-body { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.dav-cert textarea { width: 100%; resize: vertical; min-height: 64px; padding: 8px 10px; }
+.cert-card { margin-top: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; background: var(--surface); }
 .input-wrap .suffix { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; }
 .input.error { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
 .switch-row { display: flex; gap: 12px; align-items: flex-start; }

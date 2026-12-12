@@ -8,13 +8,27 @@ A repository can live in a folder on a WebDAV server: Nextcloud, ownCloud, a NAS
 
 In the web UI: **Repositories → Add repository → WebDAV**. Fill in:
 
-- **Address**: the folder, `https://host[:port]/path`. Create the folder first. For Nextcloud it is
+- **Address**: the folder, `https://host[:port]/path`. Arca creates the last folder of the path on the first write;
+  the ones above it must exist. For Nextcloud it is
   `https://cloud.example.com/remote.php/dav/files/<user>/<folder>`.
-- **User** and **Password**: on Nextcloud make an app password (Settings → Security → Devices & sessions) instead of
+- **Login** and **Password**: on Nextcloud make an app password (Settings → Security → Devices & sessions) instead of
   the account's own.
 
+- **Server's own certificate** (only for a self-signed certificate or a private CA): its SHA-256 fingerprint or the
+  CA certificate (PEM). Pin one of them.
+
+A plain `http://` address works, with a warning: the login crosses the network unencrypted (the backups themselves
+are always encrypted).
+
 **Test connection** writes, reads and deletes a test file and says which field to fix when something fails: the login
-(401), access (403), the folder (404, 409), no space (507), the address or the network, the certificate.
+(401), access (403), the folder (404, 409), no space (507), the address or the network, the certificate. When the
+certificate is not trusted, the result shows who it was issued to, by whom, until when and its fingerprint, with a
+button to pin that fingerprint: compare it with the one on the server first
+(`openssl x509 -noout -fingerprint -sha256 -in cert.pem`).
+
+**Edit connection** (the repository's ⋯ menu) changes the address, the login and the pinned certificate; a blank
+password keeps the saved one. The Recovery kit lists the address with its `?fingerprint=` and reminds that the login
+(and a pinned CA file) must be kept next to the password.
 
 The login is kept on the server in a file of its own (mode 600) next to the config, never in the address, the config,
 the API or the logs. In the config:

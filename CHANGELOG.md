@@ -13,6 +13,11 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
   own certificate is trusted by pinning its CA (`webdav.caFile`) or its SHA-256 fingerprint (`webdav.fingerprint`,
   `?fingerprint=` for arca-restore); there is no "ignore TLS". arca-restore takes the login from `ARCA_WEBDAV_USER`
   and `ARCA_WEBDAV_PASSWORD`. FORMAT.md says what locks rely on there.
+- Web UI for WebDAV: Add repository has a WebDAV type (address, login, password, a pinned fingerprint or CA) with a
+  warning for plain http; Test connection points at the field to fix and, for an untrusted certificate, shows it with
+  a button to pin its fingerprint. Edit connection handles WebDAV; the repository card shows how the certificate is
+  pinned; the Recovery kit says the login (and a CA file) must be kept with the password. A missing repository folder
+  is created on the first write.
 
 - Database passwords for dumps on a client: `dumpPasswords` in `client.json` maps a dump pattern to a password file
   on that machine (mode 600, refused otherwise). The client passes it in the dump's environment only; the server, its

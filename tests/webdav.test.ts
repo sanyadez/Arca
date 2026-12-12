@@ -81,6 +81,23 @@ describe("WebDAV backend on a fake server", () => {
     }
   });
 
+  test("a repository folder that is not there yet is created on the first write, at the top or below", async () => {
+    const d = dav();
+    try {
+      const top = new WebdavBackend({ base: `${d.base}fresh/`, username: "arca", password: "dav-secret" });
+      await top.put(".arca-test", new Uint8Array([1]));
+      expect(d.dirs.has("fresh")).toBe(true);
+      const nested = new WebdavBackend({ base: `${d.base}other/`, username: "arca", password: "dav-secret" });
+      await nested.put("data/ab/x", new Uint8Array([2]));
+      expect(await nested.get("data/ab/x")).toEqual(new Uint8Array([2]));
+      const deep = await new WebdavBackend({ base: `${d.base}no/such/`, username: "arca", password: "dav-secret" }).put("config", new Uint8Array([3])).catch((e) => e);
+      expect(deep).toBeInstanceOf(WebdavError);
+      expect(deep.message).toContain("does not exist");
+    } finally {
+      d.server.stop(true);
+    }
+  });
+
   test("a cut-off upload leaves only a temporary name, which is never listed", async () => {
     const d = dav();
     try {

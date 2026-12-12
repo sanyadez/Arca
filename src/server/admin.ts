@@ -339,7 +339,7 @@ function webdavAdvice(e: any, op: string): { field: string | null; hint: string 
   if (kind === "full") return { field: null, hint: "The server has no space left (507) for this login." };
   if (kind === "tls") return { field: "certificate", hint: "The certificate is not trusted. Pin its CA or its fingerprint: compare the fingerprint with the one on the server first." };
   if (kind === "network") return { field: "address", hint: "The server does not answer. Check the address, http:// or https://, and the port." };
-  if (e?.http === 404 || e?.http === 409) return { field: "address", hint: "There is no such folder on the server. Create it first, or check the path." };
+  if (e?.http === 404 || e?.http === 409) return { field: "address", hint: "The folder above this one does not exist on the server. Create it first, or check the path." };
   if (e?.http === 405) return { field: "address", hint: "This address does not take WebDAV. On Nextcloud it is https://<host>/remote.php/dav/files/<user>/<folder>." };
   return { field: null, hint: "" };
 }

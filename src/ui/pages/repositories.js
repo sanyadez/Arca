@@ -37,7 +37,7 @@ export async function page(el, _params, { session, navigate }) {
           : t("Encrypted storage for {host}: {repos}", { host: data.server.host, repos: tn("{n} repository", "{n} repositories", repos.length) })}</div></div>
         <div class="actions"><button class="btn primary" id="add" ${isAdmin ? "" : "disabled"}>${icon("plus")}${t("Add repository")}</button>${isAdmin ? "" : adminTag()}</div>
       </div>
-      ${repos.length ? h`<div class="grid repo-grid">${repos.map((r) => repoCard(r))}${isAdmin ? h`<button type="button" class="card add-card" id="add2">${icon("plus")}<div class="grow" style="text-align:left"><b style="font-weight:500">${t("Add repository")}</b><div class="muted small">${t("Local folder, SFTP server or S3 bucket · an off-site copy protects from fire and theft")}</div></div>${icon("chevron-right")}</button>` : ""}</div>${repos.filter((r) => r.integrity && (r.integrity.errors || r.integrity.warnings)).map(checkResult)}` : h`<div class="card pad"><div class="notice info">${icon("info")}<div>${t("No repository yet. A repository is where encrypted backups live: a local disk, an SFTP server or an S3 bucket.")}</div></div></div>`}
+      ${repos.length ? h`<div class="grid repo-grid">${repos.map((r) => repoCard(r))}${isAdmin ? h`<button type="button" class="card add-card" id="add2">${icon("plus")}<div class="grow" style="text-align:left"><b style="font-weight:500">${t("Add repository")}</b><div class="muted small">${t("Local folder, SFTP, S3 or WebDAV · an off-site copy protects from fire and theft")}</div></div>${icon("chevron-right")}</button>` : ""}</div>${repos.filter((r) => r.integrity && (r.integrity.errors || r.integrity.warnings)).map(checkResult)}` : h`<div class="card pad"><div class="notice info">${icon("info")}<div>${t("No repository yet. A repository is where encrypted backups live: a local disk, an SFTP server, an S3 bucket or a WebDAV server.")}</div></div></div>`}
       <div class="card" style="margin-top:24px">
         <div class="card-head"><div>${t("Maintenance history")}<div class="muted small" style="font-weight:400">${t("Latest checks, prunes and restore tests")}</div></div><a class="btn ghost" href="#/runs?kind=check">${icon("activity")}${t("View all runs")}</a></div>
         ${history.length ? h`<div class="show-phone">${history.map((r) => h`<a class="list-row ph-hist" href="#/runs/${r.id}">${badge(r.status)}<span class="grow">${r.kind === "check" ? t("Check") : r.kind === "prune" ? t("Prune") : t("Restore test")} <span class="mono small muted">${r.repo}</span></span><span class="mono small muted right">${rel(r.started)}<br>${duration(runDuration(r))}</span></a>`)}</div>
@@ -108,6 +108,7 @@ export async function page(el, _params, { session, navigate }) {
     const status = repoStatus(r);
     const sftp = r.url.startsWith("sftp://");
     const s3 = /^s3(\+https?)?:\/\//.test(r.url);
+    const dav = /^webdav(\+http)?:\/\//.test(r.url);
     const conf = data.repoConf?.[r.name];
     const sources = data.sources.filter((s) => s.repo === r.name).length;
     const iv = r.integrity;
@@ -116,10 +117,11 @@ export async function page(el, _params, { session, navigate }) {
     const rtStopped = rtUnfinished(r.lastRestoreTest);
     const full = pct >= 85 ? h`<span class="badge warning"><span class="dot"></span>${t("Warning: disk {pct}% full", { pct })}</span>` : "";
     return h`<div class="card pad" style="display:flex;flex-direction:column;gap:14px;${iv?.errors || rtFailed ? "border-color:var(--danger)" : ""}">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="display:flex;gap:8px;align-items:center"><b style="font-size:18px">${r.name}</b><span class="tag">${s3 ? "S3" : sftp ? "SFTP" : t("Local")}</span></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="display:flex;gap:8px;align-items:center"><b style="font-size:18px">${r.name}</b><span class="tag">${s3 ? "S3" : dav ? "WebDAV" : sftp ? "SFTP" : t("Local")}</span></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">${iv?.errors ? h`${full}<span class="badge error"><span class="dot"></span>${problemCounts(iv)}</span>` : rtFailed ? h`${full}<span class="badge error"><span class="dot"></span>${t("Restore test failed")}</span>` : rtStopped && status === "ok" ? h`${full}<span class="badge warning"><span class="dot"></span>${r.lastRestoreTest.incomplete ? t("Restore test not finished") : t("Restore test did not start")}</span>` : full || badge(status)}</div></div>
       <div class="path" style="max-width:100%;margin-top:-8px">${r.url}</div>
       ${s3 ? h`<div class="muted small" style="margin-top:-10px">${[providerOf(r.url)?.name ?? t("S3-compatible"), r.s3?.region, r.s3?.pathStyle ? t("path-style") : t("virtual-hosted")].filter(Boolean).join(" · ")}</div>` : ""}
+      ${dav ? h`<div class="muted small" style="margin-top:-10px">${r.url.startsWith("webdav+http://") ? t("plain http: the login is not encrypted") : r.webdav?.pinned === "fingerprint" ? t("https · certificate pinned by fingerprint") : r.webdav?.pinned === "ca" ? t("https · certificate pinned by its CA") : "https"}</div>` : ""}
       ${s3 && !u ? h`<div><div style="display:flex;justify-content:space-between;font-size:var(--text-sm)"><span class="muted">${t("Space")}</span><span class="mono small">${t("no limit set")}<span class="show-phone-inline"> · ${t("quota unknown")}</span></span></div>
         <div class="space-note hide-phone" style="margin-top:8px">${icon("infinity")}<span>${t("Quota unknown: the provider bills per GiB. Set a soft limit in ⋯ to get “Repository almost full” alerts.")}</span></div></div>` : ""}
       ${u ? h`<div><div style="display:flex;justify-content:space-between;font-size:var(--text-sm)"><span class="muted">${s3 ? t("Space") : t("Disk usage")}</span><span class="mono small">${s3 ? t("{used} of {total} limit · {pct}%", { used: bytes(u.used), total: bytes(u.total), pct }) : t("{used} of {total} · {pct}%", { used: bytes(u.used), total: bytes(u.total), pct })}</span></div>
@@ -548,7 +550,7 @@ export async function repoDialog() {
   const v = await modal({
     title: t("Add repository"),
     body: h`<div class="muted" style="margin-top:-8px">${t("Where encrypted backups live")}</div>
-      <div class="field"><label>${t("Type")}</label><div class="seg wide" id="type"><button type="button" data-t="local" class="on">${icon("folder")}${t("Local folder")}</button><button type="button" data-t="sftp">${icon("server")}SFTP</button><button type="button" data-t="s3">${icon("cloud")}S3</button></div></div>
+      <div class="field"><label>${t("Type")}</label><div class="seg wide" id="type"><button type="button" data-t="local" class="on">${icon("folder")}${t("Local folder")}</button><button type="button" data-t="sftp">${icon("server")}SFTP</button><button type="button" data-t="s3">${icon("cloud")}S3</button><button type="button" data-t="webdav">${icon("link")}WebDAV</button></div></div>
       <div class="field"><label>${t("Mode")}</label><div class="seg wide" id="mode"><button type="button" data-m="create" class="on">${t("Create new")}</button><button type="button" data-m="connect">${t("Connect existing")}</button></div></div>
       <div class="f-row name-row"><div class="field" id="name-field"><label for="r-name">${t("Name")}</label><input class="input big" id="r-name" placeholder="nas" autocomplete="off" /></div>
         <div class="field s3-only hidden"><label for="s3-provider">${t("Provider")}</label><select class="input big" id="s3-provider"><option value="">${t("Choose a provider")}</option>${PROVIDERS.map((p) => h`<option value="${p.id}" ${p.domain ? h`data-meta="${p.domain}"` : ""}>${p.id === "other" ? t("Other S3-compatible") : p.name}</option>`)}</select></div></div>
@@ -567,6 +569,20 @@ export async function repoDialog() {
           <div class="muted small">${t("endpoint/bucket instead of bucket.endpoint. Needed for MinIO and most self-hosted S3; off for AWS, Backblaze, R2 and Wasabi.")}</div></div></div>
         <div class="test-row"><button type="button" class="btn secondary" id="s3-test" disabled>${icon("plug")}${t("Test connection")}</button><span class="muted small" id="s3-test-hint">${t("Writes, reads and deletes one small test object")}</span></div>
         <div id="s3-res"></div>
+      </div>
+      <div class="dav-only hidden dav-fields">
+        <div class="field"><label for="dav-addr">${t("Address")}</label><input class="input big mono" id="dav-addr" placeholder="https://cloud.example.com/remote.php/dav/files/me/arca" autocomplete="off" spellcheck="false" />
+          <div class="muted small" style="margin-top:4px">${t("Nextcloud: https://<host>/remote.php/dav/files/<user>/<folder>. The folder above the last one must exist.")}</div></div>
+        <div class="notice warn hidden" id="dav-http">${icon("triangle-alert")}<div>${t("Plain http: the login is sent unencrypted and anyone on the network can read it. The backups themselves stay encrypted. Use https if the server has it.")}</div></div>
+        <div class="f-row"><div class="field"><label for="dav-user">${t("Login")}</label><input class="input big mono" id="dav-user" autocomplete="off" spellcheck="false" /></div>
+          <div class="field"><label for="dav-pass">${t("Password")}</label><div class="input-wrap"><input class="input big mono" id="dav-pass" type="password" autocomplete="new-password" spellcheck="false" /><button type="button" class="btn ghost icon sm" id="dav-eye" aria-label="${t("Show")}">${icon("eye")}</button></div>
+            <div class="err-text hidden small" id="dav-pass-err"></div></div></div>
+        <details class="dav-cert" id="dav-cert"><summary class="small">${t("Server's own certificate (self-signed or a private CA)")}</summary><div class="dav-cert-body">
+          <div class="field"><label for="dav-fp">${t("SHA-256 fingerprint")}</label><input class="input big mono" id="dav-fp" placeholder="AB:CD:…" autocomplete="off" spellcheck="false" /></div>
+          <div class="field"><label for="dav-ca">${t("or the CA certificate (PEM)")}</label><textarea class="input mono small" id="dav-ca" rows="3" placeholder="-----BEGIN CERTIFICATE-----" spellcheck="false"></textarea></div>
+          <div class="muted small">${t("Pin one of them. Arca never turns certificate checks off.")}</div></div></details>
+        <div class="test-row"><button type="button" class="btn secondary" id="dav-test" disabled>${icon("plug")}${t("Test connection")}</button><span class="muted small" id="dav-test-hint"></span></div>
+        <div id="dav-res"></div>
       </div>
       <div class="field" id="pass-new"><label>${t("Password")}</label>
         <div class="card" style="background:var(--surface-2);padding:14px 16px;display:flex;flex-direction:column;gap:8px">
@@ -596,13 +612,30 @@ export async function repoDialog() {
         secretAccessKey: $("#s3-secret").value.trim(),
       });
       m.s3Body = s3Body;
+      const davBody = () => ({
+        type: "webdav",
+        address: $("#dav-addr").value.trim(),
+        username: $("#dav-user").value.trim(),
+        password: $("#dav-pass").value,
+        fingerprint: $("#dav-fp").value.trim(),
+        ca: $("#dav-ca").value.trim(),
+      });
+      m.davBody = davBody;
+      const davReady = () => { const b = davBody(); return !!(b.address && b.username && b.password); };
+      let davTested = null; // the WebDAV settings of the last successful test (JSON)
       const s3Ready = () => { const b = s3Body(); return !!(b.endpoint && b.bucket && b.accessKeyId && b.secretAccessKey); };
       const sync = () => {
         $("#pass").textContent = pass;
         const create = state.mode === "create";
         const s3 = state.type === "s3";
         m.querySelectorAll(".s3-only").forEach((x) => x.classList.toggle("hidden", !s3));
-        m.querySelectorAll(".not-s3").forEach((x) => x.classList.toggle("hidden", s3));
+        const dav = state.type === "webdav";
+        m.querySelectorAll(".dav-only").forEach((x) => x.classList.toggle("hidden", !dav));
+        m.querySelectorAll(".not-s3").forEach((x) => x.classList.toggle("hidden", s3 || dav));
+        const db = davBody();
+        $("#dav-http").classList.toggle("hidden", !/^(webdav\+)?http:\/\//i.test(db.address));
+        $("#dav-test").disabled = !davReady();
+        $("#dav-test-hint").textContent = davReady() ? t("Writes, reads and deletes one small test file") : t("Fill in the address, login and password first");
         $("#pass-new").classList.toggle("hidden", !create);
         $("#pass-old").classList.toggle("hidden", create);
         $("#warn").classList.toggle("hidden", !create);
@@ -613,7 +646,7 @@ export async function repoDialog() {
         $("#s3-test").disabled = !s3Ready();
         $("#s3-test-hint").textContent = s3Ready() ? t("Writes, reads and deletes one small test object") : t("Fill in Endpoint, Bucket and the keys first");
         go.innerHTML = h`${icon("plus")}${create ? t("Create repository") : t("Connect repository")}`.s;
-        const target = s3 ? s3Ready() && (!create || s3Tested === JSON.stringify(b)) : !!$("#r-url").value.trim();
+        const target = s3 ? s3Ready() && (!create || s3Tested === JSON.stringify(b)) : dav ? davReady() && (!create || davTested === JSON.stringify(db)) : !!$("#r-url").value.trim();
         go.disabled = !$("#r-name").value.trim() || !target || (create ? !$("#saved").checked : $("#r-pass").value.length < 8);
         m.dataset.type = state.type;
         m.dataset.mode = state.mode;
@@ -704,6 +737,45 @@ export async function repoDialog() {
         }
         sync();
       };
+      $("#dav-eye").onclick = () => {
+        const i = $("#dav-pass");
+        i.type = i.type === "password" ? "text" : "password";
+      };
+      $("#dav-test").onclick = async () => {
+        const body = davBody();
+        const box = $("#dav-res");
+        m.querySelectorAll(".dav-fields .input").forEach((x) => x.classList.remove("error"));
+        $("#dav-pass-err").classList.add("hidden");
+        box.innerHTML = h`<div class="notice">${icon("loader-circle", "spin")}<div>${t("Testing the connection…")}</div></div>`.s;
+        let r;
+        try {
+          r = await api("/api/repos/test", { method: "POST", body });
+        } catch (e) {
+          r = { reachable: false, error: e.message };
+        }
+        davTested = null;
+        box.innerHTML = davResult(r, state.mode === "create").s;
+        if (r.reachable) {
+          if (r.empty || r.isRepo) davTested = JSON.stringify(body);
+          if (r.isRepo && state.mode === "create") $('#mode [data-m="connect"]').click();
+        } else {
+          const e = r.davError ?? {};
+          const FIELD = { password: "#dav-pass", address: "#dav-addr", certificate: "#dav-fp" };
+          if (FIELD[e.field]) $(FIELD[e.field]).classList.add("error");
+          if (e.field === "password") {
+            $("#dav-pass-err").textContent = t("The server refused this login");
+            $("#dav-pass-err").classList.remove("hidden");
+          }
+          if (e.field === "certificate") $("#dav-cert").open = true;
+          const pin = box.querySelector("[data-pin]");
+          if (pin) pin.onclick = () => {
+            $("#dav-fp").value = pin.dataset.pin;
+            $("#dav-ca").value = "";
+            $("#dav-test").click();
+          };
+        }
+        sync();
+      };
       $("#s3-provider").value = "";
       applyProvider();
       sync();
@@ -714,13 +786,56 @@ export async function repoDialog() {
   const $ = (s) => mEl.querySelector(s);
   const create = mEl.dataset.mode === "create";
   const s3 = mEl.dataset.type === "s3";
+  const dav = mEl.dataset.type === "webdav";
   try {
     const base = { name: $("#r-name").value.trim(), password: create ? pass : $("#r-pass").value, create };
-    return await api("/api/repos", { method: "POST", body: s3 ? { ...base, ...mEl.s3Body() } : { ...base, url: $("#r-url").value.trim() } });
+    let body = { ...base, url: $("#r-url").value.trim() };
+    if (s3) body = { ...base, ...mEl.s3Body() };
+    if (dav) {
+      const { username, password, ...d } = mEl.davBody();
+      body = { ...base, ...d, davUsername: username, davPassword: password };
+    }
+    return await api("/api/repos", { method: "POST", body });
   } catch (e) {
     toastError(e);
     return null;
   }
+}
+
+/** The result of a WebDAV connection test: what is there, or what failed and which field to fix; an untrusted certificate with a button to pin it. */
+export function davResult(r, create) {
+  if (r.reachable) {
+    const head = r.isRepo ? t("Connected · found an Arca repository") : r.empty ? t("Connected · the folder is empty") : t("Connected · the folder already has files");
+    const ok = r.isRepo ? !create : r.empty || !create;
+    const u = r.usage;
+    return h`<div class="notice ${ok ? "ok" : "warn"}">${icon(ok ? "circle-check" : "triangle-alert")}<div><b style="font-weight:500">${head}</b>
+      <div class="mono small muted" style="margin-top:4px">PUT ${r.ms.write}ms · GET ${r.ms.read}ms · DELETE ${r.ms.delete}ms${u ? ` · ${t("{used} of {total}", { used: bytes(u.used), total: bytes(u.total) })}` : ""}</div>
+      ${r.isRepo && create ? h`<div class="small" style="margin-top:4px">${t("Switch to Connect existing and enter its password.")}</div>` : ""}
+      ${!r.isRepo && !r.empty ? h`<div class="small" style="margin-top:4px">${t("Choose another folder, or Connect existing.")}</div>` : ""}
+      ${r.insecure ? h`<div class="small" style="margin-top:4px">${t("Plain http: the login crosses the network unencrypted.")}</div>` : ""}</div></div>`;
+  }
+  const e = r.davError ?? {};
+  const title = e.kind === "auth" ? t("Access denied") : e.kind === "full" ? t("No space on the server") : e.kind === "tls" ? t("Certificate not trusted") : e.kind === "network" ? t("Cannot connect") : e.http ? `${t("Error")}: HTTP ${e.http}` : t("Cannot connect");
+  const c = r.certificate;
+  return h`<div class="notice danger">${icon("circle-x")}<div style="min-width:0"><b style="font-weight:500">${title}</b>
+    <div class="mono small muted" style="margin-top:4px;word-break:break-all">${e.op ? `${{ write: "PUT", read: "GET", delete: "DELETE", list: "PROPFIND" }[e.op] ?? e.op} ` : ""}${r.url ?? ""}</div>
+    <div class="small" style="margin-top:4px">${davHint(e) || r.error}</div>
+    ${c ? h`<div class="card cert-card"><div class="small"><span class="muted">${t("Issued to")}</span> ${c.subject || "—"} · <span class="muted">${t("by")}</span> ${c.selfSigned ? t("itself (self-signed)") : c.issuer || "—"} · <span class="muted">${t("valid until")}</span> ${c.validTo}</div>
+      <div class="mono small" style="word-break:break-all">${c.fingerprint}</div>
+      <div class="muted small">${t("Compare it with the fingerprint on the server (openssl x509 -noout -fingerprint -sha256 -in cert.pem) before pinning.")}</div>
+      <div><button type="button" class="btn secondary sm" data-pin="${c.fingerprint}">${icon("lock")}${t("Pin this fingerprint and test again")}</button></div></div>` : ""}</div></div>`;
+}
+
+/** Advice for a WebDAV error, by kind and field (the server's hint, in the reader's language). */
+function davHint(e) {
+  if (e.kind === "auth" && e.field === "password") return t("The server refused the login. On Nextcloud, use an app password (Settings → Security).");
+  if (e.kind === "auth") return e.op === "delete" ? t("The login cannot delete files: prune could not free space.") : t("The login has no access to this folder.");
+  if (e.kind === "full") return t("The server has no space left (507) for this login.");
+  if (e.kind === "tls") return t("The certificate is not trusted. Pin its CA or its fingerprint: compare the fingerprint with the one on the server first.");
+  if (e.kind === "network") return t("The server does not answer. Check the address, http:// or https://, and the port.");
+  if (e.http === 404 || e.http === 409) return t("The folder above this one does not exist on the server. Create it first, or check the path.");
+  if (e.http === 405) return t("This address does not take WebDAV. On Nextcloud it is https://<host>/remote.php/dav/files/<user>/<folder>.");
+  return "";
 }
 
 /** Advice for the field the S3 error points at (the server's hint, in the reader's language). */

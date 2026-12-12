@@ -208,11 +208,7 @@ export class WebdavBackend implements Backend {
       let res = await this.request("MKCOL", this.url(d, true), `create folder ${d}`);
       await res.body?.cancel().catch(() => {});
       if (res.status === 409 && i === 1 && !this.dirs.has("/")) {
-        // The repository folder itself is not there yet: create it (only it; its parent must exist), then go on.
-        const top = await this.request("MKCOL", this.o.base, "create the repository folder");
-        await top.body?.cancel().catch(() => {});
-        if (top.status === 409) throw new WebdavError(`WebDAV: the folder above ${this.label} does not exist`, "http", 409);
-        this.dirs.add("/");
+        await this.mkbase();
         res = await this.request("MKCOL", this.url(d, true), `create folder ${d}`);
         await res.body?.cancel().catch(() => {});
       }
@@ -220,6 +216,15 @@ export class WebdavBackend implements Backend {
       if (res.status !== 201 && res.status !== 405 && res.status !== 301 && !res.ok) this.fail(res, `create folder ${d}`);
       this.dirs.add(d);
     }
+  }
+
+  /** The repository folder itself is not there yet: create it (only it; its parent must exist). */
+  private async mkbase() {
+    const res = await this.request("MKCOL", this.o.base, "create the repository folder");
+    await res.body?.cancel().catch(() => {});
+    if (res.status === 409) throw new WebdavError(`WebDAV: the folder above ${this.label} does not exist`, "http", 409);
+    if (res.status !== 201 && res.status !== 405 && res.status !== 301 && !res.ok) this.fail(res, "create the repository folder");
+    this.dirs.add("/");
   }
 
   private async putRaw(path: string, data: Uint8Array) {
@@ -230,7 +235,8 @@ export class WebdavBackend implements Backend {
       // the folder went away meanwhile
       await res.body?.cancel().catch(() => {});
       this.dirs.delete(dir);
-      await this.mkdirs(dir);
+      if (!dir && !this.dirs.has("/")) await this.mkbase();
+      else await this.mkdirs(dir);
       res = await this.request("PUT", this.url(path), `put ${path}`, { body: data, headers: { "Content-Type": "application/octet-stream" } });
     }
     if (!res.ok) this.fail(res, `put ${path}`);
