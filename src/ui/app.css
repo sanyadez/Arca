@@ -1018,7 +1018,9 @@ table.t tr.click:focus-visible td { background: var(--surface-2); }
 .type-cards .choice.on .radio, .preset-cards .choice.on .radio { border: 0; background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 12px no-repeat; }
 .what-grid { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); align-items: start; }
 .limits-row { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
-.unit-field { display: flex; }
+.unit-field { display: flex; align-items: stretch; }
+.unit-field .dd-field { display: flex; }
+.unit-field .dd-field .dd-trig { height: auto; min-height: 100%; }
 .unit-field .input:first-child { flex: 1; min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .unit-field .input:last-child, .unit-field .dd-field { width: 76px; flex: none; margin-left: -1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .link-btn { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
@@ -1125,8 +1127,9 @@ table.t tr.click:focus-visible td { background: var(--surface-2); }
 .rt-kv dt { color: var(--text-muted); }
 .rt-kv dd { margin: 0; }
 @media (max-width: 640px) {
-  .rt-sched, .rt-sched:has(> :nth-child(2):last-child), .rt-limits { grid-template-columns: 1fr; }
-  .rt-modal .rt-hint { display: none; }
+  .rt-limits { grid-template-columns: 1fr; }
+  .rt-sched { grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1.25fr); gap: 8px; }
+  .rt-sched:has(> :nth-child(2):last-child) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
 .rt-table .rt-total td { border-top: 1px solid var(--border-strong); font-weight: 600; }
 .rt-proves { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; color: var(--text-muted); }
@@ -1318,3 +1321,11 @@ div.rt-list.show-phone:not(.card) { margin-top: 16px; border: 1px solid var(--bo
 .tree-line { display: inline-flex; align-items: center; gap: 4px; }
 .tree-line .tw { width: 28px; height: 28px; flex: none; display: inline-grid; place-items: center; }
 tr.tree-root td { background: var(--surface-2); }
+/* Restore test settings on a phone: Test restore now and Save in one row, the hint under them; the header closes */
+@media (max-width: 767px) {
+  .modal.bs.rt-modal .m-foot { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .modal.rt-modal .m-foot .m-left { order: 1; margin: 0; }
+  .modal.rt-modal .m-foot .btn.primary { order: 2; }
+  .modal.rt-modal .m-foot .rt-hint { order: 3; grid-column: 1 / -1; text-align: center; margin: 0; }
+  .modal.rt-modal .m-foot [data-v="__cancel"] { display: none; }
+}
