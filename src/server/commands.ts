@@ -91,7 +91,8 @@ export async function sourceArcaSrc(svc: Service, name: string, origin: string, 
   if (!s) throw new HttpError(404, `No source named ${name}`);
   const place = hookPlace(s.path);
   if (place.kind !== "ssh" || !s.ssh?.forced) return { state: "none" as const };
-  const v = await (runnerFor(place, await withIdentity(svc, { ...s.ssh, sshCommand }, name)) as SshRunner).version();
+  // the source's own SSH settings, exactly as its backups connect
+  const v = await (runnerFor(place, { ...s.ssh, sshCommand }) as SshRunner).version();
   const outdated = v.state === "old" || (v.state === "ok" && Number(v.version) < Number(arcaSrc.version));
   return { ...v, host: place.host, current: arcaSrc.version, outdated, install: installCommand(origin) };
 }
