@@ -3,6 +3,7 @@
  * forms need (storage test, prune preview, SSH key and connection test, folder preview, schedule
  * and retention preview, recovery kit). Everything here requires the admin scope.
  */
+import { checkListen } from "./listen";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, rm, stat } from "node:fs/promises";
@@ -732,6 +733,15 @@ export function serverSettings(svc: Service) {
 /** Name, time zone and session length apply at once; a new listen address after a restart. */
 export async function setServerSettings(svc: Service, b: any) {
   if (!b || typeof b !== "object") throw new HttpError(400, "Expected a JSON object");
+  if ("listen" in b) {
+    const host = String(b.listen?.host ?? "").trim();
+    const port = Number(b.listen?.port);
+    // Unchanged is fine as it is; a new address must work here, or the restart leaves the server without its web UI.
+    if (host !== svc.cfg.listen.host || port !== svc.cfg.listen.port) {
+      const c = await checkListen(host, port, svc.listenActive);
+      if (!c.ok) throw new HttpError(400, `Listen address: ${c.error}`);
+    }
+  }
   await save(svc, (raw) => {
     if ("name" in b) {
       const v = typeof b.name === "string" ? b.name.trim() : "";
@@ -770,7 +780,15 @@ export async function reloadConfig(svc: Service) {
     throw new HttpError(400, String(e?.message ?? e).replace(/^Config: /, ""));
   }
   svc.applyConfig(cfg);
-  return { ...serverSettings(svc), sources: Object.keys(cfg.sources).length, repos: Object.keys(cfg.repos).length };
+  // Applied anyway (the rest of the file is valid): the address only matters at the next start, so say it now.
+  const l = cfg.listen;
+  const c = l.host === svc.listenActive.host && l.port === svc.listenActive.port ? null : await checkListen(l.host, l.port, svc.listenActive);
+  return {
+    ...serverSettings(svc),
+    sources: Object.keys(cfg.sources).length,
+    repos: Object.keys(cfg.repos).length,
+    ...(c && !c.ok ? { listenWarning: c.error } : {}),
+  };
 }
 
 export async function recoveryInfo(svc: Service) {
@@ -1015,4 +1033,9 @@ export async function telegramChats(svc: Service, b: any) {
   } catch (e: any) {
     throw new HttpError(400, e.message);
   }
+}
+
+/** Settings: can the server listen on this address after a restart? Nothing is saved. */
+export async function listenCheck(svc: Service, b: any) {
+  return checkListen(String(b?.host ?? ""), Number(b?.port), svc.listenActive);
 }

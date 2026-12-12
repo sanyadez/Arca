@@ -186,6 +186,14 @@ describe("server settings", () => {
       expect((await call("PUT", "/api/settings", { timeZone: "Mars/Olympus" })).status).toBe(400);
       expect((await call("PUT", "/api/settings", { sessionDays: 0 })).status).toBe(400);
       expect((await call("PUT", "/api/settings", { listen: { host: "0.0.0.0", port: 70000 } })).status).toBe(400);
+      // an address this machine does not have, or a typo, is refused before it is written
+      for (const host of ["0.0.0.0x", "203.0.113.7"]) {
+        const r = await call("PUT", "/api/settings", { listen: { host, port: 7350 } });
+        expect([host, r.status]).toEqual([host, 400]);
+        expect((await j(r)).error).toContain("Listen address");
+      }
+      expect((await onDisk()).listen?.host).not.toBe("203.0.113.7");
+      expect(await j(await call("POST", "/api/settings/listen-check", { host: "127.0.0.1", port: before.listenActive.port }))).toMatchObject({ ok: true, loopback: true });
       const s = await j(await call("PUT", "/api/settings", { name: " vault ", timeZone: "America/New_York", sessionDays: 7, listen: { host: "0.0.0.0", port: 8417 } }));
       expect(s).toMatchObject({ name: "vault", timeZone: "America/New_York", timeZoneNow: "America/New_York", sessionDays: 7, listen: { host: "0.0.0.0", port: 8417 } });
       expect(s.listenActive).toEqual(before.listenActive);
@@ -196,6 +204,9 @@ describe("server settings", () => {
       const raw = await onDisk();
       await writeFile(cfgPath, JSON.stringify({ ...raw, name: "edited" }));
       expect((await j(await call("POST", "/api/config/reload"))).name).toBe("edited");
+      // a listen address from the file that would not work: applied, with a warning
+      await writeFile(cfgPath, JSON.stringify({ ...raw, name: "edited", listen: { host: "203.0.113.7", port: 7350 } }));
+      expect((await j(await call("POST", "/api/config/reload"))).listenWarning).toContain("not an address of this machine");
       await writeFile(cfgPath, JSON.stringify({ ...raw, timeZone: "Nowhere/Here" }));
       expect((await call("POST", "/api/config/reload")).status).toBe(400);
       expect(svc.serverName).toBe("edited");

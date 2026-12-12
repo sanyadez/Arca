@@ -381,6 +381,31 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     expect(browser.errors).toEqual([]);
   }, 60_000);
 
+  test("a listen address this machine cannot use is refused under the field; loopback asks first", async () => {
+    await browser.viewport(1280, 900);
+    await browser.go("settings");
+    const save = async (v: string) =>
+      browser.eval(`(async () => {
+        const w = (ms) => new Promise((r) => setTimeout(r, ms));
+        const i = document.querySelector("#set-listen");
+        i.value = ${JSON.stringify(v)};
+        i.dispatchEvent(new Event("input", { bubbles: true }));
+        document.querySelector("#save").click();
+        await w(600);
+        const err = document.querySelector("#listen-err");
+        return { err: err.hidden ? null : err.textContent, red: i.classList.contains("error"), dialog: document.querySelector(".scrim .modal")?.textContent ?? null, saveOn: !document.querySelector("#save").disabled };
+      })()`);
+    const bad = await save("203.0.113.7:7350");
+    expect(bad.err).toContain("not an address of this machine");
+    expect(bad).toMatchObject({ red: true, dialog: null, saveOn: true });
+    const local = await save(`localhost:${svc.listenActive.port}`);
+    expect(local.err).toBeNull();
+    expect(local.dialog).toContain("Only this machine will reach");
+    await browser.eval(`document.querySelector(".scrim [data-v=__cancel]").click()`);
+    expect(svc.cfg.listen).toEqual(svc.listenActive); // nothing saved
+    expect(browser.errors).toEqual([]);
+  }, 60_000);
+
   test("a run whose After command failed offers to run it again", async () => {
     await browser.viewport(1440, 900);
     await browser.go(`runs/${hookRun}`);

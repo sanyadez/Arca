@@ -19,7 +19,7 @@ export async function page(el, _params, { session }) {
           ${saved ? h`
           ${row(h`${t("Name")}<span class="tag edited" data-edited="name" hidden>${t("Edited")}</span>`, t("How this server is labelled in the interface and in notifications"), h`<input class="input" id="set-name" maxlength="64" value="${form.name}" placeholder="${saved.hostName}">`)}
           ${row(h`${t("Time zone")}<span class="tag edited" data-edited="timeZone" hidden>${t("Edited")}</span>`, t("Schedules run in this time zone"), zoneSelect(form.timeZone, saved))}
-          ${row(h`${t("Listen address")}<span class="tag edited" data-edited="listen" hidden>${t("Edited")}</span>`, t("Applies after a server restart"), h`<input class="input mono" id="set-listen" value="${form.listen}" spellcheck="false">
+          ${row(h`${t("Listen address")}<span class="tag edited" data-edited="listen" hidden>${t("Edited")}</span>`, t("Applies after a server restart"), h`<input class="input mono" id="set-listen" value="${form.listen}" spellcheck="false" aria-describedby="listen-err"><div class="err-text" id="listen-err" role="alert" hidden></div>
             ${listenText(saved.listenActive) !== listenText(saved.listen) ? h`<div class="hint warn-text">${t("Saved; the server still listens on {addr} until it restarts.", { addr: listenText(saved.listenActive) })}</div>` : ""}`)}`
           : h`
           ${row(t("Name"), t("How this server is labelled in the interface and in notifications"), h`<span class="mono">${s.host}</span>`)}
@@ -85,20 +85,35 @@ export async function page(el, _params, { session }) {
     for (const id of ["#set-name", "#set-listen"]) el.querySelector(id).addEventListener("input", refresh);
     for (const id of ["#set-tz", "#set-days"]) el.querySelector(id).addEventListener("change", refresh);
     el.querySelector("#discard").onclick = () => page(el, _params, { session });
+    const listenErr = (msg) => {
+      const box = el.querySelector("#listen-err");
+      box.hidden = !msg;
+      box.innerHTML = msg ? h`${icon("triangle-alert")}<span>${msg}</span>`.s : "";
+      el.querySelector("#set-listen").classList.toggle("error", !!msg);
+      if (msg) el.querySelector("#set-listen").focus();
+    };
+    el.querySelector("#set-listen").addEventListener("input", () => listenErr(null));
     el.querySelector("#save").onclick = async (e) => {
+      const btn = e.currentTarget; // null after an await
       const now = read();
+      listenErr(null);
       const m = /^(.+):(\d+)$/.exec(now.listen);
-      if (!m) return toast(t("Listen address: host:port, for example 0.0.0.0:7350"), "error");
-      e.currentTarget.disabled = true;
+      if (!m) return listenErr(t("Listen address: host:port, for example 0.0.0.0:7350"));
+      const listen = { host: m[1].replace(/^\[|\]$/g, ""), port: Number(m[2]) };
+      btn.disabled = true;
       try {
-        saved = await api("/api/settings", { method: "PUT", body: { name: now.name, timeZone: now.timeZone === saved.timeZoneNow && !saved.timeZone ? null : now.timeZone, sessionDays: now.sessionDays, listen: { host: m[1].replace(/^\[|\]$/g, ""), port: Number(m[2]) } } });
+        // A new address: the server checks it can listen there, then the person confirms where the UI will be.
+        if (now.listen !== form.listen && !(await confirmListen(listen, saved, listenErr))) return;
+        saved = await api("/api/settings", { method: "PUT", body: { name: now.name, timeZone: now.timeZone === saved.timeZoneNow && !saved.timeZone ? null : now.timeZone, sessionDays: now.sessionDays, listen } });
         // The name and the time zone show everywhere: reload so every page uses them.
         if (now.name !== form.name || now.timeZone !== form.timeZone) return location.reload();
         toast(t("Settings saved"), "ok");
         page(el, _params, { session });
       } catch (err) {
-        toastError(err);
-        e.currentTarget.disabled = false;
+        if (/^Listen address/.test(err?.message ?? "")) listenErr(err.message);
+        else toastError(err);
+      } finally {
+        if (btn.isConnected) btn.disabled = false;
       }
     };
   }
@@ -108,6 +123,13 @@ export async function page(el, _params, { session }) {
     try {
       const r = await api("/api/config/reload", { method: "POST" });
       toast(t("Config reloaded: {sources} and {repos}", { sources: tn("{n} source", "{n} sources", r.sources), repos: tn("{n} repository", "{n} repositories", r.repos) }), "ok");
+      if (r.listenWarning)
+        await modal({
+          title: t("The listen address in the file will not work"),
+          body: h`<div class="notice warn">${icon("triangle-alert")}<div>${t("{error}. The server keeps listening on {addr} for now, but after a restart it will not start. Correct listen in {file} and reload it again.", { error: r.listenWarning, addr: listenText(r.listenActive), file: r.configFile ?? "config.json" })}</div></div>`,
+          actions: [],
+          cancel: t("Close"),
+        });
       location.reload();
     } catch (err) {
       toastError(err);
@@ -174,4 +196,21 @@ function zoneSelect(value, st) {
 function row(label, hint, control) {
   return h`<div class="set-row">
     <div><div style="font-weight:500">${label}</div><div class="muted small">${hint}</div></div><div>${control}</div></div>`;
+}
+
+/** Ask the server whether it can listen there; if so, confirm with where the web UI will be. False: stop. */
+async function confirmListen(listen, saved, showError) {
+  const c = await api("/api/settings/listen-check", { method: "POST", body: listen });
+  if (!c.ok) {
+    showError(t("Listen address: {error}", { error: c.error }));
+    return false;
+  }
+  const wild = listen.host === "0.0.0.0" || listen.host === "::";
+  const url = wild ? `${location.protocol}//${location.hostname}:${listen.port}` : c.url;
+  return !!(await modal({
+    title: t("Change the listen address?"),
+    body: h`<p style="margin:0 0 12px">${ht("After the next restart of the server, open the web UI at {url}. Until then it stays where it is.", { url: h`<span class="mono">${url}</span>` })}</p>
+      ${c.loopback ? h`<div class="notice warn">${icon("triangle-alert")}<div>${ht("Only this machine will reach the web UI, MCP and clients then. To undo it, set listen in {file} on the server and restart it.", { file: h`<span class="mono">${saved.configFile ?? "config.json"}</span>` })}</div></div>` : ""}`,
+    actions: [{ label: t("Save the new address"), kind: "primary", value: true }],
+  }));
 }
