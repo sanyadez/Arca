@@ -5,6 +5,32 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ## Unreleased
 
+### Review fixes (secrets, locks, owners, cancel)
+
+- Hooks and dumps no longer see per-repository passwords (`ARCA_PASSWORD_<NAME>`); a test checks every secret the
+  code reads from the environment against what commands get.
+- Locks: before writing a snapshot and before prune or repair-index deletes or rewrites anything, the holder checks
+  its lock is still there and stops if it is not; a refresh does not write back a removed lock. Another machine's lock
+  counts as abandoned only once it has stayed unchanged for 30 minutes as this process saw it, or is a day old, so a
+  clock running behind no longer frees a live lock. The lock format is unchanged.
+- A token with an owner reads only that owner's data everywhere: snapshot details, files, browse and compare
+  (`?against=`), restore, download, sources, runs and their live events, overview, problems and the MCP tools. Repository
+  wide check and prune runs and the integrity report are for tokens without an owner.
+- Cancelling a dump in a Docker container stops the dump inside the container: it runs under a small wrapper that
+  keeps its pid in a per-run file there, and a cancel stops exactly that process and its children, nothing by name.
+  `arca-src` 4 does the same when the SSH connection goes; version 3 still works but leaves such a dump running.
+  Reinstall `arca-src` on SSH hosts that dump from containers.
+- A cancelled dump backup ends only after the dump has stopped, so stopping the server or a client does not exit
+  before it.
+- The source wizard warns when a client's repository already holds other sources: the repository password the client
+  gets with each job opens all of them (docs/clients.md).
+- Editing a repository's connection keeps a saved WebDAV password or S3 secret key only for the same host; for another
+  host it must be typed again, and the saved one is never sent there.
+- repair-index uses damaged blobs only from a check made after the last repair: a second repair no longer drops data
+  a backup has uploaded again since.
+- A download the browser stops is recorded as interrupted, not as an error; a stopped raw download no longer stays
+  running.
+
 ## 0.1.0-beta.5 — 2026-12-12
 
 ### Review fixes (integrity, access, secrets, paths, long work)
