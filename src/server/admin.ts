@@ -608,7 +608,11 @@ export function retentionPreview(schedule: string, policy: RetentionPolicy) {
   const byRule: Record<string, number> = {};
   for (const k of r.keep) for (const reason of k.reasons) byRule[reason] = (byRule[reason] ?? 0) + 1;
   const kept = r.keep.map((k) => k.item.snapshot.time).sort();
-  return { runs: times.length, kept: kept.length, byRule, oldest: kept[0] ?? null };
+  // Each kept snapshot as its age a year from now, and the rules that keep it: the page draws a timeline from these.
+  const points = r.keep
+    .map((k) => ({ age: Math.max(0, (end - Date.parse(k.item.snapshot.time)) / 86400_000), reasons: [...k.reasons] }))
+    .sort((a, b) => a.age - b.age);
+  return { runs: times.length, kept: kept.length, byRule, oldest: kept[0] ?? null, points };
 }
 
 // ── recovery kit ──

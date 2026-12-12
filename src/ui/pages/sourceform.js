@@ -1,6 +1,6 @@
 // New / edit source: a five-step wizard (Where → What → When → Keep → Review); an inbox for agents skips What and When.
 // A database / command source dumps one command's output; any source but an inbox can run Before and After commands.
-import { adminTag, api, bytes, can, clientBadge, copyText, cronText, duration, h, ht, icon, locale, modal, num, raw, rel, stamp, t, tn, toast, toastError, zone, zoneTag } from "../lib.js";
+import { adminTag, api, badge, bytes, can, clientBadge, copyText, cronText, duration, esc, h, ht, icon, locale, modal, num, raw, rel, stamp, t, tn, toast, toastError, zone, zoneTag } from "../lib.js";
 
 const STEPS = [t("Where"), t("What"), t("When"), t("Keep"), t("Review")];
 const SUBTITLE = [t("Where the folder lives"), t("What to back up"), t("When to back up"), t("What to keep"), t("Check and create")];
@@ -650,6 +650,7 @@ export async function page(el, params, { session, navigate }) {
     const c = st.cmd;
     const hook = /^f-hook-(before|after)-u$/.exec(x.id);
     if (hook) return ((st.hooks[hook[1]].timeoutUnit = x.value), partial());
+    if (x.id === "f-backup-after") return void (st.backupAfter = x.checked);
     switch (x.id) {
       case "f-container-sel":
         if (x.value === "__type") Object.assign(st, { contTyped: true });
@@ -718,6 +719,9 @@ export async function page(el, params, { session, navigate }) {
     if (st.step === 2 && st.timeBad && (st.schedMode === "daily" || st.schedMode === "weekly")) return h`<span style="color:var(--danger)">${t("Set a time as HH:MM to continue")}</span>`;
     if (st.step === 2) return h`${t("{schedule} to {repo}", { schedule: cronText(schedule()), repo: st.repo })}`;
     if (st.step === 3) return h`${t("{rules} · this source only", { rules: Object.keys(st.retention).length ? t("Retention") : t("Keep everything") })}`;
+    // A new source can start its first backup as soon as it is saved.
+    if (!editing && !isInbox())
+      return h`<label class="check foot-check"><input type="checkbox" id="f-backup-after" ${st.backupAfter !== false ? raw("checked") : ""} /><span><b style="font-weight:500">${t("Back up now after saving")}</b><span class="muted small" style="display:block">${t("The first backup reads everything; the next ones only read what changed.")}</span></span></label>`;
     return h`<span class="muted">${t("Nothing is saved until you press the button.")}</span>`;
   }
 
@@ -1092,7 +1096,7 @@ export async function page(el, params, { session, navigate }) {
         ${!p ? h`<div class="empty-ok">${icon("info")}<span>${t("Read the folder to pick what to include.")} <button class="btn secondary sm" id="test">${icon("refresh-cw")}${t("Read folder")}</button></span></div>`
           : !p.ok ? h`<div class="notice danger" style="margin:16px 24px">${icon("triangle-alert")}<div>${p.error}</div></div>`
           : h`<div class="table-wrap"><table class="t"><thead><tr><th>${t("Folder")}</th><th>${t("State")}</th><th class="right">${t("Files")}</th><th class="right">${t("Size")}</th></tr></thead>
-            <tbody>${top.map((d) => dirRow(d, p, 0))}</tbody></table></div>
+            <tbody>${rootRow(p, top)}${top.map((d) => dirRow(d, p, 0))}</tbody></table></div>
             <div class="list-row" style="border-top:1px solid var(--border)">${icon("info")}<span class="muted small">${t("Unchecking a folder adds it to Excludes. Files directly in the root are always included.")}</span></div>`}
       </div>
       <div class="card pad stack">
@@ -1109,30 +1113,79 @@ export async function page(el, params, { session, navigate }) {
       <div style="margin-top:20px">${hooksSection()}</div>`;
   }
 
+  /** The source folder itself: checked when nothing under it is excluded, a dash when some is. */
+  function rootRow(p, top) {
+    const someEx = top.some((d) => isDirExcluded(d.path) || p.dirs.some((k) => parentOf(k.path) === d.path && st.exclude.includes(dirPattern(k.path))));
+    const allEx = top.length > 0 && top.every((d) => isDirExcluded(d.path));
+    return h`<tr class="tree-root"><td><label class="check" style="font-family:var(--font-mono);font-size:var(--text-sm)">
+        <input type="checkbox" id="dir-root" ${!allEx ? raw("checked") : ""} ${someEx && !allEx ? raw('data-indet="1"') : ""} aria-label="${t("All folders")}" />${icon("folder")} ${sourcePath().replace(/^[a-z]+:\/\/[^/]*/, "") || "/"}</label></td>
+      <td class="small">${allEx ? h`<span class="muted">${t("Only files in the root")}</span>` : someEx ? t("Partly included") : t("Included")}</td>
+      <td class="num">${num(p.files)}</td><td class="num">${bytes(p.size)}</td></tr>`;
+  }
+
   function dirRow(d, p, depth) {
     const ex = isDirExcluded(d.path);
     const parentEx = isDirExcluded(parentOf(d.path));
     const kids = depth === 0 ? p.dirs.filter((x) => parentOf(x.path) === d.path) : [];
     const someKidEx = kids.some((k) => st.exclude.includes(dirPattern(k.path)));
-    return h`<tr><td style="padding-left:${24 + depth * 24}px"><label class="check" style="font-family:var(--font-mono);font-size:var(--text-sm)">
-        <input type="checkbox" data-dir="${d.path}" ${!ex ? raw("checked") : ""} ${parentEx ? raw("disabled") : ""} ${!ex && someKidEx ? raw('data-indet="1"') : ""} />${icon("folder")} ${d.path.split("/").pop()}</label></td>
+    // Folders with an excluded subfolder open by themselves; the rest open with their chevron.
+    const open = kids.length && (st.openDirs?.has(d.path) ?? false) || someKidEx;
+    return h`<tr><td style="padding-left:${24 + (depth + 1) * 24}px"><span class="tree-line">
+        ${kids.length ? h`<button type="button" class="btn ghost icon sm tw" data-open-dir="${d.path}" aria-expanded="${open ? "true" : "false"}" aria-label="${open ? t("Collapse {name}", { name: d.path }) : t("Expand {name}", { name: d.path })}">${icon(open ? "chevron-down" : "chevron-right")}</button>` : h`<span class="tw"></span>`}
+        <label class="check" style="font-family:var(--font-mono);font-size:var(--text-sm)">
+        <input type="checkbox" data-dir="${d.path}" ${!ex ? raw("checked") : ""} ${parentEx ? raw("disabled") : ""} ${!ex && someKidEx ? raw('data-indet="1"') : ""} />${icon("folder")} ${d.path.split("/").pop()}${kids.length && !open ? h` <span class="muted small">${tn("{n} folder", "{n} folders", kids.length)}</span>` : ""}</label></span></td>
       <td class="small">${ex ? h`<span class="muted">${t("Excluded")}</span> <span class="mono small muted">${st.exclude.includes(dirPattern(d.path)) ? dirPattern(d.path) : ""}</span>` : someKidEx ? t("Partly included") : t("Included")}</td>
       <td class="num">${num(d.files)}</td><td class="num">${bytes(d.size)}</td></tr>
-      ${kids.map((k) => dirRow(k, p, 1))}`;
+      ${open ? kids.map((k) => dirRow(k, p, 1)) : ""}`;
   }
 
   function stepWhen() {
-    const modes = [["hourly", t("Every hour")], ["6h", t("Every 6 hours")], ["daily", t("Daily")], ["weekly", t("Weekly")], ["manual", t("Manual only")], ["custom", t("Custom (cron)")]];
-    return h`<div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start">
-      <div class="card pad stack"><h3 style="margin:0">${t("Schedule")}</h3>
-        <div class="grid" style="grid-template-columns:1fr 1fr 1fr;gap:8px">${modes.map(([v, l]) => h`<button type="button" class="btn secondary preset ${st.schedMode === v ? "on" : ""}" data-sched="${v}">${st.schedMode === v ? icon("check") : ""}${l}</button>`)}</div>
-        ${st.schedMode === "daily" || st.schedMode === "weekly" ? h`<div style="display:flex;gap:12px">${st.schedMode === "weekly" ? h`<div class="field" style="flex:1"><label for="f-day">${t("Day")}</label><select class="input big" id="f-day">${[1, 2, 3, 4, 5, 6, 0].map((i) => h`<option value="${i}" ${String(i) === st.day ? raw("selected") : ""}>${DAYS[i]}</option>`)}</select></div>` : ""}
-          <div class="field"><label for="f-time">${t("Time")}</label><input class="input mono" id="f-time" type="time" value="${st.time}" /></div></div>` : ""}
-        ${st.schedMode === "custom" ? h`<div class="field"><label for="f-cron">${t("Cron expression")}</label><input class="input mono" id="f-cron" value="${st.cron}" placeholder="30 3 * * *" spellcheck="false" /><span class="hint">${t("minute hour day-of-month month day-of-week, in the server's local time")}</span></div>` : ""}
-        <div class="notice info">${icon("info")}<div>${t("Times are the server's local time ({zone}). A backup that is still running when the next one is due is not started twice.", { zone: overview.server.timeZone ?? t("local") })}</div></div>
+    const timeAt = st.time;
+    const modes = [
+      ["hourly", t("Every hour"), t("On the hour, 24 runs a day"), "0 * * * *"],
+      ["6h", t("Every 6 hours"), t("At 00:00, 06:00, 12:00 and 18:00"), "0 */6 * * *"],
+      ["daily", t("Every day at…"), t("Once a day, at the time you pick"), null],
+      ["weekly", t("Every week on…"), t("One day a week, at the time you pick"), null],
+      ["manual", t("Manual only"), t("Only when you press Back up now, or through the API and MCP"), null],
+      ["custom", t("Custom cron"), t("Write your own 5-field expression"), null],
+    ];
+    const on = (v) => st.schedMode === v;
+    const extra = (v) =>
+      v === "daily" && on(v) ? h`<input class="input mono sched-time" id="f-time" type="time" value="${timeAt}" aria-label="${t("Time")}" />`
+      : v === "weekly" && on(v) ? h`<span class="sched-inline"><select class="input" id="f-day" aria-label="${t("Day")}">${[1, 2, 3, 4, 5, 6, 0].map((i) => h`<option value="${i}" ${String(i) === st.day ? raw("selected") : ""}>${DAYS[i]}</option>`)}</select><input class="input mono sched-time" id="f-time" type="time" value="${timeAt}" aria-label="${t("Time")}" /></span>`
+      : null;
+    const cronOf = (v, fixed) => fixed ?? (v === "daily" ? `${Number(timeAt.split(":")[1])} ${Number(timeAt.split(":")[0])} * * *` : v === "weekly" ? `${Number(timeAt.split(":")[1])} ${Number(timeAt.split(":")[0])} * * ${st.day}` : "");
+    const r = overview.repos.find((x) => x.name === st.repo);
+    return h`<div class="grid when-grid" style="grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);align-items:start">
+      <div class="card pad stack"><div><h3 style="margin:0">${t("Schedule")}</h3><div class="muted small">${t("How often Arca backs up this source. You can change it later.")}</div></div>
+        <div class="sched-cards" role="radiogroup" aria-label="${t("Schedule")}">${modes.map(([v, l, sub, fixed]) => h`<label class="sched-card ${on(v) ? "on" : ""}">
+          <input type="radio" name="sched" data-sched="${v}" ${on(v) ? raw("checked") : ""} />
+          <span class="grow"><b>${l}</b><span class="muted small">${sub}</span></span>
+          ${extra(v) ? h`<span class="sched-ctl">${extra(v)}</span>` : (cronOf(v, fixed) ? h`<span class="mono small muted hide-phone">${cronOf(v, fixed)}</span>` : "")}</label>`)}</div>
+        ${st.schedMode !== "manual" ? h`<div class="field" style="border-top:1px solid var(--border);padding-top:16px"><label for="f-cron" style="display:flex;justify-content:space-between;gap:8px"><span>${t("Cron expression")}</span><span class="mono small muted hide-phone">${t("minute hour day month weekday")}</span></label>
+          <input class="input mono" id="f-cron" value="${st.schedMode === "custom" ? st.cron : schedule()}" placeholder="30 3 * * *" spellcheck="false" />
+          <span class="hint" id="cron-said"></span>
+          <span class="hint">${t("Times are the server's time ({zone}). Editing the expression switches the schedule to Custom cron.", { zone: overview.server.timeZone ?? t("local") })}</span></div>` : ""}
       </div>
-      <div class="card pad"><h3>${t("Next runs")}${zoneTag()}</h3><div id="next-runs" class="stack" style="gap:0">${st.schedMode === "manual" ? h`<span class="muted">${t("Only when you press Back up now, or through the API and MCP.")}</span>` : h`<span class="muted">…</span>`}</div></div>
+      <div class="stack" style="gap:16px">
+        <div class="card"><div class="card-head"><span>${t("Next 5 runs")}</span>${zoneTag()}</div><div id="next-runs">${st.schedMode === "manual" ? h`<div class="muted small" style="padding:16px 24px">${t("Only when you press Back up now, or through the API and MCP.")}</div>` : h`<div class="muted" style="padding:16px 24px">…</div>`}</div></div>
+        ${r ? repoInfoCard(r) : ""}
+      </div>
     </div>`;
+  }
+
+  /** The repository this source backs up to: what is in it and when it prunes. */
+  function repoInfoCard(r) {
+    const prune = r.schedules?.prune;
+    return h`<div class="card pad"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">${t("Repository")}</h3><button type="button" class="btn ghost sm" data-go="0">${icon("pencil")}${t("Change")}</button></div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:10px">${icon("database")}<b>${r.name}</b><span class="tag">${repoKind(r.url)}</span></div>
+      <div class="path" style="max-width:100%;margin:4px 0 12px">${r.url}</div>
+      <dl class="kv">
+        <dt>${t("Last check")}</dt><dd>${r.lastCheck ? h`${badge(r.lastCheck.status)} <span class="mono small">${rel(r.lastCheck.finished)}</span>` : h`<span class="muted">${t("never")}</span>`}</dd>
+        <dt>${t("Prune")}</dt><dd class="small">${prune ? h`${cronText(prune)}${r.schedules.nextPrune ? h` · <span class="mono">${t("next {when}", { when: rel(r.schedules.nextPrune) })}</span>` : ""}` : t("Manual only")}</dd>
+        <dt>${t("Snapshots")}</dt><dd class="mono">${r.stats ? num(r.stats.snapshots) : "—"}</dd>
+      </dl>
+      ${prune ? h`<p class="muted small" style="margin:12px 0 0">${t("A backup still running when the prune starts makes the prune wait.")}</p>` : ""}</div>`;
   }
 
   async function loadNextRuns() {
@@ -1143,9 +1196,11 @@ export async function page(el, params, { session, navigate }) {
       return (box.innerHTML = h`<div class="err-text">${icon("triangle-alert")}<span>${t("Use HH:MM, e.g. 03:30")}</span></div>`.s);
     const r = await api(`/api/cron?expr=${encodeURIComponent(expr)}`).catch((e) => ({ valid: false, error: e.message }));
     if (!el.contains(box)) return;
+    const said = el.querySelector("#cron-said");
+    if (said) said.innerHTML = r.valid ? h`<span style="color:var(--ok)">${icon("circle-check")}</span> ${cronText(expr)}`.s : "";
     box.innerHTML = r.valid
-      ? h`<div class="muted small" style="margin-bottom:8px">${cronText(expr)} · <span class="mono">${expr}</span></div>${r.next.map((x) => h`<div class="list-row" style="padding:0"><span class="mono small grow">${stamp(Date.parse(x))}</span><span class="muted small">${new Date(x).toLocaleDateString(locale, { timeZone: zone, weekday: "long" })}</span></div>`)}`.s
-      : h`<div class="err-text">${icon("triangle-alert")}<span>${r.error}</span></div>`.s;
+      ? h`${r.next.slice(0, 5).map((x) => h`<div class="list-row next-run"><span class="mono small grow">${new Date(x).toLocaleDateString(locale, { timeZone: zone, weekday: "short" })} ${stamp(Date.parse(x))}</span><span class="mono small muted">${rel(x)}</span></div>`)}`.s
+      : h`<div class="err-text" style="padding:16px 24px">${icon("triangle-alert")}<span>${r.error}</span></div>`.s;
   }
 
   function stepKeep() {
@@ -1172,16 +1227,64 @@ export async function page(el, params, { session, navigate }) {
     if (!expr) return (box.innerHTML = h`<span>${t("No schedule, so no forecast: retention applies to whatever backups you run.")}</span>`.s);
     const r = await api("/api/retention/preview", { method: "POST", body: { schedule: expr, retention: st.retention } }).catch(() => null);
     if (!r || !el.contains(box)) return;
-    const labels = { last: t("Last"), hourly: t("Hourly"), daily: t("Daily"), weekly: t("Weekly"), monthly: t("Monthly"), yearly: t("Yearly"), within: t("Within") };
     box.innerHTML = h`<div style="color:var(--text);font-size:var(--text-lg)">${ht("About {kept} snapshots kept out of {runs} runs in a year", { kept: h`<b class="mono">${num(r.kept)}</b>`, runs: num(r.runs) })}</div>
-      <div class="table-wrap" style="margin-top:12px"><table class="t"><thead><tr><th>${t("Rule")}</th><th class="right">${t("Snapshots it keeps")}</th></tr></thead>
-      <tbody>${Object.entries(r.byRule).map(([k, n]) => h`<tr><td>${labels[k] ?? k}</td><td class="num">${num(n)}</td></tr>`)}</tbody></table></div>
-      <p class="muted small" style="margin:10px 0 0">${t("Several rules can keep the same snapshot, so the total is smaller than the sum. Each rule counts only periods that have a backup. Forecast for {schedule}.", { schedule: cronText(expr).toLowerCase() })}</p>`.s;
+      ${keepTimeline(r.points ?? [])}
+      ${keepPeriods(r.points ?? [])}
+      <p class="muted small" style="margin:10px 0 0">${t("Forecast for {schedule}. Each rule counts only periods that have a backup.", { schedule: cronText(expr).toLowerCase() })}</p>`.s;
+  }
+
+  // The timeline stretches recent weeks so each snapshot there stays visible: last 7 days, then 5 weeks, then the rest.
+  const SEG = [[0, 7, 0.4], [7, 35, 0.25], [35, 400, 0.35]];
+  function ageX(age) {
+    let x = 1;
+    for (const [from, to, w] of SEG) {
+      if (age <= to) return x - ((age - from) / (to - from)) * w;
+      x -= w;
+    }
+    return 0;
+  }
+  const ago = (days) => {
+    const d = new Date(Date.now() - days * 86400_000);
+    return d.toLocaleDateString(locale, { timeZone: zone, month: "short", day: "numeric", ...(d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) });
+  };
+
+  function keepTimeline(points) {
+    if (!points.length) return "";
+    const W = 640, H = 64, y = 30;
+    const px = (age) => 8 + ageX(Math.min(age, 400)) * (W - 16);
+    let svg = `<svg class="chart keep-tl" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("Snapshots kept over the last year"))}">`;
+    svg += `<line class="grid-l" x1="8" x2="${W - 8}" y1="${y + 8}" y2="${y + 8}"/>`;
+    for (const [label, age] of [[t("Older"), 400], [t("Last 5 weeks"), 35], [t("Last 7 days"), 7]]) svg += `<text class="lg muted" x="${px(age)}" y="12">${esc(label)}</text>`;
+    for (const age of [35, 7]) svg += `<line class="grid-l" x1="${px(age)}" x2="${px(age)}" y1="18" y2="${y + 12}"/>`;
+    for (const p of points) {
+      const only = p.reasons.length === 1 && p.reasons[0] === "yearly";
+      svg += `<circle cx="${px(p.age).toFixed(1)}" cy="${y}" r="3.5" ${only ? 'fill="var(--surface)" stroke="var(--accent)" stroke-width="1.5"' : 'fill="var(--accent)"'}><title>${esc(ago(p.age))}: ${esc(p.reasons.join(", "))}</title></circle>`;
+    }
+    for (const [age, anchor] of [[Math.min(points.at(-1).age, 400), "start"], [35, "middle"], [7, "middle"], [0, "end"]]) svg += `<text x="${px(age)}" y="${H - 4}" text-anchor="${anchor}">${esc(age === 0 ? t("now") : ago(age))}</text>`;
+    return raw(`<div style="margin-top:14px">${svg}</svg></div>`);
+  }
+
+  /** Periods of the year and the rules that keep the snapshots in them, youngest first. */
+  function keepPeriods(points) {
+    if (!points.length) return "";
+    const names = { last: t("Keep last"), hourly: t("Hourly"), daily: t("Daily"), weekly: t("Weekly"), monthly: t("Monthly"), yearly: t("Yearly"), within: t("Within") };
+    // A snapshot belongs to the finest rule that keeps it: recent ones to Keep last, old ones to Monthly or Yearly.
+    const ORDER = ["last", "within", "hourly", "daily", "weekly", "monthly", "yearly"];
+    const rows = [];
+    for (const p of points) {
+      const key = ORDER.find((k) => p.reasons.includes(k)) ?? p.reasons[0];
+      const last = rows.at(-1);
+      if (last?.key === key) Object.assign(last, { to: p.age, n: last.n + 1 });
+      else rows.push({ key, reasons: [key], from: p.age, to: p.age, n: 1 });
+    }
+    const span = (r) => (r.from < 1 ? t("{date} – now", { date: ago(r.to) }) : ago(r.to) === ago(r.from) ? ago(r.from) : `${ago(r.to)} – ${ago(r.from)}`);
+    return h`<div class="table-wrap" style="margin-top:12px"><table class="t"><thead><tr><th>${t("Period")}</th><th>${t("Kept by")}</th><th class="right">${t("Snapshots")}</th></tr></thead>
+      <tbody>${rows.map((r) => h`<tr><td class="mono small nowrap">${span(r)}</td><td>${r.reasons.map((k) => names[k] ?? k).join(", ")}</td><td class="num">${num(r.n)}</td></tr>`)}</tbody></table></div>`;
   }
 
   function stepReview() {
     const ret = Object.entries(st.retention).filter(([, v]) => v).map(([k, v]) => (RET_SHORT[k] ? RET_SHORT[k](v) : `${v} ${k}`)).join(", ");
-    const card = (title, step, rows) => h`<div class="card pad"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">${title}</h3><button type="button" class="btn ghost sm" data-go="${step}">${icon("settings")}${t("Edit")}</button></div>
+    const card = (title, step, rows) => h`<div class="card pad"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">${title}</h3><button type="button" class="btn ghost sm" data-go="${step}">${icon("pencil")}${t("Edit")}</button></div>
       <dl class="kv" style="margin-top:12px;grid-template-columns:140px 1fr">${rows.map(([k, v]) => h`<dt>${k}</dt><dd style="text-align:left">${v}</dd>`)}</dl></div>`;
     if (isInbox())
       return h`<div class="grid" style="grid-template-columns:1fr 1fr">
@@ -1213,13 +1316,38 @@ export async function page(el, params, { session, navigate }) {
         ${card(t("Keep"), 3, [[t("Rules"), ret || t("Keep everything")]])}
       </div>`;
     }
+    const p = st.preview?.ok && st.previewFor === sourcePath() ? st.preview : null;
+    const top = p ? p.dirs.filter((d) => !d.path.includes("/")) : [];
+    const kept = top.filter((d) => !isDirExcluded(d.path));
     return h`<div class="grid" style="grid-template-columns:1fr 1fr">
-      ${card(t("Where"), 0, [[t("Name"), h`<b>${st.name}</b>`], [t("Path"), h`<span class="mono small">${sourcePath()}</span>`], [t("Repository"), st.repo], ...(st.type === "ssh" ? [[t("Forced command"), st.forced ? t("On") : t("Off")]] : [])])}
-      ${card(t("What"), 1, [[t("Excludes"), st.exclude.length ? h`<span class="chips-row">${st.exclude.map((x) => h`<span class="tag">${x}</span>`)}</span>` : t("Nothing excluded")]])}
+      ${card(t("Where"), 0, [[t("Name"), h`<b>${st.name}</b>`], [t("Path"), h`<span class="mono small">${sourcePath()}</span>`], ...(st.type === "ssh" ? [[t("Forced command"), st.forced ? h`<span class="tag">${t("On")}</span> <span class="muted small">${t("This key can only run Arca.")}</span>` : t("Off")]] : [])])}
+      ${card(t("What"), 1, [
+        ...(p ? [[t("Folders"), h`${t("{n} of {total}", { n: kept.length, total: top.length })}${kept.length && kept.length < top.length ? h`: <span class="mono small">${kept.map((d) => d.path).join(", ")}</span>` : ""}`], [t("Size"), h`<span class="mono">~${bytes(p.size - excludedSize())}</span>`]] : []),
+        [t("Excludes"), st.exclude.length ? h`<span class="chips-row">${st.exclude.map((x) => h`<span class="tag">${x}</span>`)}</span>` : t("Nothing excluded")],
+      ])}
       ${hooksCard}
-      ${card(t("When"), 2, [[t("Runs"), cronText(schedule())], ...(schedule() ? [["Cron", h`<span class="mono">${schedule()}</span>`]] : [])])}
+      ${card(t("When"), 2, [[t("Runs"), cronText(schedule())], ...(schedule() ? [["Cron", h`<span class="mono">${schedule()}</span>`], [t("Next run"), h`<span class="mono" id="rv-next">…</span>`]] : [])])}
       ${card(t("Keep"), 3, [[t("Rules"), ret || t("Keep everything")]])}
-    </div>`;
+    </div>
+    ${repoReviewCard()}`;
+  }
+
+  /** Review: the repository the snapshots go to. */
+  function repoReviewCard() {
+    const r = overview.repos.find((x) => x.name === st.repo);
+    if (!r) return "";
+    return h`<div class="card pad" style="margin-top:16px"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">${t("Repository")}</h3><button type="button" class="btn ghost sm" data-go="0">${icon("pencil")}${t("Edit")}</button></div>
+      <div class="rv-repo"><div><div class="muted small">${t("Name")}</div><div class="mono">${r.name}</div></div>
+        <div style="min-width:0"><div class="muted small">${t("Address")}</div><div class="mono small" style="overflow-wrap:anywhere">${r.url}</div></div>
+        <div><div class="muted small">${t("Stored")}</div><div class="mono small">${r.stats ? bytes(r.stats.stored) : "—"}${r.stats?.dedup ? ` · ${t("dedup {x}×", { x: r.stats.dedup })}` : ""}</div></div>
+        <div><div class="muted small">${t("Last check")}</div><div>${r.lastCheck ? h`${badge(r.lastCheck.status)} <span class="mono small">${rel(r.lastCheck.finished)}</span>` : h`<span class="muted small">${t("never")}</span>`}</div></div></div></div>`;
+  }
+
+  async function loadReviewNext() {
+    const box = el.querySelector("#rv-next");
+    if (!box) return;
+    const r = await api(`/api/cron?expr=${encodeURIComponent(schedule())}`).catch(() => null);
+    if (el.contains(box)) box.textContent = r?.valid && r.next[0] ? `${stamp(Date.parse(r.next[0]))} · ${rel(r.next[0])}` : "—";
   }
 
   // ── events ──
@@ -1278,12 +1406,32 @@ export async function page(el, params, { session, navigate }) {
     $("#copy-line")?.addEventListener("click", () => copyText(st.forced ? (st.line && st.lineFor === lineKey() ? st.line.line : `restrict,from="${key.serverAddresses.join(",")}",command="/usr/local/bin/arca-src ${st.rpath}" ${key.publicKey}`) : key.publicKey));
     $("#test")?.addEventListener("click", runTest);
     // What
+    el.querySelectorAll("[data-open-dir]").forEach((b) => (b.onclick = () => {
+      st.openDirs ??= new Set();
+      st.openDirs.has(b.dataset.openDir) ? st.openDirs.delete(b.dataset.openDir) : st.openDirs.add(b.dataset.openDir);
+      draw();
+      el.querySelector(`[data-open-dir="${CSS.escape(b.dataset.openDir)}"]`)?.focus();
+    }));
+    const root = $("#dir-root");
+    if (root) {
+      if (root.dataset.indet) root.indeterminate = true;
+      // On: every folder back in. Off: every top folder out, files in the root stay.
+      root.onchange = () => {
+        const p = st.preview;
+        const dirPats = new Set(p.dirs.map((d) => dirPattern(d.path)));
+        st.exclude = st.exclude.filter((x) => !dirPats.has(x));
+        if (!root.checked) st.exclude.push(...p.dirs.filter((d) => !d.path.includes("/")).map((d) => dirPattern(d.path)));
+        draw();
+        $("#dir-root")?.focus();
+      };
+    }
     el.querySelectorAll("input[data-dir]").forEach((c) => {
       if (c.dataset.indet) c.indeterminate = true;
       c.onchange = () => {
         const pat = dirPattern(c.dataset.dir);
         st.exclude = c.checked ? st.exclude.filter((x) => x !== pat) : [...new Set([...st.exclude, pat])];
         draw();
+        el.querySelector(`input[data-dir="${CSS.escape(c.dataset.dir)}"]`)?.focus();
       };
     });
     el.querySelectorAll("[data-unex]").forEach((b) => (b.onclick = () => ((st.exclude = st.exclude.filter((x) => x !== b.dataset.unex)), draw())));
@@ -1301,22 +1449,36 @@ export async function page(el, params, { session, navigate }) {
       draw();
     }));
     // When
-    el.querySelectorAll("[data-sched]").forEach((b) => (b.onclick = () => {
+    el.querySelectorAll("[data-sched]").forEach((b) => (b.onchange = () => {
       if (b.dataset.sched === "custom") st.cron = schedule() || st.cron;
       st.schedMode = b.dataset.sched;
       draw();
+      el.querySelector(`[data-sched="${st.schedMode}"]`)?.focus();
     }));
     $("#f-time")?.addEventListener("change", (e) => {
       // The field's own check shows the error; a wrong or empty time keeps Next and Save off.
       const m = /^([01]?\d|2[0-3]):?([0-5]\d)$/.exec(e.target.value.trim());
       st.timeBad = !m;
       if (m) st.time = `${m[1].padStart(2, "0")}:${m[2]}`;
+      if (m && $("#f-cron")) $("#f-cron").value = schedule();
       loadNextRuns();
       refreshChrome();
     });
-    $("#f-day")?.addEventListener("change", (e) => ((st.day = e.target.value), loadNextRuns(), refreshChrome()));
+    $("#f-day")?.addEventListener("change", (e) => {
+      st.day = e.target.value;
+      if ($("#f-cron")) $("#f-cron").value = schedule();
+      loadNextRuns();
+      refreshChrome();
+    });
     $("#f-cron")?.addEventListener("input", (e) => {
       st.cron = e.target.value;
+      // Writing the expression is choosing Custom cron; the field keeps its focus.
+      if (st.schedMode !== "custom") {
+        st.schedMode = "custom";
+        el.querySelectorAll(".sched-card").forEach((c) => c.classList.toggle("on", c.querySelector("[data-sched]").dataset.sched === "custom"));
+        el.querySelector('[data-sched="custom"]').checked = true;
+        el.querySelectorAll(".sched-card .sched-time, .sched-card .sched-inline").forEach((x) => x.remove());
+      }
       clearTimeout(cronTimer);
       cronTimer = setTimeout(loadNextRuns, 300);
       refreshChrome();
@@ -1334,6 +1496,7 @@ export async function page(el, params, { session, navigate }) {
     el.querySelectorAll("[data-dec]").forEach((b) => (b.onclick = () => bump(b.dataset.dec, -1)));
     if (st.step === 2) loadNextRuns();
     if (st.step === 3) loadRetention();
+    if (st.step === 4) loadReviewNext();
   }
   let cronTimer;
 
@@ -1392,6 +1555,10 @@ export async function page(el, params, { session, navigate }) {
       if (editing) await api(`/api/sources/${encodeURIComponent(editing)}`, { method: "PUT", body });
       else await api("/api/sources", { method: "POST", body });
       toast(editing ? t("Saved {name}", { name: st.name }) : t("Source {name} created", { name: st.name }), "ok");
+      if (!editing && st.backupAfter !== false) {
+        const r = await api(`/api/sources/${encodeURIComponent(st.name)}/backup`, { method: "POST" }).catch((e) => (toastError(e), null));
+        if (r?.runId) return navigate(`runs/${r.runId}`);
+      }
       navigate(`sources/${encodeURIComponent(st.name)}`);
     } catch (e) {
       toastError(e);

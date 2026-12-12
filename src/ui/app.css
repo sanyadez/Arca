@@ -1289,3 +1289,32 @@ div.rt-list.show-phone:not(.card) { margin-top: 16px; border: 1px solid var(--bo
 .t tr.fold-row td { padding: 4px 16px; background: var(--surface); }
 .t tr.fold-row .btn { color: var(--accent); }
 .t tr.fold-row .muted { margin-left: 6px; }
+/* Source wizard, When: radio cards with their cron, next runs */
+.sched-cards { display: flex; flex-direction: column; gap: 8px; }
+.sched-card { display: flex; align-items: center; gap: 14px; padding: 12px 16px; min-height: 60px; border: 1px solid var(--border); border-radius: var(--radius-md); cursor: pointer; }
+.sched-card:hover { border-color: var(--border-strong); }
+.sched-card.on { border-color: var(--accent); background: var(--accent-soft); }
+.sched-card input[type=radio] { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; flex: none; }
+.sched-card b { display: block; font-weight: 500; }
+.sched-card .grow { flex: 1; min-width: 0; }
+.sched-ctl { flex: none; }
+.sched-card .sched-time { width: 120px; flex: none; }
+.sched-inline { display: flex; gap: 8px; flex: none; }
+.sched-inline select { width: 140px; }
+.next-run { padding: 10px 24px; border-top: 1px solid var(--border); }
+@media (max-width: 767px) {
+  .when-grid { grid-template-columns: minmax(0, 1fr) !important; }
+  .sched-card { flex-wrap: wrap; }
+  .sched-card .grow { flex-basis: calc(100% - 30px); }
+  .sched-ctl { flex-basis: 100%; padding-left: 30px; }
+  .sched-inline { flex-wrap: wrap; }
+}
+/* Source wizard, Review: the repository row and "Back up now after saving" */
+.rv-repo { display: grid; grid-template-columns: 120px minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-top: 12px; }
+.foot-check { display: flex; gap: 10px; align-items: flex-start; }
+.foot-check input { margin-top: 3px; }
+@media (max-width: 767px) { .rv-repo { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+/* Source wizard, What: the folder tree */
+.tree-line { display: inline-flex; align-items: center; gap: 4px; }
+.tree-line .tw { width: 28px; height: 28px; flex: none; display: inline-grid; place-items: center; }
+tr.tree-root td { background: var(--surface-2); }

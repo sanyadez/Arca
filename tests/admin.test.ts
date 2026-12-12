@@ -162,6 +162,11 @@ describe("previews and recovery", () => {
     // 7 daily + weekly beyond them + monthly beyond those, counted once each
     expect(r.kept).toBeGreaterThan(18);
     expect(r.kept).toBeLessThan(24);
+    // the timeline: every kept snapshot with its age and rules, youngest first
+    expect(r.points).toHaveLength(r.kept);
+    expect(r.points[0].age).toBeLessThan(2);
+    expect(r.points[0].reasons).toContain("daily");
+    expect(r.points.at(-1).reasons).toEqual(["monthly"]);
   });
 
   test("recovery state is remembered", async () => {
