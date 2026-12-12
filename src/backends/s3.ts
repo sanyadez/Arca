@@ -8,7 +8,7 @@
  * A PUT in S3 is atomic (the object is either there in full or not at all), and every provider listed above is
  * strongly consistent for read-after-write and list, which is what the lock files (locks/…) rely on.
  */
-import { type Backend, type FileInfo, NotFoundError, checkPath } from "./types";
+import { type Backend, type FileInfo, NotFoundError, TruncatedError, checkPath } from "./types";
 
 export interface S3Location {
   /** Full endpoint URL with the scheme, e.g. https://s3.eu-central-003.backblazeb2.com */
@@ -112,7 +112,7 @@ export class S3Backend implements Backend {
     const f = this.client.file(this.key(path));
     try {
       const buf = await this.retry(`get ${path}`, () => (range ? f.slice(range.offset, range.offset + range.length) : f).arrayBuffer());
-      if (range && buf.byteLength !== range.length) throw new Error(`File is shorter than expected: ${path}`);
+      if (range && buf.byteLength !== range.length) throw new TruncatedError(path);
       return new Uint8Array(buf);
     } catch (e) {
       if (isNotFound(e) || isNotFound((e as { cause?: unknown })?.cause)) throw new NotFoundError(path);

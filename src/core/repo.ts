@@ -120,6 +120,22 @@ class PackWriter {
   }
 }
 
+/** A blob the repository needs but its index does not list: its data is gone (or a backup never finished writing it). */
+export class BlobNotIndexedError extends Error {
+  constructor(readonly blob: string) {
+    super(`Blob ${blob} is not in the index`);
+    this.name = "BlobNotIndexedError";
+  }
+}
+
+/** A blob that decrypts but is not what its id says: damaged data, not a storage hiccup. */
+export class BlobDamagedError extends Error {
+  constructor(readonly blob: string, why: string) {
+    super(`Blob ${blob} is corrupted: ${why}`);
+    this.name = "BlobDamagedError";
+  }
+}
+
 export class Repository {
   readonly chunker: Chunker;
   private index = new Map<string, IndexEntry>();
@@ -310,15 +326,20 @@ export class Repository {
     return encrypt(this.key.enc, framed);
   }
 
-  /** Decrypt one sealed blob and check it against its id; throws if it does not open or does not match. */
+  /** Decrypt one sealed blob and check it against its id; throws if it does not open (DecryptError) or does not match (BlobDamagedError). */
   openBlob(id: string, sealed: Uint8Array): Uint8Array {
     const framed = decrypt(this.key.enc, sealed, `blob ${id.slice(0, 12)}`);
     const body = framed.subarray(1);
     let plain: Uint8Array;
     if (framed[0] === 0) plain = body.slice();
-    else if (framed[0] === 1) plain = new Uint8Array(Bun.zstdDecompressSync(body));
-    else throw new Error(`Unknown blob encoding ${id}`);
-    if (this.blobId(plain) !== id) throw new Error(`Blob ${id} is corrupted: content does not match id`);
+    else if (framed[0] === 1) {
+      try {
+        plain = new Uint8Array(Bun.zstdDecompressSync(body));
+      } catch {
+        throw new BlobDamagedError(id, "it does not decompress");
+      }
+    } else throw new BlobDamagedError(id, `unknown encoding ${framed[0]}`);
+    if (this.blobId(plain) !== id) throw new BlobDamagedError(id, "content does not match id");
     return plain;
   }
 
@@ -356,7 +377,7 @@ export class Repository {
 
   async loadBlob(id: string): Promise<Uint8Array> {
     const e = this.index.get(id);
-    if (!e) throw new Error(`Blob ${id} is not in the index`);
+    if (!e) throw new BlobNotIndexedError(id);
     let sealed: Uint8Array;
     if (this.backend.ranged) {
       sealed = await this.backend.get(packPath(e.pack), { offset: e.off, length: e.len });

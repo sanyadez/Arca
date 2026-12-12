@@ -3,11 +3,17 @@
  * with the snapshot and removed. Damage it finds pauses prune until a clean Read all check.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmod, lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { LocalBackend } from "../src/backends/local";
+import type { Backend } from "../src/backends/types";
 import { packPath, Repository } from "../src/core/repo";
-import { checkScratch, pickSample } from "../src/core/restoretest";
+import { checkScratch, damageOf, pickSample } from "../src/core/restoretest";
+import { DecryptError } from "../src/core/crypto";
+import { BlobDamagedError, BlobNotIndexedError } from "../src/core/repo";
+import { NotFoundError, TruncatedError } from "../src/backends/types";
+import { loadDamage } from "../src/server/integrity";
 import { loadConfig } from "../src/server/config";
 import { ConfigStore } from "../src/server/configstore";
 import { RunsDb } from "../src/server/db";
@@ -55,9 +61,14 @@ describe("the scratch folder", () => {
 });
 
 describe("restore test runs", () => {
-  async function setup() {
+  async function setup(o: { more?: boolean } = {}) {
     const root = await tmp();
     const src = join(root, "src");
+    const more = join(root, "more");
+    if (o.more) {
+      await mkdir(more);
+      for (let i = 0; i < 6; i++) await writeFile(join(more, `m${i}.txt`), `another source, file ${i}\n`.repeat(300 + i));
+    }
     await makeTree(src, 3);
     await writeFile(join(src, "tool"), "#!/bin/sh\necho hi\n".repeat(50));
     await chmod(join(src, "tool"), 0o4755); // setuid
@@ -72,7 +83,7 @@ describe("restore test runs", () => {
       dataDir: join(root, "data"),
       tokens: [{ name: "admin", sha256: hashToken("adm"), scopes: ["admin"] }],
       repos: { main: { url: join(root, "repo"), passwordFile: join(root, "pass"), prune: "", check: "", restoreTest: { dir: scratch } } },
-      sources: { docs: { path: src, repo: "main" }, other: { path: src, repo: "main", restoreTest: "skip" } },
+      sources: { docs: { path: src, repo: "main" }, other: { path: src, repo: "main", restoreTest: "skip" }, ...(o.more ? { more: { path: more, repo: "main" } } : {}) },
     };
     const cfgPath = join(root, "config.json");
     await writeFile(cfgPath, JSON.stringify(raw));
@@ -82,6 +93,37 @@ describe("restore test runs", () => {
       (await (await h(new Request(`http://x${path}`, { method, headers: { authorization: "Bearer adm", "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }))).json()) as any;
     return { root, src, scratch, svc, call };
   }
+
+  /** The repository of the service, read through storage that fails (like a dropped connection) for some paths. */
+  async function failingStorage(svc: Service, root: string, fails: (path: string) => boolean) {
+    const local = new LocalBackend(join(root, "repo"));
+    const be = new Proxy(local, {
+      get(t, k) {
+        if (k === "get")
+          return async (path: string, range?: { offset: number; length: number }) => {
+            if (fails(path)) throw Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+            return t.get(path, range);
+          };
+        const v = (t as any)[k];
+        return typeof v === "function" ? v.bind(t) : v;
+      },
+    }) as Backend;
+    const repo = await Repository.open(be, "pw");
+    (svc as any).repos.set("main", Promise.resolve(repo));
+    return repo;
+  }
+
+  async function packsOf(root: string, type: "data" | "tree") {
+    const repo = await Repository.open(new LocalBackend(join(root, "repo")), "pw");
+    await repo.loadIndex();
+    return new Set([...repo.entries()].filter(([, e]) => e.type === type).map(([, e]) => e.pack));
+  }
+
+  const notDamage = async (svc: Service, call: (m: string, p: string) => Promise<any>, scratch: string) => {
+    expect(loadDamage((svc as any).db, "main")).toBeFalsy();
+    expect((await call("GET", "/api/repos"))[0].prunePaused).toBeFalsy();
+    expect(await readdir(scratch)).toEqual([]);
+  };
 
   test("all files match, nothing is left behind, a skipped source is named", async () => {
     const { svc, call, scratch } = await setup();
@@ -185,6 +227,113 @@ describe("restore test runs", () => {
       expect(await paused()).toContain("until a clean Read all check");
       expect((await call("POST", "/api/repos/main/check?wait=1", { readData: 1 })).status).toBe("ok");
       expect((await call("POST", "/api/repos/main/prune?wait=1")).status).toBe("ok");
+    } finally {
+      await svc.stop();
+    }
+  });
+
+  test("errors are told apart by their type: only missing or damaged data is damage", () => {
+    expect(damageOf(new NotFoundError("data/ab/x"))).toBe("missing");
+    expect(damageOf(new BlobNotIndexedError("ab"))).toBe("missing");
+    expect(damageOf(new DecryptError())).toBe("damaged");
+    expect(damageOf(new BlobDamagedError("ab", "content does not match id"))).toBe("damaged");
+    expect(damageOf(new TruncatedError("data/ab/x"))).toBe("damaged");
+    // a message that merely looks like damage is not
+    expect(damageOf(new Error("Blob ab is not in the index"))).toBeNull();
+    expect(damageOf(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }))).toBeNull();
+    expect(damageOf(Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }))).toBeNull();
+  });
+
+  test("the storage fails while reading data: the test is not finished, nothing is called damaged, prune runs", async () => {
+    const { svc, call, root, scratch } = await setup();
+    try {
+      await call("POST", "/api/sources/docs/backup?wait=1");
+      const data = await packsOf(root, "data");
+      await failingStorage(svc, root, (p) => [...data].some((id) => p === packPath(id)));
+      const r = await call("POST", "/api/repos/main/restore-test?wait=1", { files: 1000 });
+      expect(r.status).toBe("error");
+      expect(r.summary).toMatch(/^Restore test not finished: docs: could not read .+ from the storage: read ECONNRESET$/);
+      const t = r.details.restoreTest;
+      expect(t).toMatchObject({ errors: 0, problems: [], incomplete: { source: "docs" } });
+      expect(t.sources[0]).toMatchObject({ source: "docs", incomplete: true });
+      expect(t.picked).toBe(t.verified + t.mismatched);
+      await notDamage(svc, call, scratch);
+      expect((await call("GET", "/api/repos"))[0].lastRestoreTest).toMatchObject({ status: "error", errors: 0, incomplete: expect.stringContaining("ECONNRESET") });
+    } finally {
+      await svc.stop();
+    }
+  });
+
+  test("the storage fails while reading a folder listing: not finished, not damage", async () => {
+    const { svc, call, root, scratch } = await setup();
+    try {
+      await call("POST", "/api/sources/docs/backup?wait=1");
+      const trees = await packsOf(root, "tree");
+      await failingStorage(svc, root, (p) => [...trees].some((id) => p === packPath(id)));
+      const r = await call("POST", "/api/repos/main/restore-test?wait=1");
+      expect(r.status).toBe("error");
+      expect(r.summary).toMatch(/^Restore test not finished: docs: could not read the folder listing \/ from the storage: read ECONNRESET$/);
+      expect(r.details.restoreTest).toMatchObject({ errors: 0, picked: 0, problems: [] });
+      await notDamage(svc, call, scratch);
+    } finally {
+      await svc.stop();
+    }
+  });
+
+  test.skipIf(process.platform !== "linux")("the temporary folder is full (ENOSPC): not finished, not damage, the folder is cleaned", async () => {
+    const { svc, call, scratch } = await setup();
+    // every write into the scratch folder fails as on a full disk
+    const probe = await open(join(scratch, "..", "probe"), "w");
+    const proto = Object.getPrototypeOf(probe);
+    await probe.close();
+    const write = proto.write;
+    try {
+      await call("POST", "/api/sources/docs/backup?wait=1");
+      proto.write = function (this: any, ...a: any[]) {
+        let at = "";
+        try {
+          at = readlinkSync(`/proc/self/fd/${this.fd}`);
+        } catch {}
+        if (at.startsWith(scratch)) throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+        return write.apply(this, a);
+      };
+      const r = await call("POST", "/api/repos/main/restore-test?wait=1");
+      expect(r.status).toBe("error");
+      expect(r.summary).toMatch(/^Restore test not finished: docs: could not write .+ into the temporary folder: ENOSPC/);
+      expect(r.details.restoreTest.errors).toBe(0);
+      await notDamage(svc, call, scratch);
+    } finally {
+      proto.write = write;
+      await svc.stop();
+    }
+  });
+
+  test("damage found before the storage fails is kept, and pauses prune", async () => {
+    const { svc, call, root, scratch } = await setup({ more: true });
+    try {
+      await call("POST", "/api/sources/docs/backup?wait=1");
+      const docsPacks = await packsOf(root, "data");
+      await call("POST", "/api/sources/more/backup?wait=1");
+      const morePacks = [...(await packsOf(root, "data"))].filter((p) => !docsPacks.has(p));
+      expect(morePacks.length).toBeGreaterThan(0);
+      // the data of docs is damaged on disk; reading the data of more fails like a dropped connection
+      for (const id of docsPacks) {
+        const f = join(root, "repo", packPath(id));
+        const buf = await readFile(f);
+        buf[200]! ^= 0xff;
+        await writeFile(f, buf);
+      }
+      await failingStorage(svc, root, (p) => morePacks.some((id) => p === packPath(id)));
+      const r = await call("POST", "/api/repos/main/restore-test?wait=1", { files: 1000 });
+      const t = r.details.restoreTest;
+      expect(r.status).toBe("error");
+      expect(t.errors).toBeGreaterThan(0);
+      expect(t.problems.every((p: any) => p.source === "docs")).toBe(true);
+      expect(t.incomplete.source).toBe("more");
+      expect(r.summary).toMatch(/^Restore test not finished: more: could not read .+ECONNRESET · before that, \d+ damaged files? found$/);
+      expect(loadDamage((svc as any).db, "main")).toMatchObject({ by: "restore-test" });
+      expect((await call("POST", "/api/repos/main/prune?wait=1")).summary).toContain("until a clean Read all check");
+      expect(await readdir(scratch)).toEqual([]);
     } finally {
       await svc.stop();
     }

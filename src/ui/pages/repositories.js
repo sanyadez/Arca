@@ -40,7 +40,7 @@ export async function page(el, _params, { session, navigate }) {
         <div class="card-head"><div>${t("Maintenance history")}<div class="muted small" style="font-weight:400">${t("Latest checks, prunes and restore tests")}</div></div><a class="btn ghost" href="#/runs?kind=check">${icon("activity")}${t("View all runs")}</a></div>
         ${history.length ? h`<div class="table-wrap"><table class="t"><thead><tr><th>${t("Status")}</th><th>${t("Operation")}</th><th>${t("Repository")}</th><th class="hide-phone">${t("Summary")}</th><th>${t("When · trigger")}</th><th class="right">${t("Duration")}</th></tr></thead>
           <tbody>${history.map((r) => h`<tr class="click" data-run="${r.id}"><td>${badge(r.status)}</td><td class="nowrap">${r.kind === "check" ? t("Check") : r.kind === "prune" ? t("Prune") : t("Restore test")}</td><td class="mono">${r.repo}</td>
-            <td class="hide-phone muted">${r.summary ?? ""}</td><td class="mono small nowrap">${when(r.started)} · ${r.trigger === "schedule" ? t("schedule") : r.trigger.split(":")[0]}</td><td class="num">${duration(runDuration(r))}</td></tr>`)}</tbody></table></div>`
+            <td class="hide-phone muted wrap-any">${r.summary ?? ""}</td><td class="mono small nowrap">${when(r.started)} · ${r.trigger === "schedule" ? t("schedule") : r.trigger.split(":")[0]}</td><td class="num">${duration(runDuration(r))}</td></tr>`)}</tbody></table></div>`
           : h`<div class="empty-ok">${icon("info")}${t("No checks or prunes yet.")}</div>`}
       </div>
       <div class="card pad" style="margin-top:24px;display:grid;grid-template-columns:1fr 1fr;gap:32px">

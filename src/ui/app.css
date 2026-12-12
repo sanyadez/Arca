@@ -1097,3 +1097,6 @@ table.t tr.click:focus-visible td { background: var(--surface-2); }
 .rt-problems { table-layout: fixed; }
 .rt-problems td { overflow-wrap: anywhere; vertical-align: top; }
 @media (max-width: 640px) { .rt-problems { table-layout: auto; } }
+.rt-fail .grow { min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.run-main .notice .mono, #banner .notice .mono { overflow-wrap: anywhere; min-width: 0; }
+td.wrap-any { overflow-wrap: anywhere; }

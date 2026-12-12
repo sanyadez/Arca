@@ -9,8 +9,9 @@
 import { createHash, randomInt } from "node:crypto";
 import { lstat, mkdir, open, readdir, rm, stat, statfs, utimes, chmod, lchown } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { NotFoundError } from "../backends/types";
-import type { Repository } from "./repo";
+import { NotFoundError, TruncatedError } from "../backends/types";
+import { DecryptError } from "./crypto";
+import { BlobDamagedError, BlobNotIndexedError, type Repository } from "./repo";
 import { type TreeNode, loadTree } from "./tree";
 
 export const RESTORE_TEST_DEFAULTS = { schedule: "0 7 1 * *", files: 200, maxBytes: 5 * 1024 ** 3 };
@@ -47,6 +48,39 @@ export interface SourceTestResult {
   limit: "files" | "bytes" | null;
 }
 
+/**
+ * What an error proves about the data, by its type: "missing" (the pack is gone or the index does not list the
+ * blob), "damaged" (it does not decrypt, is cut short or is not what its id says), or null: anything else (the network,
+ * the storage refusing access, a full disk here) proves nothing about the data and stops the test instead.
+ */
+export function damageOf(e: unknown): "missing" | "damaged" | null {
+  if (e instanceof NotFoundError || e instanceof BlobNotIndexedError) return "missing";
+  if (e instanceof DecryptError || e instanceof BlobDamagedError || e instanceof TruncatedError) return "damaged";
+  return null;
+}
+
+/**
+ * The test could not go on: the storage or the temporary folder failed. It says nothing about the data. What the
+ * test checked (and the damage it found) before that is in `result` and `problems`.
+ */
+export class RestoreTestIncomplete extends Error {
+  constructor(
+    readonly reason: unknown,
+    readonly where: "read" | "folder" | "write",
+    readonly path: string,
+    readonly result: SourceTestResult,
+    readonly problems: RestoreTestProblem[],
+  ) {
+    const why = (reason as Error)?.message ?? String(reason);
+    super(
+      where === "write" ? `could not write ${path} into the temporary folder: ${why}`
+      : where === "folder" ? `could not read the folder listing ${path} from the storage: ${why}`
+      : `could not read ${path} from the storage: ${why}`,
+    );
+    this.name = "RestoreTestIncomplete";
+  }
+}
+
 /** A small seeded random generator (mulberry32): the same seed picks the same files again. */
 export function rng(seed: number) {
   let a = seed >>> 0;
@@ -61,7 +95,10 @@ export function rng(seed: number) {
 
 export const newSeed = () => randomInt(1, 2 ** 31 - 1);
 
-/** Every file of a snapshot with its path, and the folders that could not be read (their files are not counted). */
+/**
+ * Every file of a snapshot with its path, and the folders whose listing is missing or damaged (their files are not
+ * counted). Any other error while reading a listing is thrown, with the folder's path in `folder`.
+ */
 export async function snapshotFiles(repo: Repository, tree: string, signal?: AbortSignal, unreadable: { path: string; error: unknown; tree: string }[] = []): Promise<{ path: string; node: TreeNode }[]> {
   const out: { path: string; node: TreeNode }[] = [];
   const walk = async (id: string, prefix: string) => {
@@ -70,9 +107,11 @@ export async function snapshotFiles(repo: Repository, tree: string, signal?: Abo
     try {
       t = await loadTree(repo, id);
     } catch (e: any) {
-      if (e?.name === "AbortError") throw e;
-      unreadable.push({ path: prefix || "/", error: e, tree: id });
-      return;
+      if (damageOf(e)) {
+        unreadable.push({ path: prefix || "/", error: e, tree: id });
+        return;
+      }
+      throw Object.assign(e instanceof Error ? e : new Error(String(e)), { folder: prefix || "/" });
     }
     for (const n of t.nodes) {
       const p = prefix ? `${prefix}/${n.name}` : n.name;
@@ -124,87 +163,108 @@ export async function testSnapshot(
   o: { files: number; maxBytes: number; seed: number; full?: boolean; owners: boolean; signal?: AbortSignal; onFile?: (bytes: number) => void },
 ): Promise<{ result: SourceTestResult; problems: RestoreTestProblem[] }> {
   const t0 = Date.now();
-  const unreadable: { path: string; error: any; tree: string }[] = [];
-  const all = await snapshotFiles(repo, snap.tree, o.signal, unreadable);
-  const { picked, limit } = pickSample(all, o);
   const problems: RestoreTestProblem[] = [];
-  const res: SourceTestResult = { source: snap.source, snapshot: snap.id, time: snap.time, picked: picked.length, total: all.length, restored: 0, verified: 0, mismatched: 0, bytes: 0, ms: 0, limit };
+  const res: SourceTestResult = { source: snap.source, snapshot: snap.id, time: snap.time, picked: 0, total: 0, restored: 0, verified: 0, mismatched: 0, bytes: 0, ms: 0, limit: null };
   const problem = (p: Omit<RestoreTestProblem, "source" | "snapshot">) => problems.push({ source: snap.source, snapshot: snap.id, ...p });
-  // A folder listing that cannot be read: none of its files can be restored.
-  for (const u of unreadable) {
-    const missing = u.error instanceof NotFoundError || /is not in the index/.test(u.error?.message ?? "");
-    const pack = repo.lookup(u.tree)?.pack;
-    problem({ severity: "error", kind: missing ? "pack-missing" : "content", path: u.path.endsWith("/") ? u.path : `${u.path}/`, ...(pack ? { pack } : {}), actual: `folder listing unreadable: ${u.error?.message ?? u.error}` });
-  }
+  // Where the test is, for the message if the storage or the folder fails.
+  let where: "read" | "folder" | "write" = "folder";
+  let path = "/";
+  let abs = "";
+  try {
+    const unreadable: { path: string; error: any; tree: string }[] = [];
+    const all = await snapshotFiles(repo, snap.tree, o.signal, unreadable);
+    const { picked, limit } = pickSample(all, o);
+    Object.assign(res, { picked: picked.length, total: all.length, limit });
+    // A folder listing that is missing or damaged: none of its files can be restored.
+    for (const u of unreadable) {
+      const pack = repo.lookup(u.tree)?.pack;
+      problem({ severity: "error", kind: damageOf(u.error) === "missing" ? "pack-missing" : "content", path: u.path.endsWith("/") ? u.path : `${u.path}/`, ...(pack ? { pack } : {}), actual: `folder listing unreadable: ${u.error?.message ?? u.error}` });
+    }
 
-  for (const [i, f] of picked.entries()) {
-    o.signal?.throwIfAborted();
-    const n = f.node;
-    const abs = join(dir, String(i));
-    let written = 0;
-    let ok = true;
-    let current = "";
-    const fh = await open(abs, "wx", 0o600);
-    try {
-      for (const id of n.content ?? []) {
-        o.signal?.throwIfAborted();
-        current = id;
-        const data = await repo.loadBlob(id);
-        await fh.write(data);
-        written += data.length;
-        o.onFile?.(data.length);
+    for (const [i, f] of picked.entries()) {
+      o.signal?.throwIfAborted();
+      const n = f.node;
+      path = f.path;
+      abs = join(dir, String(i));
+      let written = 0;
+      let damage: unknown = null;
+      let current = "";
+      where = "write";
+      const fh = await open(abs, "wx", 0o600);
+      try {
+        for (const id of n.content ?? []) {
+          o.signal?.throwIfAborted();
+          current = id;
+          where = "read";
+          let data: Uint8Array;
+          try {
+            data = await repo.loadBlob(id);
+          } catch (e) {
+            if (!damageOf(e)) throw e;
+            damage = e;
+            break;
+          }
+          where = "write";
+          await fh.write(data);
+          written += data.length;
+          o.onFile?.(data.length);
+        }
+      } finally {
+        await fh.close();
       }
-    } catch (e: any) {
-      if (e?.name === "AbortError") throw e;
-      ok = false;
-      const missing = e instanceof NotFoundError || /is not in the index/.test(e?.message ?? "");
-      const pack = repo.lookup(current)?.pack;
-      problem({ severity: "error", kind: missing ? "pack-missing" : "content", path: f.path, ...(pack ? { pack } : {}), actual: e?.message ?? String(e) });
-    } finally {
-      await fh.close();
-    }
-    res.bytes += written;
-    if (!ok) {
-      res.mismatched++;
+      res.bytes += written;
+      if (damage) {
+        const pack = repo.lookup(current)?.pack;
+        problem({ severity: "error", kind: damageOf(damage) === "missing" ? "pack-missing" : "content", path: f.path, ...(pack ? { pack } : {}), actual: (damage as Error)?.message ?? String(damage) });
+        res.mismatched++;
+        await rm(abs, { force: true });
+        continue;
+      }
+      res.restored++;
+      if (written !== (n.size ?? 0)) {
+        problem({ severity: "error", kind: "size", path: f.path, expected: String(n.size ?? 0), actual: String(written) });
+        res.mismatched++;
+        await rm(abs, { force: true });
+        continue;
+      }
+      // Content: chunking the restored file again must give exactly the snapshot's chunk ids (keyed SHA-256).
+      const ids: string[] = [];
+      const rf = await open(abs, "r");
+      try {
+        for await (const chunk of repo.chunker.chunksOfFile(rf)) ids.push(repo.blobId(chunk));
+      } finally {
+        await rf.close();
+      }
+      const want = n.content ?? [];
+      if (ids.length !== want.length || ids.some((x, k) => x !== want[k])) {
+        problem({ severity: "error", kind: "content", path: f.path, expected: sha(want), actual: sha(ids) });
+        res.mismatched++;
+        await rm(abs, { force: true });
+        continue;
+      }
+      // Metadata as restore sets it: owners first (chown clears setuid/setgid), then mode, then times.
+      if (o.owners) await lchown(abs, n.uid, n.gid).catch(() => {});
+      await chmod(abs, n.mode).catch(() => {});
+      await utimes(abs, n.mtime / 1000, n.mtime / 1000).catch(() => {});
+      const st = await stat(abs);
+      const meta: string[] = [];
+      if ((st.mode & 0o7777) !== n.mode) meta.push(`mode ${oct(n.mode)} → ${oct(st.mode & 0o7777)}`);
+      if (Math.abs(st.mtimeMs - n.mtime) >= 1) meta.push(`mtime ${new Date(n.mtime).toISOString()} → ${new Date(st.mtimeMs).toISOString()}`);
+      if (o.owners && (st.uid !== n.uid || st.gid !== n.gid)) meta.push(`owner ${n.uid}:${n.gid} → ${st.uid}:${st.gid}`);
+      if (meta.length) {
+        problem({ severity: "warning", kind: "mode", path: f.path, expected: meta.map((m) => m.split(" → ")[0]).join(", "), actual: meta.map((m) => `${m.split(" ")[0]} ${m.split(" → ")[1]}`).join(", ") });
+        res.mismatched++;
+      } else res.verified++;
       await rm(abs, { force: true });
-      continue;
+      abs = "";
     }
-    res.restored++;
-    if (written !== (n.size ?? 0)) {
-      problem({ severity: "error", kind: "size", path: f.path, expected: String(n.size ?? 0), actual: String(written) });
-      res.mismatched++;
-      await rm(abs, { force: true });
-      continue;
-    }
-    // Content: chunking the restored file again must give exactly the snapshot's chunk ids (keyed SHA-256).
-    const ids: string[] = [];
-    const rf = await open(abs, "r");
-    try {
-      for await (const chunk of repo.chunker.chunksOfFile(rf)) ids.push(repo.blobId(chunk));
-    } finally {
-      await rf.close();
-    }
-    const want = n.content ?? [];
-    if (ids.length !== want.length || ids.some((x, k) => x !== want[k])) {
-      problem({ severity: "error", kind: "content", path: f.path, expected: sha(want), actual: sha(ids) });
-      res.mismatched++;
-      await rm(abs, { force: true });
-      continue;
-    }
-    // Metadata as restore sets it: owners first (chown clears setuid/setgid), then mode, then times.
-    if (o.owners) await lchown(abs, n.uid, n.gid).catch(() => {});
-    await chmod(abs, n.mode).catch(() => {});
-    await utimes(abs, n.mtime / 1000, n.mtime / 1000).catch(() => {});
-    const st = await stat(abs);
-    const meta: string[] = [];
-    if ((st.mode & 0o7777) !== n.mode) meta.push(`mode ${oct(n.mode)} → ${oct(st.mode & 0o7777)}`);
-    if (Math.abs(st.mtimeMs - n.mtime) >= 1) meta.push(`mtime ${new Date(n.mtime).toISOString()} → ${new Date(st.mtimeMs).toISOString()}`);
-    if (o.owners && (st.uid !== n.uid || st.gid !== n.gid)) meta.push(`owner ${n.uid}:${n.gid} → ${st.uid}:${st.gid}`);
-    if (meta.length) {
-      problem({ severity: "warning", kind: "mode", path: f.path, expected: meta.map((m) => m.split(" → ")[0]).join(", "), actual: meta.map((m) => `${m.split(" ")[0]} ${m.split(" → ")[1]}`).join(", ") });
-      res.mismatched++;
-    } else res.verified++;
-    await rm(abs, { force: true });
+  } catch (e: any) {
+    if (abs) await rm(abs, { force: true }).catch(() => {});
+    if (e?.name === "AbortError") throw e;
+    // Only the files checked so far count: Picked = Verified + Did not match still holds.
+    res.picked = res.verified + res.mismatched;
+    res.ms = Date.now() - t0;
+    throw new RestoreTestIncomplete(e, e?.folder ? "folder" : where, e?.folder ?? path, res, problems);
   }
   res.ms = Date.now() - t0;
   return { result: res, problems };

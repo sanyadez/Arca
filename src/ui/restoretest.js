@@ -40,7 +40,10 @@ export function restoreTestRow(r, { isAdmin }) {
 export function restoreTestFailed(r) {
   const last = r.lastRestoreTest;
   if (last?.status !== "error") return "";
-  const text = last.noSpace ? t("The last restore test did not start: not enough space") : last.mismatched ? t("{n} of {total} files did not match their snapshot", { n: last.mismatched, total: last.picked }) : last.summary;
+  const text = last.noSpace ? t("The last restore test did not start: not enough space")
+    : last.incomplete && !last.errors ? t("The last restore test did not finish: {why}", { why: last.incomplete })
+    : last.incomplete ? tn("{n} damaged file found before the restore test stopped", "{n} damaged files found before the restore test stopped", last.errors)
+    : last.mismatched ? t("{n} of {total} files did not match their snapshot", { n: last.mismatched, total: last.picked }) : last.summary;
   return h`<a class="rt-fail" href="#/runs/${last.id}">${icon("circle-x")}<span class="grow">${text}</span><span class="nowrap">${t("View run")} ${icon("chevron-right")}</span></a>`;
 }
 
@@ -103,6 +106,11 @@ export async function restoreTestSettings(repo, sources, { isAdmin = true } = {}
     const whole = e.sources.reduce((a, x) => a + x.size, 0);
     return e.free === null || e.free >= whole;
   };
+  // Before the estimate comes, or when it fails, the note says it without a number (never "…").
+  const dlText = () =>
+    st.est && !st.est.failed
+      ? t("Each test downloads up to {size} from the storage. Providers may charge for downloads: check your plan.", { size: bytes(st.est.need) })
+      : t("Each test downloads the sampled files from the storage, up to the size limit per source. Providers may charge for downloads: check your plan.");
   const spaceLine = () => {
     const e = st.est;
     if (!e) return h`<span class="muted small">${t("Checking the folder…")}</span>`;
@@ -137,7 +145,7 @@ export async function restoreTestSettings(repo, sources, { isAdmin = true } = {}
     <div class="field"><label for="rt-dir">${t("Temporary folder")}</label><input class="input big mono" id="rt-dir" value="${st.dir}" placeholder="${st.est?.dir ?? ""}" spellcheck="false" />
       <div id="rt-space" style="margin-top:6px">${spaceLine()}</div>
       <div class="muted small">${t("Arca makes a folder of its own inside it for each test (mode 700) and removes it afterwards, also when the test fails. The folder must be empty and outside sources and repositories.")}</div></div>
-    ${s3 ? h`<div class="notice warn">${icon("cloud")}<div id="rt-dl">${t("Each test downloads up to {size} from the storage. Providers may charge for downloads: check your plan.", { size: st.est ? bytes(st.est.need) : "…" })}</div></div>` : ""}
+    ${s3 ? h`<div class="notice warn">${icon("cloud")}<div id="rt-dl">${dlText()}</div></div>` : ""}
     <div class="notice info">${icon("info")}<div>${t("Files are compared with what the snapshot recorded: content (chunk hashes), size, permissions and modified time. Not with the live folder: it has changed since. A database dump is checked as a file, it is not loaded into a database.")}</div></div>
   </div>`;
 
@@ -163,16 +171,19 @@ export async function restoreTestSettings(repo, sources, { isAdmin = true } = {}
           const sp = m?.querySelector("#rt-space");
           if (sp) sp.innerHTML = spaceLine().s;
           const dl = m?.querySelector("#rt-dl");
-          if (dl) dl.textContent = t("Each test downloads up to {size} from the storage. Providers may charge for downloads: check your plan.", { size: bytes(e.need) });
+          if (dl) dl.textContent = dlText();
           const fn = m?.querySelector("#rt-full-note");
           if (fn) fn.innerHTML = fullNote().s;
           const full = m?.querySelector('input[value="full"]');
           if (full) (full.disabled = !fullFits()), full.closest(".rt-opt").classList.toggle("off", !fullFits());
         } else redraw();
       } catch (e) {
-        if (seq === estSeq) st.est = { dirProblem: e.message, sources: [], need: 0, free: null, enough: false };
+        if (seq !== estSeq) return;
+        st.est = { dirProblem: e.message, sources: [], need: 0, free: null, enough: false, failed: true };
         const sp = m?.querySelector("#rt-space");
         if (sp) sp.innerHTML = spaceLine().s;
+        const dl = m?.querySelector("#rt-dl");
+        if (dl) dl.textContent = dlText();
       }
     }, 250);
   };
@@ -257,6 +268,7 @@ export function sourceRestoreTestCard(d, { session }) {
     state = h`<div class="rt-state">${badge(last.status)}<b>${ok ? tn("{n} file matches", "{n} files match", last.picked) : t("{n} of {total} files did not match", { n: last.mismatched, total: last.picked })}</b></div>
       <dl class="kv rt-kv"><dt>${t("When")}</dt><dd>${when(last.time)}</dd><dt>${t("Snapshot")}</dt><dd>${snap}</dd>
         <dt>${t("Sample")}</dt><dd>${t("{n} of {total} files, {size}", { n: last.picked, total: last.total, size: bytes(last.bytes) })}${last.limit === "bytes" ? h` <span class="muted small">${t("(size limit reached)")}</span>` : ""}</dd>
+        ${last.incomplete ? h`<dt>${t("Stopped")}</dt><dd class="small">${last.incomplete}</dd>` : ""}
         ${!ok && last.lastPassed ? h`<dt>${t("Last passed")}</dt><dd><a href="#/runs/${last.lastPassed.run}">${when(last.lastPassed.time)}</a></dd>` : ""}</dl>`;
   }
   const overdue = !rt.skip && repoOn && last && Date.now() - Date.parse(last.time) > 62 * 86400_000;
@@ -287,6 +299,10 @@ export function restoreTestBanner(run) {
     return h`<div class="notice danger" style="margin-bottom:20px">${icon("circle-x")}<div><b>${x.noSpace ? t("Not enough space for the restore test") : t("The restore test did not start")}</b>
       <div>${x.noSpace ? t("It needs {need} in {dir}, {free} is free. Nothing was restored. Free some space, choose another folder or lower the limits in the settings.", { need: bytes(x.need), dir: x.dir, free: bytes(x.free ?? 0) }) : run.summary}</div></div></div>`;
   const of = t("Checked {n} of {total} files of the newest snapshots.", { n: num(x.picked), total: num(x.total) });
+  if (x.incomplete)
+    return h`<div class="notice danger" style="margin-bottom:20px">${icon("circle-x")}<div><b>${x.errors ? tn("The restore test stopped early, after finding {n} damaged file", "The restore test stopped early, after finding {n} damaged files", x.errors) : t("The restore test did not finish")}</b>
+      <div class="mono small" style="margin:4px 0">${x.incomplete.error}</div>
+      <div>${x.errors ? t("The damaged files are real: prune is paused until a clean Read all check. The stop itself is a storage or temporary folder failure, not damage.") : t("This is a failure of the storage or the temporary folder, not damaged data: nothing is marked damaged and prune is not paused. Fix the cause and test again.")} ${of}</div></div></div>`;
   if (x.errors)
     return h`<div class="notice danger" style="margin-bottom:20px">${icon("circle-x")}<div><b>${tn("{n} file did not restore as backed up", "{n} files did not restore as backed up", x.mismatched)}</b>
       <div>${of} ${t("The rest may be damaged too: Check · Read all reads every pack and finds it. Prune is paused until a clean Read all check.")}</div></div></div>`;
@@ -325,10 +341,10 @@ export function restoreTestMain(box, run, { session }) {
       <div><div class="v">${bytes(x.bytesRead)}</div><div class="l">${t("read from storage")}</div></div></div></div>
     ${rows.length ? h`<div class="table-wrap"><table class="t rt-table" style="margin-top:16px"><thead><tr><th>${t("Source")}</th><th>${t("Snapshot")}</th><th class="right">${t("Picked")}</th><th class="right">${t("Restored")}</th><th class="right">${t("Verified")}</th><th class="right">${t("Did not match")}</th><th class="right hide-phone">${t("Size")}</th></tr></thead>
       <tbody>${rows.map((s) => s.snapshot
-        ? h`<tr><td>${s.source}${s.limit === "bytes" ? h`<div class="muted small">${t("size limit reached")}</div>` : ""}</td><td><a class="mono small" href="#/snapshots/${run.repo}/${s.snapshot}">${s.snapshot.slice(0, 8)}</a><div class="muted small">${tn("of {n} file", "of {n} files", s.total)}</div></td>${cell(s.picked)}${cell(s.restored)}${cell(s.verified)}${cell(s.mismatched, true)}<td class="num hide-phone">${bytes(s.bytes)}</td></tr>`
-        : h`<tr class="muted"><td>${s.source}</td><td colspan="6" class="small">${s.skipped ? t("Skipped: this source is left out of restore tests") : t("No snapshot yet")}</td></tr>`)}
+        ? h`<tr><td>${s.source}${s.incomplete ? h`<div class="danger-text small">${t("stopped here")}</div>` : s.limit === "bytes" ? h`<div class="muted small">${t("size limit reached")}</div>` : ""}</td><td><a class="mono small" href="#/snapshots/${run.repo}/${s.snapshot}">${s.snapshot.slice(0, 8)}</a><div class="muted small">${tn("of {n} file", "of {n} files", s.total)}</div></td>${cell(s.picked)}${cell(s.restored)}${cell(s.verified)}${cell(s.mismatched, true)}<td class="num hide-phone">${bytes(s.bytes)}</td></tr>`
+        : h`<tr class="muted"><td>${s.source}</td><td colspan="6" class="small">${s.skipped ? t("Skipped: this source is left out of restore tests") : s.notTested ? t("Not tested: the test stopped before this source") : t("No snapshot yet")}</td></tr>`)}
         ${tested.length > 1 ? h`<tr class="rt-total"><td><b>${t("Total")}</b></td><td></td>${cell(x.picked)}${cell(x.restored)}${cell(x.verified)}${cell(x.mismatched, true)}<td class="num hide-phone">${bytes(tested.reduce((a, s) => a + s.bytes, 0))}</td></tr>` : ""}</tbody></table></div>` : ""}
-    ${status === "error" ? h`<div class="cr-steps"><b class="small">${t("What to do, in this order")}</b>
+    ${x.errors ? h`<div class="cr-steps"><b class="small">${t("What to do, in this order")}</b>
       ${steps.map(([text, id, label, ok], i) => h`<div class="cr-step"><span class="n">${i + 1}</span><div class="grow">${text}</div><span class="act"><button class="btn secondary sm" data-rt-step="${id}" ${ok ? "" : raw("disabled")}>${label}</button></span></div>`)}</div>` : ""}
   </div>`.s;
   box.querySelectorAll("[data-rt-step]").forEach((b) => (b.onclick = async () => {

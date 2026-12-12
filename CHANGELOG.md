@@ -15,6 +15,10 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
   See [docs/restore-test.md](docs/restore-test.md).
 - Damage found by a restore test, or by a check that reads data, pauses prune until a clean Read all check; a clean
   Quick or Read 10% check no longer lifts it.
+- A restore test tells damage from failure by the type of the error: a missing pack, a blob not in the index, data
+  that does not decrypt, is cut short or does not match its id is damage; a storage, network or temporary folder
+  error stops the test as "not finished" without marking anything damaged or pausing prune. Damage found before the
+  stop is kept.
 - `arca-restore` over SFTP says why it could not connect (an unknown host key, a refused key, a network error) instead
   of "Connection closed". New: [docs/disaster-recovery.md](docs/disaster-recovery.md), restoring with only the
   password and the storage access.

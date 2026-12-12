@@ -32,6 +32,14 @@ export class NotFoundError extends Error {
   }
 }
 
+/** The storage has the file, but it ends before the part asked for: the file is cut short (damaged), not unreachable. */
+export class TruncatedError extends Error {
+  constructor(path: string) {
+    super(`File is shorter than expected: ${path}`);
+    this.name = "TruncatedError";
+  }
+}
+
 /** Relative path without `..`, absolute parts or empty segments. */
 export function checkPath(path: string): string {
   const parts = path.split("/");

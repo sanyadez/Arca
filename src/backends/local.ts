@@ -2,7 +2,7 @@
 import { mkdir, open, readdir, rename, rm, stat, statfs } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { type Backend, type FileInfo, NotFoundError, checkPath } from "./types";
+import { type Backend, type FileInfo, NotFoundError, TruncatedError, checkPath } from "./types";
 
 export class LocalBackend implements Backend {
   readonly ranged = true;
@@ -49,7 +49,7 @@ export class LocalBackend implements Backend {
       let got = 0;
       while (got < range.length) {
         const { bytesRead } = await fh.read(buf, got, range.length - got, range.offset + got);
-        if (bytesRead === 0) throw new Error(`File is shorter than expected: ${path}`);
+        if (bytesRead === 0) throw new TruncatedError(path);
         got += bytesRead;
       }
       return buf;

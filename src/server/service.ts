@@ -9,7 +9,7 @@ import { backup } from "../core/backup";
 import { restore } from "../core/restore";
 import { check, forget, prune, repairIndex } from "../core/maintenance";
 import { integrityView, loadCheck, loadDamage, noteDamage, noteForgotten, noteRepaired, prunePause, saveCheck, snapshotMarks } from "./integrity";
-import { RESTORE_TEST_DEFAULTS, checkScratch, freeBytes, makeRunDir, newSeed, removeRunDir, testSnapshot, type RestoreTestProblem, type SourceTestResult } from "../core/restoretest";
+import { RESTORE_TEST_DEFAULTS, RestoreTestIncomplete, checkScratch, freeBytes, makeRunDir, newSeed, removeRunDir, testSnapshot, type RestoreTestProblem, type SourceTestResult } from "../core/restoretest";
 import { withLock } from "../core/lock";
 import { findNode, walkTree, type ListedNode } from "../core/tree";
 import { isEmptyPolicy, applyRetention } from "../core/retention";
@@ -465,26 +465,41 @@ export class Service {
       const sources: SourceTestResult[] = [];
       const problems: RestoreTestProblem[] = [];
       let bytesRead = 0;
+      // The storage or the folder failed: the test stops, what it found until then stays.
+      let incomplete: { source: string; error: string } | null = null;
       try {
         await withLock(repo, false, "restore test", async () => {
           for (const [i, x] of todo.entries()) {
-            const { snapshot } = await repo.findSnapshot(x.snapshot!);
-            ctl.log("restore", `${x.source}: snapshot ${x.snapshot!.slice(0, 8)}`);
-            const r = await testSnapshot(repo, { id: x.snapshot!, source: x.source, time: snapshot.time, tree: snapshot.tree }, dir, {
-              files: est.files,
-              maxBytes: est.maxBytes,
-              seed: seed + i,
-              full: est.mode === "full",
-              owners,
-              signal: ctl.signal,
-              onFile: (b) => {
-                bytesRead += b;
-                ctl.progress({ stage: "read", bytesRead, files: sources.reduce((a, s) => a + s.picked, 0) } as any);
-              },
-            });
-            sources.push(r.result);
-            problems.push(...r.problems);
-            ctl.log("restore", `${x.source}: ${r.result.verified} of ${r.result.picked} files match${r.result.limit === "bytes" ? ` (size limit ${formatBytes(est.maxBytes)} reached)` : ""}`);
+            try {
+              const { snapshot } = await repo.findSnapshot(x.snapshot!).catch((e) => {
+                throw Object.assign(new Error(`could not read snapshot ${x.snapshot!.slice(0, 8)} from the storage: ${e?.message ?? e}`), { cause: e });
+              });
+              ctl.log("restore", `${x.source}: snapshot ${x.snapshot!.slice(0, 8)}`);
+              const r = await testSnapshot(repo, { id: x.snapshot!, source: x.source, time: snapshot.time, tree: snapshot.tree }, dir, {
+                files: est.files,
+                maxBytes: est.maxBytes,
+                seed: seed + i,
+                full: est.mode === "full",
+                owners,
+                signal: ctl.signal,
+                onFile: (b) => {
+                  bytesRead += b;
+                  ctl.progress({ stage: "read", bytesRead, files: sources.reduce((a, s) => a + s.picked, 0) } as any);
+                },
+              });
+              sources.push(r.result);
+              problems.push(...r.problems);
+              ctl.log("restore", `${x.source}: ${r.result.verified} of ${r.result.picked} files match${r.result.limit === "bytes" ? ` (size limit ${formatBytes(est.maxBytes)} reached)` : ""}`);
+            } catch (e: any) {
+              if (ctl.signal.aborted || e?.name === "AbortError") throw e;
+              if (e instanceof RestoreTestIncomplete) {
+                sources.push({ ...e.result, incomplete: true } as SourceTestResult);
+                problems.push(...e.problems);
+              }
+              incomplete = { source: x.source, error: `${x.source}: ${e?.message ?? e}` };
+              ctl.log("restore", `Stopped, not finished: ${incomplete.error}`);
+              break;
+            }
           }
         });
       } finally {
@@ -499,12 +514,14 @@ export class Service {
       const skipped = this.restoreTestSources(repoName, "all").length < Object.values(this.cfg.sources).filter((s) => s.repo === repoName).length;
       const status = errors ? "error" : warnings ? "warning" : "ok";
       const folders = problems.filter((p) => p.path.endsWith("/")).length;
-      const summary =
-        (!todo.length ? "Nothing to test: no snapshots yet" : mismatched ? `${mismatched} of ${picked} files did not match` : `${picked} of ${picked} files match`) +
-        (folders ? ` · ${folders} folder${folders === 1 ? "" : "s"} unreadable` : "");
+      const stopped = incomplete as { source: string; error: string } | null;
+      const summary = stopped
+        ? `Restore test not finished: ${stopped.error}` + (errors ? ` · before that, ${errors} damaged file${errors === 1 ? "" : "s"} found` : "")
+        : (!todo.length ? "Nothing to test: no snapshots yet" : mismatched ? `${mismatched} of ${picked} files did not match` : `${picked} of ${picked} files match`) +
+          (folders ? ` · ${folders} folder${folders === 1 ? "" : "s"} unreadable` : "");
       if (errors) noteDamage(this.db, repoName, { at: new Date().toISOString(), by: "restore-test", runId, text: `restore test #${runId} found ${errors} damaged file${errors === 1 ? "" : "s"}` });
       return {
-        status: status as "ok" | "warning" | "error",
+        status: (stopped ? "error" : status) as "ok" | "warning" | "error",
         summary,
         details: {
           restoreTest: {
@@ -517,10 +534,12 @@ export class Service {
             warnings,
             bytesRead,
             total: sum("total"),
+            ...(stopped ? { incomplete: stopped } : {}),
             skippedSources: skipped,
             sources: [
               ...sources,
               ...est.sources.filter((x) => !x.snapshot).map((x) => ({ source: x.source, snapshot: null, none: true })),
+              ...todo.filter((x) => !sources.some((s) => s.source === x.source)).map((x) => ({ source: x.source, snapshot: null, notTested: true })),
               ...this.restoreTestSkipped(repoName, est.sources.map((x) => x.source)),
             ],
             problems: problems.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "error" ? -1 : 1)).slice(0, 2000),
@@ -562,6 +581,7 @@ export class Service {
       bytes: x?.bytes ?? 0,
       limit: x?.limit ?? null,
       error: !x && last.status === "error" ? last.summary : null,
+      incomplete: x?.incomplete ? ((last.details as any)?.restoreTest?.incomplete?.error ?? null) : null,
       lastPassed: passed ? { run: passed.id, time: passed.finished ?? passed.started } : null,
     };
   }
@@ -838,7 +858,7 @@ export class Service {
     const r = this.db.list({ kind: "restore-test", repo, limit: 1 })[0];
     if (!r) return null;
     const t = (r.details as any)?.restoreTest ?? {};
-    return { id: r.id, status: r.status, started: r.started, finished: r.finished, summary: r.summary, picked: t.picked ?? 0, mismatched: t.mismatched ?? 0, errors: t.errors ?? 0, warnings: t.warnings ?? 0, bytesRead: t.bytesRead ?? 0, noSpace: !!t.noSpace };
+    return { id: r.id, status: r.status, started: r.started, finished: r.finished, summary: r.summary, picked: t.picked ?? 0, mismatched: t.mismatched ?? 0, errors: t.errors ?? 0, warnings: t.warnings ?? 0, bytesRead: t.bytesRead ?? 0, noSpace: !!t.noSpace, incomplete: t.incomplete?.error ?? null };
   }
 
   /** The restore test is on but has not run for more than two of its intervals. */

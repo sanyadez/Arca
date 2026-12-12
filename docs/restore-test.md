@@ -26,10 +26,19 @@ a file; it is not loaded into a database.
 | --- | --- |
 | OK | Every picked file matches. |
 | Warning | The content matches, but some permissions or times differ. Goes to the weekly summary only. |
-| Error | A file's content or size differs, its data is missing from the storage, or the test could not start (no space, a bad folder). |
+| Error | A file's content or size differs, or its data is missing from the storage. Also when the test could not start (no space, a bad folder) or could not finish (see below). |
 
 A sample proves the password works and the storage gives back data that decrypts and matches; it does not prove
 every pack is intact. **Check · Read all** reads everything.
+
+## When the storage or the folder fails
+
+Only what proves damage counts as damage: a pack that is gone, a blob the index does not list, data that does not
+decrypt, is cut short or is not what its id says, and a restored file whose size or content differs. A dropped
+connection, a timeout, the storage refusing access or a full temporary folder prove nothing about the data: the test
+stops there, the run is an Error "Restore test not finished: …" with the cause, the folder is cleaned, and nothing is
+marked damaged; prune is not paused. The `restore-test-failed` notification is sent (the test could not do its job),
+with that text. Damage found before the stop is kept in the run and pauses prune as usual.
 
 ## When it finds damage
 
