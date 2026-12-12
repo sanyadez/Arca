@@ -25,6 +25,8 @@ export class LiveRun {
   progress: unknown;
   log: LogLine[] = [];
   readonly abort = new AbortController();
+  /** Somebody cancelled it; not set when the server stops. */
+  cancelled = false;
   private listeners = new Set<(e: LiveEvent) => void>();
   private progressTimer: ReturnType<typeof setTimeout> | undefined;
 

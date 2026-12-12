@@ -20,6 +20,9 @@ export interface Run {
   details: any;
 }
 
+/** Summary of a run that was told to stop and has not yet. */
+const CANCELLING = "cancelled";
+
 export interface RunFilter {
   source?: string;
   repo?: string;
@@ -69,9 +72,29 @@ export class RunsDb {
     this.db.exec(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)`);
     // Whatever was "running" when the server died is not running anymore. Another process (the CLI reading the
     // same file) must not touch the server's live runs.
-    if (o.owner !== false) this.db.run("UPDATE runs SET status = 'interrupted', finished = ?, summary = 'server restarted' WHERE status IN ('queued', 'running')", [
-      new Date().toISOString(),
-    ]);
+    if (o.owner !== false) {
+      const over = this.db.query("SELECT id FROM runs WHERE status IN ('queued', 'running') AND summary IS NOT ? ORDER BY id").all(CANCELLING) as { id: number }[];
+      this.db.transaction(() => {
+        for (const r of over) this.noteCutOff(r.id);
+        this.db.run("UPDATE runs SET status = 'interrupted', finished = ?, summary = CASE WHEN summary = ? THEN summary ELSE 'server restarted' END WHERE status IN ('queued', 'running')", [
+          new Date().toISOString(),
+          CANCELLING,
+        ]);
+      })();
+    }
+  }
+
+  /** The server stopped or died during this run: if a schedule started it, the scheduler runs it once more after the start. */
+  noteCutOff(id: number) {
+    const ids = this.getValue<number[]>("scheduler:cut-off") ?? [];
+    const r = this.get(id);
+    // A repeated run is not repeated again: the backup itself may be what takes the machine down.
+    if (r && /^schedule(:missed .*)?$/.test(r.trigger) && !ids.includes(id)) this.setValue("scheduler:cut-off", [...ids, id]);
+  }
+
+  /** Somebody cancelled this run: not to be repeated, even if the server dies before the run has stopped. */
+  markCancelling(id: number) {
+    this.db.run("UPDATE runs SET summary = ? WHERE id = ? AND status IN ('queued', 'running')", [CANCELLING, id]);
   }
 
   start(kind: RunKind, repo: string, source: string | null, trigger: string): number {

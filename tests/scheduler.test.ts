@@ -1,6 +1,7 @@
 /** The scheduler with a made-up clock: missed runs, the clock set forward and back, daylight saving time; the heartbeat. */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { readdir, readFile, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { loadConfig, type Config } from "../src/server/config";
 import { ConfigStore } from "../src/server/configstore";
@@ -10,6 +11,7 @@ import { hashToken, makeHandler } from "../src/server/http";
 import { Scheduler, type Job } from "../src/server/scheduler";
 import { Service } from "../src/server/service";
 import { LocalBackend } from "../src/backends/local";
+import { Lock } from "../src/core/lock";
 import { Repository } from "../src/core/repo";
 import { cleanup, FAST_KDF, makeTree, tmp } from "./helpers";
 
@@ -34,6 +36,8 @@ function world(o: { sources?: Record<string, string>; checks?: Record<string, st
     catchUp: true,
     away: new Set<string>(),
     ran: [] as { job: string; trigger: string; at: number }[],
+    /** Numbers (1…) of the runs in `ran` that the last process did not finish. */
+    cut: [] as number[],
     now: 0,
     sched: null as unknown as Scheduler,
     boot(at: string | number) {
@@ -49,6 +53,14 @@ function world(o: { sources?: Record<string, string>; checks?: Record<string, st
         due: (d) => all().filter(([, , e]) => cron(e).matches(d)).map(([kind, name]) => ({ kind, name })),
         schedules: () => new Map(all().filter(([k]) => k !== "prune").map(([k, n, e]) => [`${k}:${n}`, e])),
         ranSince: (j, since) => w.ran.some((r) => r.job === `${j.kind} ${j.name}` && r.at >= Date.parse(since)),
+        cutOff: () =>
+          w.cut.map((id) => {
+            const r = w.ran[id - 1]!;
+            const [kind, name] = r.job.split(" ") as [Job["kind"], string];
+            return { kind, name, id, at: new Date(r.at).toISOString() };
+          }),
+        clearCutOff: () => void (w.cut = []),
+        ranAfter: (j, id) => w.ran.slice(id).some((r) => r.job === `${j.kind} ${j.name}`),
         ready: (j) => !w.away.has(j.name),
         run: (j, trigger) => void w.ran.push({ job: `${j.kind} ${j.name}`, trigger, at: w.now }),
       });
@@ -110,6 +122,42 @@ describe("missed runs", () => {
     w.boot("2026-12-11T03:30:20+01:00");
     w.live(5 * MIN);
     expect(w.log().slice(1)).toEqual([`backup docs ${missed("2026-12-11T02:30:00.000Z")}`]);
+  });
+
+  test("cut off by a power loss: once more after the pause; not if it ran since, is no longer scheduled, or catching up is off", () => {
+    const cutOff = () => {
+      const w = world({ checks: { main: "30 3 * * *" } });
+      w.boot("2026-12-10T03:20:20+01:00");
+      w.live(10 * MIN);
+      expect(w.log()).toEqual(["backup docs schedule", "check main schedule"]);
+      w.cut = [1, 2];
+      return w;
+    };
+    const w = cutOff();
+    w.boot("2026-12-10T03:31:20+01:00");
+    w.live(MIN);
+    w.boot("2026-12-10T03:33:20+01:00"); // off again during the pause: not forgotten
+    w.live(HOUR);
+    expect(w.log().slice(2)).toEqual(["backup docs schedule:repeat 1", "check main schedule:repeat 2"]);
+
+    const since = cutOff();
+    since.boot("2026-12-10T03:31:20+01:00");
+    since.ran.push({ job: "backup docs", trigger: "api:admin", at: since.now });
+    since.checks = {};
+    since.live(HOUR);
+    expect(since.ran.length).toBe(3);
+
+    const off = cutOff();
+    off.catchUp = false;
+    off.boot("2026-12-10T03:31:20+01:00");
+    off.live(HOUR);
+    expect(off.ran.length).toBe(2);
+
+    // Its next time passed as well: one run for both.
+    const both = cutOff();
+    both.boot("2026-12-11T05:00:20+01:00");
+    both.live(HOUR);
+    expect(both.log().slice(2)).toEqual([`backup docs ${missed("2026-12-11T02:30:00.000Z")}`, `check main ${missed("2026-12-11T02:30:00.000Z")}`]);
   });
 
   test("restarted again during the pause: the missed run is still remembered", () => {
@@ -327,6 +375,59 @@ describe("in the service", () => {
     expect(svc.clients.isHere("laptop")).toBe(true);
     tick(base + day + 3 * MIN);
     expect(svc.db.list({ source: "lap" }).length).toBe(1);
+  });
+
+  test("power cut during a run: repeated once after the start, past the lock it left; cancelled and manual ones are not", async () => {
+    const { dir, svc } = await setup();
+    const docs = svc.db.start("backup", "main", "docs", "schedule");
+    svc.db.markRunning(docs);
+    const manual = svc.db.start("check", "main", null, "api:admin");
+    const again = svc.db.start("backup", "main", "lap", "schedule:repeat 1");
+    const stopped = svc.db.start("backup", "main", "lap", "schedule");
+    svc.db.markCancelling(stopped);
+    // What a prune of the server left: an exclusive lock with its id, the pid now belongs to another process.
+    (svc as any).startScheduler();
+    clearTimeout((svc as any).timer);
+    const repo = await Repository.open(new LocalBackend(join(dir, "repo")), "x");
+    const left = { time: new Date().toISOString(), exclusive: true, host: hostname(), pid: 1, what: "prune" };
+    await repo.putSealedAt("locks/00112233445566778899aabbccddeeff", { ...left, owner: "another server" });
+    await expect(Lock.acquire(repo, false, "x")).rejects.toThrow("busy");
+    await repo.backend.delete("locks/00112233445566778899aabbccddeeff");
+    await repo.putSealedAt("locks/00112233445566778899aabbccddeeff", { ...left, owner: svc.db.getValue("lock-owner") });
+
+    const boot = async () => {
+      const path = join(dir, "config.json");
+      const next = new Service(await loadConfig(path), () => {}, new RunsDb(join(dir, "runs.sqlite")), new ConfigStore(path));
+      opened.push({ svc: next });
+      next.scheduler.start(new Date());
+      (next as any).scheduler.settleUntil = 0;
+      (next as any).scheduler.runMissed(new Date());
+      await Promise.all((next as any).jobs);
+      return next;
+    };
+    const next = await boot();
+    for (const id of [docs, manual, again, stopped]) expect(next.db.get(id)!.status).toBe("interrupted");
+    expect(next.db.list({ limit: 1 })[0]).toMatchObject({ source: "docs", trigger: `schedule:repeat ${docs}`, status: "ok" });
+    expect(next.db.count()).toBe(5);
+    expect(await repo.backend.list("locks")).toEqual([]);
+    await repo.close();
+
+    // Cut off while it is repeated: not a third time.
+    next.db.start("backup", "main", "docs", `schedule:repeat ${docs}`);
+    expect((await boot()).db.count()).toBe(6);
+  });
+
+  test("the server is stopped during a scheduled run: noted for the next start; one somebody cancelled is not", async () => {
+    const { dir, svc } = await setup();
+    const a = svc.runBackup("docs", "schedule");
+    const b = svc.runCheck("main", "schedule");
+    svc.cancel(b.runId);
+    await svc.stop();
+    opened.splice(opened.findIndex((x) => x.svc === svc), 1);
+    const db = new RunsDb(join(dir, "runs.sqlite"));
+    expect([db.get(a.runId)!.status, db.get(a.runId)!.summary]).toEqual(["interrupted", "server stopped"]);
+    expect(db.getValue<number[]>("scheduler:cut-off")).toEqual([a.runId]);
+    db.close();
   });
 
   test("settings: catching up is on by default; only Off is written", async () => {

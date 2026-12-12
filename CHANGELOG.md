@@ -22,6 +22,9 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 - Backups and checks missed while the server was off or asleep (or its clock jumped forward) run once each when it is
   back, marked "caught up, was due at 03:30". A source on a client that is not back yet waits for it. On by default;
   Settings → Server → Missed runs.
+- A scheduled backup, check or copy that was cut off when the server went down (a power cut, a shutdown) runs once more
+  after the start, marked "run again, #123 was cut off"; a second cut is not repeated. The lock such a run left in the
+  repository no longer holds up the next ones.
 - Heartbeat (Settings): Arca calls an address, such as Healthchecks.io or an Uptime Kuma push monitor, every few
   minutes while its scheduler works, so that someone else tells you when the server is dead. Optionally only while no
   source is failing. See [docs/notifications.md](docs/notifications.md#when-the-server-itself-is-down).

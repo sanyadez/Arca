@@ -1,6 +1,6 @@
 /**
  * The scheduler's clock: which runs are due in this minute, and which were missed while the server was off, asleep
- * or its clock jumped forward. Every minute of the wall clock is handled once, also when the clock is set back.
+ * or its clock jumped forward. A scheduled run the server did not live to finish is started once more. Every minute of the wall clock is handled once, also when the clock is set back.
  * The time comes in as an argument, so tests need no real waiting.
  */
 import type { Cron } from "./cron";
@@ -22,6 +22,11 @@ interface Host {
   schedules(): Map<string, string>;
   /** Is it running now, or has a run started since (ISO time)? */
   ranSince(job: Job, since: string): boolean;
+  /** Scheduled runs that were queued or running when the server stopped or died, not looked at yet. */
+  cutOff(): (Job & { id: number; at: string })[];
+  clearCutOff(): void;
+  /** Is it running now, or has a run started after the one with this id? */
+  ranAfter(job: Job, id: number): boolean;
   /** Can it start now? False for a source on a client that has not called in yet. */
   ready(job: Job): boolean;
   run(job: Job, trigger: string): void;
@@ -42,10 +47,14 @@ const PENDING = "scheduler:missed";
 interface Missed {
   at: string;
   schedule: string;
+  /** The run that was cut off: this one is started in its place. */
+  cut?: number;
 }
 
 /** Trigger of a caught-up run; the filter "schedule" finds it too. */
 export const missedTrigger = (at: string) => `schedule:missed ${at}`;
+/** Trigger of a run started again after the server went down during it. Never repeated itself. */
+export const repeatTrigger = (id: number) => `schedule:repeat ${id}`;
 
 export class Scheduler {
   private settleUntil = 0;
@@ -57,6 +66,8 @@ export class Scheduler {
   start(now: Date) {
     const minute = floor(now);
     const last = this.lastTick;
+    this.takeCutOff();
+    // After the cut-off ones: if its next time passed as well, one run makes up for both.
     if (last !== null && minute > last) this.miss(last + MINUTE, minute, now);
     // Waiting since before the restart: they get the same pause.
     if (Object.keys(this.pending).length) this.settleUntil = now.getTime() + SETTLE_MS;
@@ -98,6 +109,23 @@ export class Scheduler {
     if (JSON.stringify(pending) !== before) this.host.db.setValue(PENDING, pending);
   }
 
+  /** Runs cut off when the server went down wait like the missed ones. */
+  private takeCutOff() {
+    const cut = this.host.cutOff();
+    if (cut.length && this.host.catchUp()) {
+      const schedules = this.host.schedules();
+      const pending = this.pending;
+      for (const { id, at, ...job } of cut) {
+        const key = `${job.kind}:${job.name}`;
+        const schedule = schedules.get(key);
+        if (schedule) pending[key] = { at, schedule, cut: id };
+      }
+      this.host.db.setValue(PENDING, pending);
+      this.host.log(`cut off when the server stopped: ${cut.map((c) => `${c.kind} ${c.name} (#${c.id})`).join(", ")}`);
+    }
+    this.host.clearCutOff();
+  }
+
   /** Remember what was due in these minutes (both included): each job once, with the last time it missed. */
   private miss(from: number, to: number, now: Date) {
     if (!this.host.catchUp()) return;
@@ -125,13 +153,13 @@ export class Scheduler {
     if (now.getTime() < this.settleUntil) return;
     const schedules = this.host.schedules();
     for (const key of keys.sort((a, b) => Number(!a.startsWith("backup:")) - Number(!b.startsWith("backup:")) || pending[a]!.at.localeCompare(pending[b]!.at))) {
-      const { at, schedule } = pending[key]!;
+      const { at, schedule, cut } = pending[key]!;
       const job = jobOf(key);
-      const stale = !this.host.catchUp() || schedules.get(key) !== schedule || this.host.ranSince(job, at);
+      const stale = !this.host.catchUp() || schedules.get(key) !== schedule || (cut ? this.host.ranAfter(job, cut) : this.host.ranSince(job, at));
       if (!stale && !this.host.ready(job)) continue; // its client is away: when it calls in, or the next scheduled time
       delete pending[key];
       this.host.db.setValue(PENDING, pending); // before the start: a crash must not repeat it for ever
-      if (!stale) this.launch(job, missedTrigger(at));
+      if (!stale) this.launch(job, cut ? repeatTrigger(cut) : missedTrigger(at));
     }
   }
 

@@ -19,10 +19,11 @@ In an S3 bucket the same paths are object keys under the repository prefix (`<pr
 atomic by itself, so there are no temporary names. Locks rely on the storage being strongly consistent for
 read-after-write and list (AWS S3, Backblaze B2, Cloudflare R2, Wasabi, Hetzner and MinIO are): a lock is written,
 then `locks/` is listed again to see whether another process entered at the same moment. A lock is JSON
-`{time, exclusive, host, pid, what, machine}`, rewritten every 5 minutes while its process runs. `machine` (optional,
+`{time, exclusive, host, pid, what, machine, owner}`, rewritten every 5 minutes while its process runs. `machine` (optional,
 16 hex digits) is a hash of the writer's machine id and pid namespace: one hostname can name several machines or
-containers. A reader takes a lock for abandoned only when its `machine` is the reader's own and its `pid` is not
-running, when the reader saw the file unchanged for 30 minutes by its own clock, or when `time` is a day old: a writer
+containers. `owner` (optional, 32 hex digits) is a lasting id of the Arca server that wrote the lock: the same server
+started again after a power cut knows its old locks by it, whatever its pid and namespace are now. A reader takes a lock for abandoned only when its `machine` is the reader's own and its `pid` is not
+running, when `owner` is the reader's own and it does not hold that lock, when the reader saw the file unchanged for 30 minutes by its own clock, or when `time` is a day old: a writer
 whose clock is behind keeps its lock, and a lock without `machine` (written before 0.1.0-beta.6) waits like another
 machine's. The holder checks that its lock file is still there before it writes a snapshot or deletes data, and stops
 if it is gone.

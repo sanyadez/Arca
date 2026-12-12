@@ -241,11 +241,16 @@ export function shortAt(iso, now = new Date()) {
 /** When a caught-up run should have started ("schedule:missed <ISO time>"), or null. */
 const missedAt = (tr) => /^schedule:missed (\S+)$/.exec(tr ?? "")?.[1] ?? null;
 
+/** The run this one repeats, because the server went down during it ("schedule:repeat <id>"), or null. */
+const cutOff = (tr) => /^schedule:repeat (\d+)$/.exec(tr ?? "")?.[1] ?? null;
+
 /** "api:admin-laptop" → "api: admin-laptop"; a caught-up run: "caught up, was due at 03:30" (with the date unless it is the day of the run). */
 export function trigger(tr, started) {
   const at = missedAt(tr);
   const after = /^after:(\d+)$/.exec(tr ?? "");
   if (after) return t("after run #{id}", { id: after[1] });
+  const cut = cutOff(tr);
+  if (cut) return t("run again, #{id} was cut off", { id: cut });
   if (!at) return tr ? tr.replace(/^(api|mcp):/, "$1: ") : "";
   if (started && dayKey(at) === dayKey(started)) return t("caught up, was due at {time}", { time: clock(at) });
   return t("caught up, was due on {date} at {time}", { date: new Date(at).toLocaleDateString(locale, { timeZone: zone, day: "numeric", month: "short" }), time: clock(at) });
@@ -255,7 +260,7 @@ export function trigger(tr, started) {
 export const startedBy = (run) => (isCaughtUp(run) || /^after:/.test(run.trigger ?? "") ? trigger(run.trigger, run.started) : t("started by {trigger}", { trigger: trigger(run.trigger) }));
 /** trigger() reads as "Started 03:40, <that>", not "by <that>". */
 export const ownWords = (run) => isCaughtUp(run) || /^after:/.test(run.trigger ?? "");
-export const isCaughtUp = (run) => !!missedAt(run.trigger);
+export const isCaughtUp = (run) => !!(missedAt(run.trigger) ?? cutOff(run.trigger));
 
 // ── status badges ──
 

@@ -119,9 +119,14 @@ forward, backups, checks and scheduled copies whose time passed meanwhile run on
 minutes later so that the network and the clients are back. Their trigger says when they were due ("caught up, was due
 at 03:30"; `schedule:missed <time>` in the API).
 
+- **Cut off.** A scheduled backup, check or copy that was queued or running when the server went down (a power cut, a
+  shutdown, a restart) starts once more in the same way; its trigger is "run again, #123 was cut off"
+  (`schedule:repeat 123`). If the second one is cut off
+  too, it is left until the next scheduled time: the backup itself may be what takes the machine down. Runs somebody cancelled,
+  and runs started by hand or through the API, are not repeated.
 - Not caught up: prunes and restore tests (they wait for their next time), sources added and schedules changed while
   the server was off, whatever has run since the missed time, and anything before the first start of a version that
-  has this. A run that was cut off by the power loss is shown as Interrupted and is not repeated.
+  has this.
 - A source on a client that has not called in yet waits for it, without a failed run, until its next scheduled time.
 - A clock set back by less than a day runs nothing twice: schedules wait until it passes the last handled minute.
 - Daylight saving time: a time of day that the change skips runs right after it, one that comes twice runs once.

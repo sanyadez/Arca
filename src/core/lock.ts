@@ -53,11 +53,24 @@ const pidAlive = (pid: number) => {
   }
 };
 
+/** Locks this process holds or is taking now. */
+const mine = new Set<string>();
+
+let owner: string | undefined;
+/**
+ * A server's lasting id, written into its locks. Only one process at a time uses a server's database, where the id is
+ * kept: a lock with it that this process does not hold is from before a crash or a power cut. Pids do not tell: after
+ * a reboot they are given out anew, and a container gets another pid namespace.
+ */
+export const setLockOwner = (id: string | undefined) => void (owner = id);
+
 /** Whether a lock's process is gone (see the top of the file). Each call is an observation. */
 export function abandoned(name: string, raw: Uint8Array, l: LockInfo): boolean {
   // A lock without a tag (beta.5 and older) waits like another machine's.
   const here = machineTag();
-  if (here && l.machine === here && l.host === hostname() && l.pid > 0 && l.pid !== process.pid && !pidAlive(l.pid)) return true;
+  if (mine.has(name)) return false;
+  if (owner && l.owner === owner && l.host === hostname()) return true;
+  if (here && l.machine === here && l.host === hostname() && l.pid > 0 && (l.pid === process.pid || !pidAlive(l.pid))) return true;
   const sig = createHash("sha256").update(raw).digest("hex");
   const now = lockClock.now();
   const o = seen.get(name);
@@ -82,6 +95,8 @@ export interface LockInfo {
   what: string;
   /** machineTag() of the writer; optional, older versions write none and ignore it. */
   machine?: string;
+  /** setLockOwner() of the writer; optional, servers only. */
+  owner?: string;
 }
 
 export class Lock {
@@ -99,15 +114,21 @@ export class Lock {
   static async acquire(repo: Repository, exclusive: boolean, what: string): Promise<Lock> {
     const path = `locks/${randomHex(16)}`;
     const m = machineTag();
-    const info: LockInfo = { time: new Date().toISOString(), exclusive, host: hostname(), pid: process.pid, what, ...(m ? { machine: m } : {}) };
+    const info: LockInfo = { time: new Date().toISOString(), exclusive, host: hostname(), pid: process.pid, what, ...(m ? { machine: m } : {}), ...(owner ? { owner } : {}) };
     const conflict = await Lock.findConflict(repo, exclusive, path);
     if (conflict) throw conflict;
-    await repo.putSealedAt(path, info);
-    // Check again after writing: two processes may have entered at once.
-    const again = await Lock.findConflict(repo, exclusive, path);
-    if (again) {
-      await repo.backend.delete(path);
-      throw again;
+    mine.add(path);
+    try {
+      await repo.putSealedAt(path, info);
+      // Check again after writing: two processes may have entered at once.
+      const again = await Lock.findConflict(repo, exclusive, path);
+      if (again) {
+        await repo.backend.delete(path);
+        throw again;
+      }
+    } catch (e) {
+      mine.delete(path);
+      throw e;
     }
     const lock = new Lock(repo, path, info);
     repo.heldLocks.add(lock);
@@ -165,6 +186,7 @@ export class Lock {
     // A refresh still on its way would write the lock back after the delete.
     await this.refreshing;
     await this.repo.backend.delete(this.path).catch(() => {});
+    mine.delete(this.path);
   }
 }
 

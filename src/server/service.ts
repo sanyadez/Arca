@@ -4,7 +4,7 @@
  */
 import { mkdir, readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { KdfParams } from "../core/crypto";
+import { randomHex, type KdfParams } from "../core/crypto";
 import { Repository, type Snapshot } from "../core/repo";
 import { backup } from "../core/backup";
 import { restore } from "../core/restore";
@@ -12,7 +12,7 @@ import { copySnapshots } from "../core/copy";
 import { check, forget, prune, repairIndex } from "../core/maintenance";
 import { integrityView, loadCheck, loadDamage, noteDamage, noteForgotten, noteRepaired, prunePause, saveCheck, snapshotMarks } from "./integrity";
 import { RESTORE_TEST_DEFAULTS, RestoreTestIncomplete, checkScratch, freeBytes, makeRunDir, newSeed, removeRunDir, testSnapshot, type RestoreTestProblem, type SourceTestResult } from "../core/restoretest";
-import { withLock } from "../core/lock";
+import { setLockOwner, withLock } from "../core/lock";
 import { findNode, walkTree, type ListedNode } from "../core/tree";
 import { isEmptyPolicy, applyRetention } from "../core/retention";
 import { Differ, searchSnapshots } from "../core/diff";
@@ -195,10 +195,13 @@ export class Service {
         this.db.finish(runId, res.status ?? "ok", res.summary, { ...res, details: { ...(res.details as object), log: live.log.slice(-300) } });
         this.log(`${res.status === "warning" ? "WARNING" : res.status === "error" ? "ERROR" : "ok"}: ${label}: ${res.summary}`);
       } catch (e: any) {
-        const cancelled = e?.name === "AbortError";
-        const msg = cancelled ? cancelSummary(live) : (e?.message ?? String(e));
+        // The server is stopping (also when that came out as some other error, such as a closed connection).
+        const cutOff = this.stopping && !live.cancelled && live.abort.signal.aborted;
+        const cancelled = e?.name === "AbortError" || cutOff;
+        const msg = cancelled ? (cutOff ? "server stopped" : cancelSummary(live)) : (e?.message ?? String(e));
         live.addLog("run", cancelled ? `Cancelled: ${msg}` : `Failed: ${msg}`);
         this.db.finish(runId, cancelled ? "interrupted" : "error", msg, { details: { ...(e?.details ?? {}), log: live.log.slice(-300) } });
+        if (cutOff) this.db.noteCutOff(runId);
         this.log(`${cancelled ? "cancelled" : "ERROR"}: ${label}: ${msg}`);
       } finally {
         this.active.delete(runId);
@@ -374,8 +377,11 @@ export class Service {
 
   cancel(runId: number): boolean {
     const a = this.active.get(runId);
-    a?.abort.abort();
-    return !!a;
+    if (!a) return false;
+    a.cancelled = true;
+    this.db.markCancelling(runId);
+    a.abort.abort();
+    return true;
   }
 
   runBackup(sourceName: string, trigger: string) {
@@ -1549,6 +1555,15 @@ export class Service {
     due: (d) => this.dueAt(d),
     schedules: () => this.catchUpSchedules(),
     ranSince: (job, since) => this.isActive(job) || this.db.count({ kind: job.kind, since, ...(job.kind === "backup" ? { source: job.name } : { repo: job.name }) }) > 0,
+    cutOff: () =>
+      (this.db.getValue<number[]>("scheduler:cut-off") ?? []).flatMap((id): (Job & { id: number; at: string })[] => {
+        const r = this.db.get(id);
+        const kind = r?.kind;
+        if (!r || (kind !== "backup" && kind !== "check" && kind !== "copy")) return [];
+        return [{ kind, name: kind === "backup" ? r.source! : r.repo, id, at: r.started }];
+      }),
+    clearCutOff: () => this.db.setValue("scheduler:cut-off", []),
+    ranAfter: (job, id) => this.isActive(job) || (this.db.list({ kind: job.kind, ...(job.kind === "backup" ? { source: job.name } : { repo: job.name }), limit: 1 })[0]?.id ?? 0) > id,
     ready: (job) => {
       const path = job.kind === "backup" ? this.cfg.sources[job.name]?.path : undefined;
       return !path || !isClientSource(path) || this.clients.isHere(parseClientUrl(path).client);
@@ -1575,6 +1590,10 @@ export class Service {
   }
 
   startScheduler() {
+    // Locks of this server that the last power cut left behind are told apart from live ones by this id.
+    let owner = this.db.getValue<string>("lock-owner");
+    if (!owner) this.db.setValue("lock-owner", (owner = randomHex(16)));
+    setLockOwner(owner);
     void this.cleanRestoreTestLeftovers();
     try {
       this.scheduler.start(new Date());
