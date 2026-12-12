@@ -91,6 +91,15 @@ export class Excluder {
 }
 
 export async function backup(repo: Repository, o: BackupOptions): Promise<BackupResult> {
+  try {
+    return await run(repo, o);
+  } catch (e) {
+    await repo.abandon();
+    throw e;
+  }
+}
+
+async function run(repo: Repository, o: BackupOptions): Promise<BackupResult> {
   const t0 = performance.now();
   const src = o.from ?? (o.root !== undefined ? new LocalSource(o.root) : undefined);
   if (!src) throw new Error("Nothing to back up was specified");

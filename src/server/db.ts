@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
-export type RunKind = "backup" | "forget" | "prune" | "check" | "restore" | "repair" | "upload" | "download" | "restore-test";
+export type RunKind = "backup" | "forget" | "prune" | "check" | "restore" | "repair" | "upload" | "download" | "restore-test" | "copy";
 export type RunStatus = "queued" | "running" | "ok" | "warning" | "error" | "interrupted";
 
 export interface Run {

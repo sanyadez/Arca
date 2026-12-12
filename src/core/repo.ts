@@ -432,6 +432,21 @@ export class Repository {
   }
 
   /**
+   * A job stopped half way (cancelled, or the storage failed): drop what was not uploaded, and index the packs that
+   * were, so the next job finds them. Without this a long-lived process could not use the repository again.
+   */
+  async abandon() {
+    this.writers = { data: new PackWriter(), tree: new PackWriter() };
+    this.pendingIds.clear();
+    try {
+      await this.assertLocked();
+      await this.checkpoint();
+    } catch {
+      this.unindexed = []; // the packs stay as garbage for prune
+    }
+  }
+
+  /**
    * Many blobs, read pack by pack: neighbours in one request, one pack in memory at a time. The order is the storage's.
    * A blob that is missing or damaged is yielded with its error; a storage that fails throws.
    */

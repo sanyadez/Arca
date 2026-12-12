@@ -6,7 +6,7 @@
 import type { Cron } from "./cron";
 
 export interface Job {
-  kind: "backup" | "prune" | "check" | "restore-test";
+  kind: "backup" | "prune" | "check" | "restore-test" | "copy";
   name: string;
 }
 
@@ -18,7 +18,7 @@ interface Host {
   catchUp(): boolean;
   /** Everything scheduled for this minute. */
   due(d: Date): Job[];
-  /** What may be caught up: "backup:<source>" or "check:<repo>" → its schedule. */
+  /** What may be caught up: "backup:<source>", "check:<repo>" or "copy:<repo>" → its schedule. */
   schedules(): Map<string, string>;
   /** Is it running now, or has a run started since (ISO time)? */
   ranSince(job: Job, since: string): boolean;
@@ -124,7 +124,7 @@ export class Scheduler {
     if (this.settleUntil - now.getTime() > SETTLE_MS) this.settleUntil = now.getTime() + SETTLE_MS; // the clock went back
     if (now.getTime() < this.settleUntil) return;
     const schedules = this.host.schedules();
-    for (const key of keys.sort((a, b) => Number(a.startsWith("check:")) - Number(b.startsWith("check:")) || pending[a]!.at.localeCompare(pending[b]!.at))) {
+    for (const key of keys.sort((a, b) => Number(!a.startsWith("backup:")) - Number(!b.startsWith("backup:")) || pending[a]!.at.localeCompare(pending[b]!.at))) {
       const { at, schedule } = pending[key]!;
       const job = jobOf(key);
       const stale = !this.host.catchUp() || schedules.get(key) !== schedule || this.host.ranSince(job, at);

@@ -234,6 +234,8 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
     "backup",
     async (s, p, r, w, u) => waitParam(u, s.runCheck(p.name!, by(w), (await jsonBody(r)).readData)),
   ],
+  ["POST", "/api/repos/:name/copy", "backup", async (s, p, _r, w, u) => waitParam(u, s.runCopy(p.name!, by(w)))],
+  ["POST", "/api/repos/:name/copy/preview", "admin", async (s, p, r) => admin.copyPreview(s, p.name!, await jsonBody(r))],
   [
     "POST",
     "/api/repos/:name/restore-test",

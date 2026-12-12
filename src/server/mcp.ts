@@ -113,7 +113,7 @@ export const TOOLS: Tool[] = [
     inputSchema: obj({
       source: str("Only this source"),
       repo: str("Only this repository"),
-      kind: { type: "string", enum: ["backup", "upload", "prune", "check", "restore", "download", "restore-test"] },
+      kind: { type: "string", enum: ["backup", "upload", "prune", "check", "restore", "download", "restore-test", "copy"] },
       limit: { type: "integer", description: "How many (default 20)" },
     }),
     run: async (svc, a, who) => ({

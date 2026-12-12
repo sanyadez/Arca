@@ -190,6 +190,7 @@ async function run(from: Repository, to: Repository, o: CopyOptions): Promise<Co
         };
         // A prune that took our locks for abandoned may have deleted what this snapshot uses.
         await to.flush();
+        o.signal?.throwIfAborted();
         await to.assertLocked();
         const id = await to.saveSnapshot(snapshot);
         copyOf.set(originKey(origin), { id, snapshot });
@@ -206,7 +207,7 @@ async function run(from: Repository, to: Repository, o: CopyOptions): Promise<Co
     }
   } finally {
     // Uploaded, but no snapshot needs it yet (cancelled, or a damaged one): remembered for the next run.
-    await to.assertLocked().then(() => to.checkpoint()).catch(() => {});
+    await to.abandon();
   }
   if (o.retention && !isEmptyPolicy(o.retention)) {
     o.signal?.throwIfAborted();

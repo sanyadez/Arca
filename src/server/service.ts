@@ -8,6 +8,7 @@ import type { KdfParams } from "../core/crypto";
 import { Repository, type Snapshot } from "../core/repo";
 import { backup } from "../core/backup";
 import { restore } from "../core/restore";
+import { copySnapshots } from "../core/copy";
 import { check, forget, prune, repairIndex } from "../core/maintenance";
 import { integrityView, loadCheck, loadDamage, noteDamage, noteForgotten, noteRepaired, prunePause, saveCheck, snapshotMarks } from "./integrity";
 import { RESTORE_TEST_DEFAULTS, RestoreTestIncomplete, checkScratch, freeBytes, makeRunDir, newSeed, removeRunDir, testSnapshot, type RestoreTestProblem, type SourceTestResult } from "../core/restoretest";
@@ -23,9 +24,10 @@ import { existsSync } from "node:fs";
 import { VERSION_STRING } from "../version";
 import { commandPlace, hookPlace, isClientSource, isInboxSource, isRemoteSource, openSource, parseClientUrl, runnerFor } from "../sources";
 import { CommandSource, SshRunner, commandText, defaultFileName, runHook, type CommandResult, type HookResult, type Stage } from "../sources/command";
-import { type Config, type RestoreTestConf, type SourceConf, repoBackend, repoPassword } from "./config";
+import { type Config, type CopyConf, type RestoreTestConf, type SourceConf, repoBackend, repoPassword } from "./config";
 import { setSessionDays } from "./auth";
 import { Cron } from "./cron";
+import { type CopyState, copySelection, forgetCopied, noteCopied, plan as planOfCopy, samePlace, tidyCopied } from "./copies";
 import { Heartbeat } from "./heartbeat";
 import { Scheduler, type Job } from "./scheduler";
 import { RunsDb, type Run, type RunKind } from "./db";
@@ -134,7 +136,7 @@ export class Service {
 
   /** Runs (live or queued) on a repository right now. */
   busy(repo: string) {
-    return [...this.active.values()].filter((a) => a.repo === repo).map((a) => a.summary());
+    return [...this.active.values()].filter((a) => a.repo === repo || a.to === repo).map((a) => a.summary());
   }
 
   /** Serialised per repository: two jobs never run against the same storage at once. */
@@ -169,11 +171,13 @@ export class Service {
       snapshot?: string;
       details?: unknown;
     }>,
+    /** A copy: the repository it writes to. It waits in that one's queue; the first one is only read. */
+    to?: string,
   ): { runId: number; done: Promise<Run> } {
     const runId = this.db.start(kind, repo, source, trigger);
-    const live = new LiveRun(runId, kind, repo, source, trigger);
+    const live = new LiveRun(runId, kind, repo, source, trigger, to);
     this.active.set(runId, live);
-    const done = this.serial(repo, async () => {
+    const job = async () => {
       const label = `${kind}${source ? " " + source : ""} → ${repo} (#${runId}, ${trigger})`;
       const ctl: JobControl = {
         signal: live.abort.signal,
@@ -205,10 +209,159 @@ export class Service {
       } catch (e: any) {
         this.log(`notifications: ${e?.message ?? e}`);
       }
-      if (kind !== "restore" && kind !== "restore-test") void this.computeRepoStats(repo).catch((e) => this.log(`stats ${repo}: ${e?.message ?? e}`));
-      return this.db.get(runId)!;
-    });
-    return { runId, done };
+      if (kind !== "restore" && kind !== "restore-test")
+        for (const r of to ? [repo, to] : [repo]) void this.computeRepoStats(r).catch((e) => this.log(`stats ${r}: ${e?.message ?? e}`));
+      const run = this.db.get(runId)!;
+      if ((kind === "backup" || kind === "upload") && run.snapshot) this.copyAfter(repo, run);
+      if (kind === "copy" && run.details?.copied?.length) this.copyAfter(to!, run); // and on to the next one, if that is set up
+      return run;
+    };
+    if (kind !== "prune" && kind !== "repair") return { runId, done: this.track(this.serial(to ?? repo, job)) };
+    // These need the repository for themselves. A copy that reads it may take hours: wait for it outside the queue, so
+    // that backups go on meanwhile.
+    const alone = async (): Promise<Run> => {
+      for (;;) {
+        while (this.readers.get(repo)?.size && !live.abort.signal.aborted) await Promise.race([...this.readers.get(repo)!, aborted(live.abort.signal)]);
+        const r = await this.serial(repo, async () => {
+          if (this.readers.get(repo)?.size && !live.abort.signal.aborted) return null;
+          const p = job();
+          this.alone.set(repo, p);
+          return p.finally(() => this.alone.delete(repo));
+        });
+        if (r) return r;
+      }
+    };
+    return { runId, done: this.track(alone()) };
+  }
+
+  /** Every job not finished yet, also one that waits outside the queues. */
+  private jobs = new Set<Promise<unknown>>();
+  private track<T>(p: Promise<T>): Promise<T> {
+    this.jobs.add(p);
+    void p.catch(() => {}).then(() => this.jobs.delete(p));
+    return p;
+  }
+
+  /** Copies reading a repository now, and a prune or repair that has it for itself. */
+  private readers = new Map<string, Set<Promise<unknown>>>();
+  private alone = new Map<string, Promise<unknown>>();
+
+  /**
+   * Copy the snapshots of a repository to the one its settings name. It runs in the queue of the target. A prune of the
+   * first repository already running is waited for; nothing waits for a job that has not started, so A→B and B→A
+   * cannot wait for each other.
+   */
+  runCopy(repoName: string, trigger: string) {
+    const c = this.cfg.repos[repoName]?.copy;
+    if (!this.cfg.repos[repoName]) throw new HttpError(404, `Unknown repository: ${repoName}`);
+    if (!c) throw new HttpError(409, `${repoName} is not copied anywhere: choose where first`);
+    return this.enqueue("copy", repoName, null, trigger, async (_shared, ctl) => {
+      while (this.alone.has(repoName)) {
+        ctl.log("copy", `Waiting for a prune of ${repoName} to finish`);
+        await Promise.race([this.alone.get(repoName), aborted(ctl.signal)]);
+        ctl.signal.throwIfAborted();
+      }
+      const reading = Promise.withResolvers<void>();
+      const readers = this.readers.get(repoName) ?? new Set();
+      this.readers.set(repoName, readers.add(reading.promise));
+      const opened: Repository[] = [];
+      try {
+        // Objects of its own: other jobs reload the index of the shared ones while this one works.
+        for (const n of [repoName, c.to]) opened.push(await Repository.open(await repoBackend(this.cfg.repos[n]!), await repoPassword(n, this.cfg.repos[n]!)));
+        const [from, to] = opened as [Repository, Repository];
+        const sel = await copySelection(this.db, c, from, to);
+        ctl.log("copy", `From ${repoName} to ${c.to}${c.sources ? `, sources: ${c.sources.join(", ")}` : ""}`);
+        const r = await copySnapshots(from, to, {
+          ...sel,
+          signal: ctl.signal,
+          onProgress: ctl.progress,
+          onLog: ctl.log,
+          onCopied: (key, id) => noteCopied(this.db, from, to, key, id),
+        });
+        await tidyCopied(this.db, from, to);
+        const n = (k: number, w: string) => `${k} ${w}${k === 1 ? "" : "s"}`;
+        const bad = [...r.unreadable].map(([id, reason]) => ({ id, reason }));
+        let summary = `to ${c.to}: ${r.copied.length ? `${n(r.copied.length, "snapshot")}, +${formatBytes(r.newBytes)}` : "nothing new"}`;
+        if (r.removed.length) summary += ` · retention removed ${r.removed.length}`;
+        if (r.failed.length) summary = `${n(r.failed.length, "snapshot")} not copied (${r.failed[0]!.source}: ${r.failed[0]!.error}) · ${summary}`;
+        else if (bad.length) summary = `${n(bad.length, "damaged snapshot")} in ${repoName} (${bad.map((b) => b.id.slice(0, 12)).join(", ")}) · ${summary}`;
+        return {
+          status: r.failed.length ? "error" : bad.length ? "warning" : "ok",
+          summary,
+          details: {
+            to: c.to,
+            copied: r.copied.slice(-200),
+            failed: r.failed.slice(0, 200),
+            removed: r.removed,
+            already: r.already,
+            newBytes: r.newBytes,
+            ...(bad.length ? { unreadableSnapshots: bad } : {}),
+          },
+        };
+      } catch (e: any) {
+        e.details = { ...(e?.details ?? {}), to: c.to };
+        throw e;
+      } finally {
+        for (const r of opened) await r.close().catch(() => {});
+        readers.delete(reading.promise);
+        reading.resolve();
+        // The shared one does not know the new packs yet; this is its queue, so no job uses it now.
+        await this.repos.get(c.to)?.then((r) => r.reloadIndex()).catch(() => {});
+      }
+    }, c.to);
+  }
+
+  /** After a backup, an upload or a copy into the repository: its own copy, unless it goes by a schedule or one is already waiting. */
+  private copyAfter(repoName: string, run: Run) {
+    const c = this.cfg.repos[repoName]?.copy;
+    if (!c || c.schedule || this.stopping) return;
+    if (run.source && c.sources && !c.sources.includes(run.source)) return;
+    if ([...this.active.values()].some((a) => a.kind === "copy" && a.repo === repoName && a.status === "queued")) return;
+    this.runCopy(repoName, `after:${run.id}`);
+  }
+
+  /** How the copy of a repository stands; null when it is not copied. Numbers are those after the last job on either side. */
+  copyView(repoName: string) {
+    const c = this.cfg.repos[repoName]?.copy;
+    if (!c) return null;
+    const st = this.db.getValue<CopyState>(`copy-state:${repoName}`);
+    const last = this.db.list({ kind: "copy", repo: repoName, limit: 1 })[0];
+    const good = this.db.lastGood("copy", { repo: repoName });
+    const running = [...this.active.values()].find((a) => a.kind === "copy" && a.repo === repoName);
+    return {
+      ...c,
+      sources: c.sources ?? null,
+      next: c.schedule ? this.nextAt(c.schedule) : null,
+      state: st?.to === c.to ? st : null,
+      samePlace: samePlace(this.cfg.repos[repoName]!.url, this.cfg.repos[c.to]?.url ?? ""),
+      last: last ? { id: last.id, status: last.status, started: last.started, finished: last.finished, summary: last.summary } : null,
+      lastGood: good?.details?.to === c.to ? good.finished : null,
+      running: running ? running.summary() : null,
+    };
+  }
+
+  async computeCopyState(repoName: string) {
+    const c = this.cfg.repos[repoName]?.copy;
+    if (!c) return this.db.deleteValue(`copy-state:${repoName}`);
+    const [from, to] = [await this.repo(repoName), await this.repo(c.to)];
+    const p = await planOfCopy(this.db, c, from, to);
+    this.db.setValue(`copy-state:${repoName}`, { to: c.to, behind: p.todo.length, copies: p.copies.length, newest: p.newest, at: new Date().toISOString() } satisfies CopyState);
+  }
+
+  /** For the settings form: how much these settings would copy now. */
+  async copyPreview(repoName: string, c: Omit<CopyConf, "to"> & { to: string }) {
+    for (const n of [repoName, c.to]) if (!this.cfg.repos[n]) throw new HttpError(404, `Unknown repository: ${n}`);
+    const [from, to] = [await this.repo(repoName), await this.repo(c.to)];
+    if (from.id === to.id) throw new HttpError(400, `${c.to} is the same repository under another name`);
+    const p = await planOfCopy(this.db, c, from, to);
+    // The newest of each source, whole: what a first copy moves at least, before deduplication.
+    const latest = new Map(p.todo.map((x) => [`${x.snapshot.host}\0${x.snapshot.source}`, x.snapshot.stats?.bytes ?? 0]));
+    return { snapshots: p.todo.length, already: p.already.length, bytes: [...latest.values()].reduce((a, b) => a + b, 0), samePlace: samePlace(this.cfg.repos[repoName]!.url, this.cfg.repos[c.to]!.url) };
+  }
+
+  /** Names of the repositories this server knows, by their id (to say where a copied snapshot came from). */
+  private repoNames() {
+    return new Map(Object.keys(this.cfg.repos).map((n) => [this.db.getValue<string>(`repo-id:${n}`) ?? "", n]));
   }
 
   activeRuns() {
@@ -730,9 +883,11 @@ export class Service {
     } catch (e: any) {
       throw new HttpError(400, e.message);
     }
+    const damaged = full.filter((id) => repo.unreadable.has(id));
     await withLock(repo, false, "forget", async () => {
       for (const id of full) await repo.deleteSnapshot(id);
     });
+    if (damaged.length) for (const [n, r] of Object.entries(this.cfg.repos)) if (r.copy?.to === repoName) await this.repo(n).then((from) => forgetCopied(this.db, from, repo, damaged)).catch(() => {});
     this.log(`forgot ${full.length} snapshot(s) in ${repoName}`);
     noteForgotten(this.db, repoName, full, by);
     void this.computeRepoStats(repoName).catch(() => {});
@@ -745,6 +900,7 @@ export class Service {
   async allSnapshots(f: { repo?: string; source?: string; host?: string; tag?: string; owner?: string } = {}) {
     const names = f.repo ? [f.repo] : Object.keys(this.cfg.repos);
     const out: SnapshotRow[] = [];
+    const byId = this.repoNames();
     for (const name of names) {
       let list: { id: string; snapshot: Snapshot }[];
       try {
@@ -758,7 +914,7 @@ export class Service {
         if (f.host && s.host !== f.host) continue;
         if (f.tag && !s.tags.includes(f.tag)) continue;
         if (f.owner && s.owner !== f.owner) continue;
-        out.push({ repo: name, id, time: s.time, host: s.host, source: s.source, root: s.root, tags: s.tags, parent: s.parent ?? null, stats: s.stats ?? null });
+        out.push({ repo: name, id, time: s.time, host: s.host, source: s.source, root: s.root, tags: s.tags, parent: s.parent ?? null, stats: s.stats ?? null, ...(s.origin ? { origin: { repo: byId.get(s.origin.repo) ?? null, snapshot: s.origin.snapshot } } : {}) });
       }
     }
     return out.sort((a, b) => b.time.localeCompare(a.time));
@@ -772,6 +928,7 @@ export class Service {
       repo: repoName,
       id,
       ...snapshot,
+      ...(snapshot.origin ? { origin: { repo: this.repoNames().get(snapshot.origin.repo) ?? null, snapshot: snapshot.origin.snapshot } } : {}),
       parentInfo: parent ? { id: parent.id, time: parent.snapshot.time, bytes: parent.snapshot.stats?.bytes ?? null } : null,
       restoreRoot: this.cfg.restoreRoot,
       ...(snapshot.root.startsWith("command://") ? { made: this.madeBy(id) } : {}),
@@ -1027,6 +1184,7 @@ export class Service {
         computed: new Date().toISOString(),
       };
       this.db.setValue(`repo-stats:${name}`, stats);
+      for (const [n, r] of Object.entries(this.cfg.repos)) if (r.copy && (n === name || r.copy.to === name)) await this.computeCopyState(n).catch((e) => this.log(`copy state ${n}: ${e?.message ?? e}`));
       return stats;
     } finally {
       this.statsPending.delete(name);
@@ -1199,6 +1357,8 @@ export class Service {
         lastRestoreTest: this.lastRestoreTest(name),
         nextRestoreTest: r.restoreTest?.enabled ? this.nextAt(r.restoreTest.schedule ?? RESTORE_TEST_DEFAULTS.schedule) : null,
         restoreTestOverdue: this.restoreTestOverdue(name),
+        copy: this.copyView(name),
+        copiesFrom: Object.entries(this.cfg.repos).filter(([, x]) => x.copy?.to === name).map(([n]) => n),
       };
     });
     const attention = [
@@ -1212,7 +1372,7 @@ export class Service {
           return { kind: "source" as const, what: "inbox" in s && s.inbox ? "upload" : "backup", name: s.name, status: s.status, summary: s.lastRun?.summary ?? "", at: s.lastRun?.finished ?? null, runId: s.lastRun?.id ?? null };
         }),
       ...repos.flatMap((r) => {
-        const out: { kind: "repo"; what: "check" | "restore-test" | "restore-test-unfinished" | "prune"; name: string; status: string; summary: string; at: string | null; runId: number | null; picked?: number; mismatched?: number; prunePaused?: boolean }[] = [];
+        const out: { kind: "repo"; what: "check" | "restore-test" | "restore-test-unfinished" | "prune" | "copy"; name: string; status: string; summary: string; at: string | null; runId: number | null; picked?: number; mismatched?: number; prunePaused?: boolean }[] = [];
         const checkBad = r.lastCheck?.status === "error";
         if (checkBad) out.push({ kind: "repo", what: "check", name: r.name, status: "error", summary: r.lastCheck!.summary ?? "", at: r.lastCheck!.finished, runId: r.lastCheck!.id });
         // A restore test that found damage, or one that stopped or did not start: the storage needs a look.
@@ -1221,13 +1381,14 @@ export class Service {
           out.push({ kind: "repo", what: "restore-test", name: r.name, status: "error", summary: rt.summary ?? "", at: rt.finished, runId: rt.id, picked: rt.picked, mismatched: rt.mismatched, prunePaused: !!r.prunePause });
         else if (rt?.status === "error") out.push({ kind: "repo", what: "restore-test-unfinished", name: r.name, status: "warning", summary: rt.incomplete ?? rt.summary ?? "", at: rt.finished, runId: rt.id });
         else if (r.prunePause && !checkBad) out.push({ kind: "repo", what: "prune", name: r.name, status: "warning", summary: r.prunePause, at: null, runId: null });
+        if (r.copy?.last?.status === "error") out.push({ kind: "repo", what: "copy", name: r.name, status: "error", summary: r.copy.last.summary ?? "", at: r.copy.last.finished, runId: r.copy.last.id });
         return out;
       }),
     ];
-    const upcoming: { at: string; kind: "backup" | "prune" | "check"; name: string }[] = [];
+    const upcoming: { at: string; kind: "backup" | "prune" | "check" | "copy"; name: string }[] = [];
     for (const s of sources) if (s.next) upcoming.push({ at: s.next, kind: "backup", name: s.name });
     for (const [name, r] of Object.entries(this.cfg.repos)) {
-      for (const [kind, expr] of [["prune", r.prune ?? DEFAULT_PRUNE], ["check", r.check ?? DEFAULT_CHECK]] as const) {
+      for (const [kind, expr] of [["prune", r.prune ?? DEFAULT_PRUNE], ["check", r.check ?? DEFAULT_CHECK], ["copy", r.copy?.schedule]] as const) {
         const at = expr ? this.cron(expr).next()?.toISOString() : null;
         if (at) upcoming.push({ at, kind, name });
       }
@@ -1298,7 +1459,8 @@ export class Service {
     }
     const repos: Problems["repos"] = [];
     for (const name of Object.keys(this.cfg.repos))
-      for (const kind of ["check", "prune"] as const) {
+      for (const kind of ["check", "prune", "copy"] as const) {
+        if (kind === "copy" && !this.cfg.repos[name]!.copy) continue; // turned off: an old failure does not matter
         const last = this.db.list({ kind, repo: name, status: "ok,warning,error", limit: 1 })[0];
         if (last?.status !== "error") continue;
         const good = this.db.list({ kind, repo: name, status: "ok,warning", limit: 1 })[0];
@@ -1360,16 +1522,18 @@ export class Service {
       const c = r.check ?? DEFAULT_CHECK;
       if (p && this.cron(p).matches(d)) due.push({ kind: "prune", name });
       if (c && this.cron(c).matches(d)) due.push({ kind: "check", name });
+      if (r.copy?.schedule && this.cron(r.copy.schedule).matches(d)) due.push({ kind: "copy", name });
       if (r.restoreTest?.enabled && this.cron(r.restoreTest.schedule ?? RESTORE_TEST_DEFAULTS.schedule).matches(d)) due.push({ kind: "restore-test", name });
     }
     return due;
   }
 
-  /** Schedules whose missed runs are caught up: backups and checks. Prunes and restore tests wait for their next time. */
+  /** Schedules whose missed runs are caught up: backups, checks and copies. Prunes and restore tests wait for their next time. */
   private catchUpSchedules(): Map<string, string> {
     const m = new Map<string, string>();
     for (const [name, s] of Object.entries(this.cfg.sources)) if (s.schedule) m.set(`backup:${name}`, s.schedule);
     for (const [name, r] of Object.entries(this.cfg.repos)) if (r.check ?? DEFAULT_CHECK) m.set(`check:${name}`, r.check ?? DEFAULT_CHECK);
+    for (const [name, r] of Object.entries(this.cfg.repos)) if (r.copy?.schedule) m.set(`copy:${name}`, r.copy.schedule);
     return m;
   }
 
@@ -1394,6 +1558,7 @@ export class Service {
       if (this.isActive(job)) return this.log(`skipped: ${job.kind} ${job.name} — previous run still in progress`);
       if (job.kind === "backup") this.runBackup(job.name, trigger);
       else if (job.kind === "prune") this.runPrune(job.name, trigger);
+      else if (job.kind === "copy") this.runCopy(job.name, trigger);
       else if (job.kind === "restore-test") this.runRestoreTest(job.name, trigger);
       else this.runCheck(job.name, trigger);
     },
@@ -1430,11 +1595,14 @@ export class Service {
     arm();
   }
 
+  private stopping = false;
+
   async stop() {
+    this.stopping = true;
     clearTimeout(this.timer);
     await this.heartbeat.stop();
     for (const a of this.active.values()) a.abort.abort();
-    await Promise.allSettled([...this.queues.values()]);
+    await Promise.allSettled([...this.queues.values(), ...this.jobs]);
     await this.clients.close();
     this.inbox.close();
     for (const p of this.repos.values()) await (await p.catch(() => null))?.close();
@@ -1452,6 +1620,8 @@ export interface SnapshotRow {
   tags: string[];
   parent: string | null;
   stats: Snapshot["stats"] | null;
+  /** A copy: the repository it was first made in (null: not one of this server's) and its id there. */
+  origin?: { repo: string | null; snapshot: string };
 }
 
 /** Natural order for file names: "conf-2" before "conf-10". */
@@ -1473,6 +1643,9 @@ async function uploadedFiles(repo: Repository, tree: string, parent?: string) {
   const order = { new: 0, changed: 1, unchanged: 2 };
   return out.sort((a, b) => order[a.state] - order[b.state] || NAME_ORDER.compare(a.path, b.path));
 }
+
+/** Resolves when the signal aborts. */
+const aborted = (s: AbortSignal) => new Promise<void>((r) => (s.aborted ? r() : s.addEventListener("abort", () => r(), { once: true })));
 
 function triggerTag(trigger: string) {
   return trigger.startsWith("schedule") ? "scheduled" : trigger.startsWith("mcp") ? "mcp" : "manual";

@@ -181,6 +181,20 @@ describe("copy", () => {
     for (const r of [a.repo, b.repo]) expect(await r.backend.list("locks")).toEqual([]);
   });
 
+  test("a cancelled or failed backup does not block the next one on the same open repository", async () => {
+    const src = await source();
+    await writeFile(join(src, "zz"), prng(3)(1_000_000));
+    const b = await spyRepo();
+    const ac = new AbortController();
+    const e = await backup(b.repo, { root: src, signal: ac.signal, onProgress: (p) => p.bytesRead > 400_000 && ac.abort() }).catch((e) => e);
+    expect(e.name).toBe("AbortError");
+    b.backend.failPutAfter = 0;
+    await expect(backup(b.repo, { root: src })).rejects.toThrow("storage went away");
+    b.backend.failPutAfter = Infinity;
+    await backup(b.repo, { root: src });
+    expect(await clean(b.repo)).toEqual([[], []]);
+  });
+
   test("damaged data: that snapshot is left out with the file named, the others are copied", async () => {
     const src = await source();
     const a = await newRepo();

@@ -34,6 +34,8 @@ export class LiveRun {
     readonly repo: string,
     readonly source: string | null,
     readonly trigger: string,
+    /** Another repository the run works on (a copy: where to). */
+    readonly to: string | null = null,
   ) {}
 
   subscribe(fn: (e: LiveEvent) => void): () => void {
@@ -81,6 +83,6 @@ export class LiveRun {
   }
 
   summary() {
-    return { id: this.id, kind: this.kind, repo: this.repo, source: this.source, trigger: this.trigger, status: this.status, progress: this.progress };
+    return { id: this.id, kind: this.kind, repo: this.repo, source: this.source, trigger: this.trigger, ...(this.to ? { to: this.to } : {}), status: this.status, progress: this.progress };
   }
 }

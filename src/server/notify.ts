@@ -120,7 +120,7 @@ export interface NotifyHost {
 
 export interface Problems {
   sources: { source: string; repo: string; since: string | null; failures: number; error: string; runId: number }[];
-  repos: { repo: string; kind: "check" | "prune"; since: string | null; error: string; runId: number }[];
+  repos: { repo: string; kind: "check" | "prune" | "copy"; since: string | null; error: string; runId: number }[];
   clients: { client: string; lastSeen: string }[];
   storage: { repo: string; used: number; total: number; percent: number }[];
 }
@@ -188,6 +188,8 @@ export class Notifier {
         ? `Restore from ${run.repo}`
         : run.kind === "restore-test"
           ? `Restore test of ${run.repo}`
+          : run.kind === "copy"
+            ? `Copy of repository ${run.repo}`
           : `${run.kind === "check" ? "Check" : run.kind === "repair" ? "Index repair" : "Prune"} of repository ${run.repo}`;
     if (run.kind === "restore") {
       // A restore is a one-off: no state, no "works again".

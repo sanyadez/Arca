@@ -39,7 +39,7 @@ import {
   REPEAT_MS,
   tokenHint,
 } from "./notify";
-import { CHANNEL_NAME, checkRestoreTest, validateConfig, type HeartbeatConf } from "./config";
+import { CHANNEL_NAME, checkCopy, checkRestoreTest, validateConfig, type CopyConf, type HeartbeatConf } from "./config";
 import { DEFAULT_HEARTBEAT_MINUTES } from "./heartbeat";
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/;
@@ -477,6 +477,8 @@ export async function updateRepo(svc: Service, name: string, b: any) {
     const r = raw.repos[name];
     for (const k of ["prune", "check"] as const) if (typeof b[k] === "string") r[k] = b[k].trim();
     if (b.checkReadData !== undefined) r.checkReadData = Math.min(1, Math.max(0, Number(b.checkReadData)));
+    if (b.copy === null) delete r.copy;
+    else if (b.copy !== undefined) r.copy = copyFromBody(svc, name, b.copy);
     if (b.restoreTest !== undefined) r.restoreTest = restoreTestFromBody(b.restoreTest);
     // The sources of the test: the same "skip" flag each source has.
     if (b.restoreTestSources && typeof b.restoreTestSources === "object")
@@ -492,14 +494,43 @@ export async function updateRepo(svc: Service, name: string, b: any) {
       else throw new HttpError(400, "softLimit must be a positive number of bytes, or null");
     }
   });
+  if (b.copy !== undefined) await svc.computeCopyState(name).catch(() => {});
   if (b.softLimit !== undefined) await svc.computeRepoStats(name).catch(() => {});
   return { name, ...svc.cfg.repos[name] };
+}
+
+/** `new: true`: only snapshots made from now on; kept as it was while the target stays the same. */
+function copyFromBody(svc: Service, name: string, c: any): CopyConf {
+  const old = svc.cfg.repos[name]!.copy;
+  if (!c || typeof c !== "object") throw new HttpError(400, "copy: an object or null");
+  const schedule = typeof c.schedule === "string" ? c.schedule.trim() : "";
+  const retention = c.retention && typeof c.retention === "object" ? Object.fromEntries(Object.entries(c.retention).filter(([, v]) => v !== 0 && v !== null)) : {};
+  const out: CopyConf = {
+    to: String(c.to ?? ""),
+    ...(schedule ? { schedule } : {}),
+    ...(Array.isArray(c.sources) ? { sources: c.sources.map(String) } : {}),
+    ...(c.new ? { since: old?.to === c.to && old?.since ? old.since : new Date().toISOString() } : {}),
+    ...(Object.keys(retention).length ? { retention } : {}),
+  };
+  try {
+    checkCopy(out, name, Object.keys(svc.cfg.repos));
+  } catch (e: any) {
+    throw new HttpError(400, e.message);
+  }
+  return out;
+}
+
+export async function copyPreview(svc: Service, name: string, b: any) {
+  if (!svc.cfg.repos[name]) throw new HttpError(404, `Unknown repository: ${name}`);
+  return svc.copyPreview(name, copyFromBody(svc, name, b));
 }
 
 export async function removeRepo(svc: Service, name: string) {
   if (!svc.cfg.repos[name]) throw new HttpError(404, `Unknown repository: ${name}`);
   const users = Object.entries(svc.cfg.sources).filter(([, s]) => s.repo === name).map(([n]) => n);
   if (users.length) throw new HttpError(409, `Sources still use ${name}: ${users.join(", ")}`);
+  const copied = Object.entries(svc.cfg.repos).filter(([, r]) => r.copy?.to === name).map(([n]) => n);
+  if (copied.length) throw new HttpError(409, `${copied.join(", ")} is copied to ${name}: turn the copy off first`);
   await save(svc, (raw) => {
     delete raw.repos[name];
   });

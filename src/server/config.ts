@@ -34,6 +34,7 @@ export interface RepoConf {
   softLimit?: number;
   /** Restore test: restore a sample of the newest snapshot of each source on a schedule and compare (off by default). */
   restoreTest?: RestoreTestConf;
+  copy?: CopyConf;
 }
 
 export interface RestoreTestConf {
@@ -48,6 +49,20 @@ export interface RestoreTestConf {
   sources?: "all" | string[];
   /** Scratch folder (default <dataDir>/restore-test). */
   dir?: string;
+}
+
+/** Copies of this repository's snapshots in another one (src/core/copy.ts). */
+export interface CopyConf {
+  /** Name of the repository to copy to. */
+  to: string;
+  /** Cron; without it every backup and upload is followed by a copy. */
+  schedule?: string;
+  /** Only these sources; all when absent. */
+  sources?: string[];
+  /** Only snapshots made since then (ISO); all when absent. */
+  since?: string;
+  /** Retention of the copies in the target. Without it they are kept until someone forgets them there. */
+  retention?: RetentionPolicy;
 }
 
 export interface SourceConf {
@@ -220,6 +235,14 @@ export function validateConfig(raw: any, baseDir: string): Config {
       ...(r.webdav ? { webdav: { ...r.webdav, ...(r.webdav.keysFile ? { keysFile: abs(r.webdav.keysFile) } : {}), ...(r.webdav.caFile ? { caFile: abs(r.webdav.caFile) } : {}) } } : {}),
     };
   }
+  for (const [name, r] of Object.entries(cfg.repos)) {
+    if (r.copy === undefined) continue;
+    try {
+      checkCopy(r.copy, name, Object.keys(cfg.repos));
+    } catch (e: any) {
+      err(`repository ${name}: ${e.message}`);
+    }
+  }
   for (const [name, s] of Object.entries<any>(raw.sources ?? {})) {
     if (!NAME.test(name)) err(`invalid source name "${name}"`);
     if (typeof s?.path !== "string") err(`source ${name}: path is required`);
@@ -327,6 +350,20 @@ export async function repoPassword(name: string, r: RepoConf): Promise<string> {
   if (env) return env;
   if (r.passwordFile) return (await readFile(r.passwordFile, "utf8")).replace(/\r?\n$/, "");
   throw new Error(`Repository ${name}: no password set (passwordFile or ARCA_PASSWORD_${name.toUpperCase().replace(/-/g, "_")})`);
+}
+
+/** Throws a readable error if copy settings are not valid. */
+export function checkCopy(c: any, own: string, repos: string[]) {
+  if (typeof c !== "object" || c === null) throw new Error("copy must be an object");
+  if (typeof c.to !== "string" || !repos.includes(c.to)) throw new Error(`copy.to: unknown repository "${c.to}"`);
+  if (c.to === own) throw new Error("copy.to: a repository is not copied to itself");
+  if (c.schedule !== undefined) new Cron(c.schedule);
+  if (c.sources !== undefined && !(Array.isArray(c.sources) && c.sources.length && c.sources.every((x: unknown) => typeof x === "string"))) throw new Error("copy.sources is a list of source names");
+  if (c.since !== undefined && (typeof c.since !== "string" || Number.isNaN(Date.parse(c.since)))) throw new Error("copy.since is a time (ISO)");
+  if (c.retention !== undefined) {
+    const keys = ["last", "hourly", "daily", "weekly", "monthly", "yearly", "withinDays"];
+    if (typeof c.retention !== "object" || c.retention === null || Object.entries(c.retention).some(([k, v]) => !keys.includes(k) || !Number.isInteger(v) || (v as number) < 0)) throw new Error(`copy.retention: whole numbers for ${keys.join(", ")}`);
+  }
 }
 
 /** Throws a readable error if restore test settings are not valid. */
