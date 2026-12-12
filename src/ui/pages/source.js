@@ -11,6 +11,8 @@ export async function page(el, { name }, { session, navigate }) {
   let tableView = false;
   let d = null;
   let inboxStop = null;
+  let tab = "snapshots"; // phone: Snapshots, Runs or Settings
+  let runs = null; // phone Runs tab, loaded when first opened
 
   async function load() {
     try {
@@ -44,25 +46,29 @@ export async function page(el, { name }, { session, navigate }) {
         <div><h1>${d.name} ${badge(d.status)}</h1>
           <div class="sub" style="display:flex;align-items:center;gap:6px"><span class="mono small">${d.path}</span><button class="btn ghost icon sm" id="copy-path" aria-label="${t("Copy path")}">${icon("copy")}</button></div></div>
         <div class="actions">
-          <button class="btn primary" id="backup" ${can(session, "backup") && d.status !== "running" && d.status !== "queued" ? "" : "disabled"}>${icon("play")}${t("Back up now")}</button>
+          <button class="btn primary ph-wide" id="backup" ${can(session, "backup") && d.status !== "running" && d.status !== "queued" ? "" : "disabled"}>${icon("play")}${t("Back up now")}</button>
           <a class="btn secondary" href="#/sources/${encodeURIComponent(d.name)}/edit">${icon("pencil")}${t("Edit")}</a>
           <button class="btn secondary icon" id="more" aria-label="${t("More")}">${icon("ellipsis")}</button>
         </div>
       </div>
+      <div class="show-phone ph-meta muted small">${icon("database")}<span>${d.repo}</span>${icon("clock")}<span>${d.schedule ? h`${cronText(d.schedule)}${d.next ? h` · ${t("next {when}", { when: rel(d.next) })}` : ""}` : t("no schedule")}</span></div>
+      ${lastRunNotice(d.lastRun)}
       ${d.status === "running" && d.runId ? h`<div class="notice info" style="margin-bottom:16px">${icon("loader-circle", "spin")}<div>${ht("A backup is running now. {link}.", { link: h`<a href="#/runs/${d.runId}">${t("Watch it live")}</a>` })}</div></div>` : ""}
+      <div class="show-phone" style="margin-bottom:12px"><div class="seg wide" id="ptabs">${[["snapshots", t("Snapshots")], ["runs", t("Runs")], ["settings", t("Settings")]].map(([k, l]) => h`<button type="button" data-ptab="${k}" class="${tab === k ? "on" : ""}">${l}</button>`)}</div></div>
       <div class="side-grid">
-        <div class="stack" style="gap:24px">
+        <div class="stack ${tab === "settings" ? "hide-phone" : ""}" style="gap:24px">
           <div class="card pad hide-phone">${chartCard(snaps)}</div>
-          <div class="card">
+          <div class="card ${onTab("snapshots")}">
             <div class="card-head"><span>${t("Recent snapshots")}</span><a class="btn ghost" href="#/snapshots?source=${encodeURIComponent(d.name)}">${icon("camera")}${tn("All {n} snapshot", "All {n} snapshots", snaps.length)}</a></div>
             ${snaps.length ? h`<div class="hide-phone">${snapTable(snaps.slice(0, 8))}</div><div class="show-phone" style="padding:4px 12px 12px">${snaps.slice(0, 5).map((s) => h`<a class="card m-card" href="#/snapshots/${d.repo}/${s.id}" style="margin-top:8px">
               <div class="top"><span class="ttl mono">${dayLabel(s.time)} ${clock(s.time)}</span><span class="meta">${s.id.slice(0, 8)} ${icon("chevron-right")}</span></div>
               <div class="grid3"><div><div class="l">${t("Size")}</div><div class="v">${bytes(s.stats?.bytes ?? null)}</div></div><div><div class="l">${t("Added")}</div><div class="v">${bytes(s.stats?.newBytes ?? null, { plus: true })}</div></div><div><div class="l">${t("Errors")}</div><div class="v">${s.stats?.errors ?? 0}</div></div></div></a>`)}</div>` : h`<div class="empty-ok">${icon("info")}${t("No snapshots yet.")}</div>`}
           </div>
-          ${d.lastRun ? lastRunCard(d.lastRun) : ""}
-          ${sourceRestoreTestCard(d, { session })}
+          ${d.lastRun ? h`<div class="hide-phone">${lastRunCard(d.lastRun)}</div>` : ""}
+          <div class="show-phone ${onTab("runs")}">${runsCard()}</div>
+          <div class="${onTab("runs")}">${sourceRestoreTestCard(d, { session })}</div>
         </div>
-        <div class="stack" style="gap:16px">
+        <div class="stack ${onTab("settings")}" style="gap:16px">
           <div class="card pad side-card"><h3>${t("Schedule")}</h3><dl class="kv">
             <dt>${t("Runs")}</dt><dd>${cronText(d.schedule)}</dd>
             ${d.schedule ? h`<dt>Cron</dt><dd class="mono">${d.schedule}</dd><dt>${t("Next run")}</dt><dd class="mono">${when(d.next)}${zoneTag()}</dd>` : ""}
@@ -95,6 +101,11 @@ export async function page(el, { name }, { session, navigate }) {
         </div>
       </div>`.s;
 
+    el.querySelectorAll("[data-ptab]").forEach((b) => (b.onclick = () => {
+      tab = b.dataset.ptab;
+      if (tab === "runs" && !runs) loadRuns();
+      draw();
+    }));
     el.querySelector("#copy-path").onclick = () => copyText(d.path);
     el.querySelector("#copy-cmd")?.addEventListener("click", () => copyText(d.command.text));
     el.querySelector("#backup").onclick = backupNow;
@@ -131,6 +142,37 @@ export async function page(el, { name }, { session, navigate }) {
       ])));
   }
 
+  const onTab = (k) => (tab === k ? "" : "hide-phone");
+
+  async function loadRuns() {
+    try {
+      runs = (await api(`/api/runs?source=${encodeURIComponent(name)}&limit=10`)).runs;
+    } catch (e) {
+      runs = [];
+      loadFailed(e, el);
+    }
+    if (!stopped && tab === "runs") draw();
+  }
+
+  /** Phone: the last runs of this source, newest first. */
+  function runsCard() {
+    if (tab !== "runs") return "";
+    if (!runs) return h`<div class="card pad"><span class="sk" style="width:60%"></span></div>`;
+    if (!runs.length) return h`<div class="card pad"><div class="empty-ok">${icon("info")}${t("No runs yet.")}</div></div>`;
+    return h`<div>${runs.map((r) => h`<a class="card m-card" href="#/runs/${r.id}" style="margin-bottom:8px">
+        <div class="top">${badge(r.status)}<span class="meta">${when(r.started)}${r.finished ? h` · ${duration((Date.parse(r.finished) - Date.parse(r.started)) / 1000)}` : ""}</span></div>
+        <div class="top"><span class="ttl">${RUN_KIND[r.kind] ?? r.kind} <span class="mono small muted">#${r.id}</span></span>${icon("chevron-right")}</div>
+        ${r.summary ? h`<div class="meta ellipsis-2">${r.summary}</div>` : ""}</a>`)}
+      <a class="btn secondary" style="width:100%" href="#/runs?source=${encodeURIComponent(name)}">${icon("activity")}${t("All runs of this source")}</a></div>`;
+  }
+
+  /** Phone: a last run that needs a look, above the tabs. */
+  function lastRunNotice(r) {
+    if (!r || (r.status !== "warning" && r.status !== "error")) return "";
+    const title = r.status === "error" ? t("Last run {when} failed", { when: rel(r.finished ?? r.started) }) : t("Last run {when} finished with warnings", { when: rel(r.finished ?? r.started) });
+    return h`<a class="notice ${r.status === "error" ? "danger" : "warn"} show-phone ph-lastrun" href="#/runs/${r.id}">${icon("triangle-alert")}<div class="grow"><b>${title}</b>${r.summary ? h`<div class="ellipsis-2">${r.summary}</div>` : ""}</div>${icon("chevron-right")}</a>`;
+  }
+
   function clientCard(c) {
     return h`<div class="card pad side-card"><h3>${t("Connection")}</h3><dl class="kv">
       <dt>${t("Transport")}</dt><dd>${t("Client")}</dd>
@@ -152,7 +194,7 @@ export async function page(el, { name }, { session, navigate }) {
     const p = { size: bytes(now), change: bytes(Math.abs(now - first)), date: recent.length ? new Date(recent[0].time).toLocaleDateString(locale, { timeZone: zone, month: "short", day: "numeric" }) : "" };
     const head = h`<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
       <div><h3 style="margin:0">${t("Snapshot size & new data, 30 days")}</h3>
-      <div class="muted small" style="margin-top:4px">${recent.length > 1 ? (now >= first ? t("{size} now, up {change} since {date}", p) : t("{size} now, down {change} since {date}", p)) : t("{size} now", p)} · ${t("{size} of new data written", { size: bytes(added) })}</div></div>
+      <div class="muted small" style="margin-top:4px">${recent.length > 1 && now !== first ? (now > first ? t("{size} now, up {change} since {date}", p) : t("{size} now, down {change} since {date}", p)) : t("{size} now", p)} · ${t("{size} of new data written", { size: bytes(added) })}</div></div>
       <button class="btn ghost" id="tbl-toggle">${icon(tableView ? "activity" : "layout-grid")}${tableView ? t("Chart") : t("Table")}</button></div>`;
     if (!recent.length) return h`${head}<div class="empty-ok" style="padding:24px 0 0">${icon("info")}${t("No snapshots in the last 30 days.")}</div>`;
     if (tableView)
@@ -213,43 +255,54 @@ export async function page(el, { name }, { session, navigate }) {
 }
 
 const dayLabel = (iso) => dayName(iso);
+const RUN_KIND = { backup: t("Backup"), restore: t("Restore"), "restore-test": t("Restore test"), download: t("Download") };
+
+/** Round axis ticks: steps of 1, 2, 2.5 or 5 in the unit the largest value is shown in. */
+function niceTicks(lo, hi, count) {
+  const unit = 1024 ** Math.max(0, Math.floor(Math.log(Math.max(hi, 1)) / Math.log(1024)));
+  const raw = Math.max((hi - lo) / unit / count, 1e-9);
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = ([1, 2, 2.5, 5, 10].find((m) => m * mag >= raw) ?? 10) * mag * unit;
+  const from = Math.floor(lo / step) * step, to = Math.ceil(hi / step) * step;
+  const ticks = [];
+  for (let v = from; v <= to + step / 2; v += step) ticks.push(v);
+  return ticks;
+}
 
 /** SVG: total size (line, top) and new data per day (bars, bottom) over 30 days. */
 function sizeChart(snaps) {
-  const W = 760, H = 330, L = 64, R = 86, top = 30, mid = 190, bottom = 290;
+  const W = 760, H = 330, L = 64, R = 86, top = 40, mid = 190, bottom = 290;
   const t0 = Date.now() - 30 * 86400_000;
   const x = (t) => L + ((t - t0) / (30 * 86400_000)) * (W - L - R);
   const sizes = snaps.map((s) => s.stats?.bytes ?? 0);
   let lo = Math.min(...sizes), hi = Math.max(...sizes);
-  if (hi === lo) (lo = lo * 0.9), (hi = hi * 1.1 || 1);
-  const pad = (hi - lo) * 0.15;
-  lo = Math.max(0, lo - pad);
-  hi += pad;
-  const y1 = (v) => top + (1 - (v - lo) / (hi - lo)) * (mid - top - 20);
+  const spread = hi - lo || hi * 0.1 || 1;
+  const ticks = niceTicks(Math.max(0, lo - spread * 0.15), hi + spread * 0.15, 3);
+  lo = ticks[0];
+  hi = ticks[ticks.length - 1];
+  const y1 = (v) => top + (1 - (v - lo) / (hi - lo)) * (mid - top - 24);
   const days = new Map();
   for (const s of snaps) {
     const k = dayKey(s.time);
     days.set(k, (days.get(k) ?? 0) + (s.stats?.newBytes ?? 0));
   }
-  const maxNew = Math.max(1, ...days.values());
-  const y2 = (v) => bottom - (v / maxNew) * (bottom - mid - 24);
-  const pts = snaps.map((s) => `${x(Date.parse(s.time)).toFixed(1)},${y1(s.stats?.bytes ?? 0).toFixed(1)}`).join(" ");
+  const newTicks = niceTicks(0, Math.max(1, ...days.values()), 2);
+  const maxNew = newTicks[newTicks.length - 1];
+  const y2 = (v) => bottom - (v / maxNew) * (bottom - mid - 28);
+  const xy = snaps.map((s) => [x(Date.parse(s.time)), y1(s.stats?.bytes ?? 0)]);
   const last = snaps[snaps.length - 1];
   let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("Snapshot size and new data per day"))}">`;
-  let prevLabel = "";
-  for (let i = 0; i <= 3; i++) {
-    const v = lo + ((hi - lo) * i) / 3;
+  for (const v of ticks) {
     const yy = y1(v);
-    const label = fmtShort(v);
-    svg += `<line class="grid-l" x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}"/>`;
-    // a narrow range rounds to equal labels: show each value once
-    if (label !== prevLabel) svg += `<text x="${L - 8}" y="${yy + 4}" text-anchor="end">${label}</text>`;
-    prevLabel = label;
+    svg += `<line class="grid-l" x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}"/><text x="${L - 8}" y="${yy + 4}" text-anchor="end">${fmtShort(v)}</text>`;
   }
-  svg += `<polyline class="line" points="${pts}"/>`;
+  if (xy.length > 1) svg += `<polyline class="line" points="${xy.map(([a, b]) => `${a.toFixed(1)},${b.toFixed(1)}`).join(" ")}"/>`;
+  // Few snapshots: each one is a point, so one or two still read as data.
+  if (xy.length <= 12) for (const [a, b] of xy.slice(0, -1)) svg += `<circle cx="${a.toFixed(1)}" cy="${b.toFixed(1)}" r="3" fill="var(--accent)"/>`;
   if (last) svg += `<circle cx="${x(Date.parse(last.time))}" cy="${y1(last.stats?.bytes ?? 0)}" r="4" fill="var(--accent)"/><text x="${x(Date.parse(last.time)) + 10}" y="${y1(last.stats?.bytes ?? 0) + 4}" style="fill:var(--text)">${fmtShort(last.stats?.bytes ?? 0)}</text>`;
-  svg += `<line class="grid-l" x1="${L}" x2="${W - R}" y1="${bottom}" y2="${bottom}"/><text x="${L - 8}" y="${bottom + 4}" text-anchor="end">0</text><text x="${L - 8}" y="${y2(maxNew) + 4}" text-anchor="end">${fmtShort(maxNew)}</text>`;
-  svg += `<text x="${L}" y="${mid - 2}" style="fill:var(--text)">■ ${esc(t("New data per day"))}</text><text x="${L}" y="${top - 12}" style="fill:var(--text)">— ${esc(t("Total size"))}</text>`;
+  for (const v of newTicks) svg += `<line class="grid-l" x1="${L}" x2="${W - R}" y1="${y2(v)}" y2="${y2(v)}"/><text x="${L - 8}" y="${y2(v) + 4}" text-anchor="end">${v ? fmtShort(v) : "0"}</text>`;
+  svg += `<line x1="${L}" x2="${L + 16}" y1="${top - 16}" y2="${top - 16}" stroke="var(--accent)" stroke-width="2"/><text class="lg" x="${L + 22}" y="${top - 12}">${esc(t("Total size"))}${lo > 0 ? `<tspan class="muted" dx="8">${esc(t("axis starts at {size}", { size: fmtShort(lo) }))}</tspan>` : ""}</text>`;
+  svg += `<rect x="${L}" y="${mid - 9}" width="9" height="9" rx="2" fill="var(--accent)"/><text class="lg" x="${L + 16}" y="${mid}">${esc(t("New data per day"))}</text>`;
   const bw = Math.max(4, (W - L - R) / 30 - 6);
   for (const [k, v] of days) {
     const cx = x(Date.parse(`${k}T12:00:00Z`));

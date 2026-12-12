@@ -186,7 +186,7 @@ table.t .mono { font-size: var(--text-xs); }
 .legend i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; font-size: var(--text-sm); }
 .kv dt { color: var(--text-muted); }
-.kv dd { margin: 0; text-align: right; }
+.kv dd { margin: 0; text-align: right; min-width: 0; overflow-wrap: anywhere; }
 .kv dd.mono { font-size: var(--text-xs); }
 .list-row { display: flex; align-items: center; gap: 12px; padding: 0 20px; height: 44px; border-top: 1px solid var(--border); font-size: var(--text-sm); }
 .list-row:first-child { border-top: 0; }
@@ -442,6 +442,8 @@ body.offline #page button.btn, body.offline #page a.btn.primary { pointer-events
 .chart { width: 100%; height: auto; display: block; }
 .chart text { font-family: var(--font-mono); font-size: 11px; fill: var(--text-muted); }
 .chart .grid-l { stroke: var(--border); stroke-width: 1; }
+.chart text.lg { font-family: var(--font-ui); font-size: 12px; fill: var(--text); }
+.chart text.lg .muted { fill: var(--text-muted); }
 .chart .line { stroke: var(--accent); stroke-width: 2; fill: none; }
 .chart .barr { fill: var(--accent); }
 .chart .barr.old { fill: color-mix(in srgb, var(--accent) 35%, var(--surface)); }
@@ -1242,3 +1244,15 @@ div.rt-list.show-phone:not(.card) { margin-top: 16px; border: 1px solid var(--bo
   .dd-row.ph-folded { display: none; }
 }
 .tk-top .btn { margin-left: auto; }
+
+/* Source page on a phone: meta row, last-run notice, wide Back up now */
+.ph-meta { align-items: center; gap: 6px; margin: -4px 0 12px; flex-wrap: wrap; }
+.ph-meta svg { width: 14px; height: 14px; }
+.ph-meta svg:not(:first-child) { margin-left: 8px; }
+.ph-lastrun { margin-bottom: 12px; color: inherit; text-decoration: none; }
+.ellipsis-2 { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+@media (max-width: 767px) {
+  .ph-meta.show-phone { display: flex; }
+  .ph-lastrun.show-phone { display: flex; }
+  .page-head .actions .ph-wide { flex: 1; justify-content: center; }
+}
