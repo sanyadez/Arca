@@ -75,3 +75,37 @@ test("the CLI opening the runs file does not mark the server's live runs as inte
   new RunsDb(f);
   expect(server.get(id)?.status).toBe("interrupted");
 });
+
+test("per-repository passwords (ARCA_PASSWORD_<NAME>) do not reach hooks and dumps either", async () => {
+  process.env.ARCA_PASSWORD_MAIN = "repo-pass-for-test";
+  process.env.ARCA_PASSWORD_OFF_SITE = "other-pass-for-test";
+  try {
+    const h = await runHook(new LocalRunner(), "after", { command: 'echo "[$ARCA_PASSWORD_MAIN][$ARCA_PASSWORD_OFF_SITE]"' }, {});
+    expect(h.output).toBe("[][]");
+  } finally {
+    delete process.env.ARCA_PASSWORD_MAIN;
+    delete process.env.ARCA_PASSWORD_OFF_SITE;
+  }
+});
+
+test("every secret the code reads from the environment is kept from commands", async () => {
+  const { childEnv } = await import("../src/sources/command");
+  // Read from the environment, but not secret: settings and file paths.
+  const NOT_SECRET = new Set(["TZ", "ARCA_WEBDAV_CA", "ARCA_REPO", "AWS_REGION", "ARCA_TELEGRAM_API", "ARCA_PASSWORD_FILE", "ARCA_CONFIG"]);
+  const names = new Set<string>();
+  for await (const f of new Bun.Glob("src/**/*.ts").scan(".")) {
+    const text = await Bun.file(f).text();
+    for (const m of text.matchAll(/process\.env\.([A-Z0-9_]+)/g)) names.add(m[1]!);
+    for (const m of text.matchAll(/process\.env\[`([A-Z0-9_]+)\$\{/g)) names.add(`${m[1]}X`); // a family: ARCA_PASSWORD_<NAME>
+  }
+  expect(names.size).toBeGreaterThan(8);
+  const saved = new Map([...names].map((n) => [n, process.env[n]]));
+  for (const n of names) process.env[n] = "x";
+  try {
+    const env = childEnv();
+    const leaked = [...names].filter((n) => !NOT_SECRET.has(n) && n in env);
+    expect(leaked).toEqual([]);
+  } finally {
+    for (const [n, v] of saved) v === undefined ? delete process.env[n] : (process.env[n] = v);
+  }
+});

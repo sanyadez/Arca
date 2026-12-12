@@ -246,7 +246,8 @@ function wrap(p: ReturnType<typeof Bun.spawn>, group = false): Proc {
 }
 
 /** The server's environment without the storage credentials it may hold: a hook or a dump has no use for them. */
-const SECRET_ENV = /^(AWS_(SECRET_ACCESS_KEY|ACCESS_KEY_ID|SESSION_TOKEN)|ARCA_(PASSWORD|NEW_PASSWORD|WEBDAV_USER|WEBDAV_PASSWORD|TOKEN))$/;
+// ARCA_PASSWORD_<NAME> is a repository's password (config.ts); ARCA_PASSWORD_FILE, only a path, goes too.
+const SECRET_ENV = /^(AWS_(SECRET_ACCESS_KEY|ACCESS_KEY_ID|SESSION_TOKEN)|ARCA_(PASSWORD(_.+)?|NEW_PASSWORD|WEBDAV_USER|WEBDAV_PASSWORD|TOKEN))$/i;
 export function childEnv(extra: Record<string, string> = {}): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !SECRET_ENV.test(k)) env[k] = v;
