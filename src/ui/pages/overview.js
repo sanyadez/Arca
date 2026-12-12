@@ -272,9 +272,9 @@ function sourcesTable(sources) {
       const isErr = s.status === "error";
       return h`<tr class="click ${isErr ? "err" : ""}" data-href="sources/${encodeURIComponent(s.name)}">
         <td>${badge(s.status)}</td>
-        <td><div class="name">${s.name}</div><div class="sub">${sourcePath(s.path)}</div>${isErr && s.lastRun?.summary ? h`<div class="sub err">${s.lastRun.summary}</div>` : ""}</td>
+        <td><div class="name">${s.name}</div><div class="sub">${s.path.startsWith("inbox://") ? h`${icon("bot")} ${s.inbox ? tn("{n} agent uploads through MCP", "{n} agents upload through MCP", s.inbox.agents ?? 0) : t("Inbox for agents")}` : sourcePath(s.path)}</div>${isErr && s.lastRun?.summary ? h`<div class="sub err">${s.lastRun.summary}</div>` : ""}</td>
         <td class="mono hide-phone nowrap">${s.repo}</td>
-        <td class="mono hide-phone nowrap">${s.next ? when(s.next) : h`<span class="muted">${t("manual")}</span>`}</td>
+        <td class="mono hide-phone nowrap">${s.next ? when(s.next) : s.path.startsWith("inbox://") ? h`<span class="muted">${t("on upload")}</span>` : h`<span class="muted">${t("manual")}</span>`}</td>
         <td class="mono nowrap">${s.status === "running" ? t("in progress") : s.lastBackup ? when(s.lastBackup) : h`<span class="muted">${t("never")}</span>`}</td>
         <td class="num hide-phone">${s.size !== null ? bytes(s.size) : "—"}</td>
         <td class="hide-phone">${stripe(s.runs)}</td>

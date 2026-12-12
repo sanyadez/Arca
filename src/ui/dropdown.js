@@ -87,7 +87,7 @@ function upgradeSelect(sel) {
     box.classList.toggle("disabled", sel.disabled);
     if (filter) {
       box.classList.toggle("applied", applied);
-      trig.innerHTML = h`<span class="lbl">${labelText}</span><span class="val">${o?.textContent ?? ""}</span>${applied ? "" : icon("chevron-down", "chev")}`.s;
+      trig.innerHTML = h`<span class="lbl">${labelText}</span><span class="val">${o?.dataset.short ?? o?.textContent ?? ""}</span>${applied ? "" : icon("chevron-down", "chev")}`.s;
       let x = box.querySelector(".dd-clear");
       if (applied && !x) {
         x = document.createElement("button");
@@ -253,6 +253,7 @@ function open(ctl, { keyboard, last = false, typed = "" }) {
   close(false);
   const all = ctl.items();
   const options = all.filter((i) => !i.group);
+  const real = options.filter((o) => !o.action && o.value !== ""); // "All …" is not one of the things counted
   const search = !ctl.editable && options.filter((o) => !o.action).length > SEARCH_FROM;
   const sheet = phone();
   const root = document.createElement("div");
@@ -268,7 +269,7 @@ function open(ctl, { keyboard, last = false, typed = "" }) {
     root.innerHTML = h`<div class="grab"></div><div class="dd-head"><span id="${titleId}">${ctl.label}</span><button type="button" class="btn ghost icon dd-x" aria-label="${t("Close")}">${icon("x")}</button></div>`.s;
   }
   if (search) {
-    const ph = (ctl.placeholder ?? t("Search {n} options…")).replace("{n}", String(options.length));
+    const ph = (ctl.placeholder ?? t("Search {n} options…")).replace("{n}", String(real.length));
     root.insertAdjacentHTML("beforeend", h`<div class="dd-search">${icon("search")}<input type="text" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="${ctl.listId}" placeholder="${ph}" spellcheck="false" autocomplete="off" /></div><div class="dd-count" aria-live="polite"></div>`.s);
   }
   root.insertAdjacentHTML("beforeend", h`<div class="dd-list" role="listbox" id="${ctl.listId}" ${sheet ? "" : h`aria-label="${ctl.label}"`}></div>${ctl.note ? h`<div class="dd-note">${ctl.note}</div>` : ""}`.s);
@@ -276,7 +277,9 @@ function open(ctl, { keyboard, last = false, typed = "" }) {
   document.body.append(root);
   const list = root.querySelector(".dd-list");
   const input = root.querySelector(".dd-search input");
-  const focusEl = input ?? (sheet ? root.querySelector(".dd-x") : ctl.trig);
+  // In a sheet without search the list takes the focus (not ×): Enter and Space then pick, as in the panel.
+  if (sheet && !input) list.tabIndex = -1;
+  const focusEl = input ?? (sheet ? list : ctl.trig);
   const st = { ctl, root, scrim, list, input, focusEl, sheet, shown: [], active: -1, buffer: "", bufferAt: 0, cleanup: [] };
   current = st;
   ctl.trig.setAttribute("aria-expanded", "true");
@@ -311,7 +314,7 @@ function open(ctl, { keyboard, last = false, typed = "" }) {
     list.innerHTML = html;
     const count = root.querySelector(".dd-count");
     if (count) {
-      count.textContent = q && st.shown.length ? t("{shown} of {total}", { shown: st.shown.length, total: options.length }) : "";
+      count.textContent = q && st.shown.length ? t("{shown} of {total}", { shown: st.shown.length, total: real.length }) : "";
       count.hidden = !count.textContent;
     }
     list.querySelector(".dd-clear-q")?.addEventListener("click", (e) => (e.preventDefault(), (input.value = ""), draw(), setActive(firstEnabled(0, 1)), input.focus()));
@@ -341,7 +344,10 @@ function open(ctl, { keyboard, last = false, typed = "" }) {
   draw();
   const selIdx = st.shown.findIndex((x) => !x.action && x.value === ctl.selected());
   const start = selIdx >= 0 ? selIdx : st.near ?? (last ? firstEnabled(st.shown.length - 1, -1) : firstEnabled(0, 1));
-  if (!sheet) place(st);
+  if (!sheet) {
+    place(st);
+    root.style.width = `${root.offsetWidth}px`; // searching does not make the list jump narrower
+  }
   setActive(start);
   if (ctl.editable && selIdx < 0 && st.near !== undefined) list.querySelector(`[data-i="${st.near}"]`)?.scrollIntoView({ block: "center" });
 
@@ -362,11 +368,12 @@ function open(ctl, { keyboard, last = false, typed = "" }) {
   };
   const onKey = (e) => {
     const n = st.shown.length;
+    if ((e.key === "Enter" || e.key === " ") && e.target.closest?.(".dd-x")) return (e.preventDefault(), close());
     const move = (to) => (e.preventDefault(), to >= 0 && setActive(to));
     if (e.key === "ArrowDown") move(st.active < 0 ? firstEnabled(0, 1) : firstEnabled(st.active + 1, 1) >= 0 ? firstEnabled(st.active + 1, 1) : st.active);
     else if (e.key === "ArrowUp") move(st.active < 0 ? firstEnabled(n - 1, -1) : firstEnabled(st.active - 1, -1) >= 0 ? firstEnabled(st.active - 1, -1) : st.active);
-    else if (e.key === "Home" && !input) move(firstEnabled(0, 1));
-    else if (e.key === "End" && !input) move(firstEnabled(n - 1, -1));
+    else if (e.key === "Home") move(firstEnabled(0, 1));
+    else if (e.key === "End") move(firstEnabled(n - 1, -1));
     else if (e.key === "PageDown") move(firstEnabled(Math.min(n - 1, st.active + 8), -1));
     else if (e.key === "PageUp") move(firstEnabled(Math.max(0, st.active - 8), 1));
     else if (e.key === "Enter") {
@@ -445,6 +452,10 @@ function open(ctl, { keyboard, last = false, typed = "" }) {
   st.cleanup.push(() => document.removeEventListener("pointerdown", outside, true));
 
   if (sheet) {
+    const html = document.documentElement;
+    const was = html.style.overflow;
+    html.style.overflow = "hidden"; // the page under the sheet stays put
+    st.cleanup.push(() => (html.style.overflow = was));
     root.querySelector(".dd-x").onclick = () => close();
     scrim.onclick = () => close();
     // swipe down on the grabber or the title closes

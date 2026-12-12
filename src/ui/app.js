@@ -163,7 +163,7 @@ async function route() {
 }
 
 function renderMore(el) {
-  el.innerHTML = h`<div class="page-head"><div><h1>${t("More")}</h1></div></div>
+  el.innerHTML = h`<div class="page-head"><div><h1 class="top-h1">${t("More")}</h1></div></div>
     <div class="card pad more-me" style="margin-bottom:16px">${icon("key-round")}<div class="grow"><div class="name">${session.name}</div><div class="muted small mono">${session.scopes.join(" · ")} · ${session.server.host}</div></div></div>
     <div class="card">${[...NAV.slice(4), ...NAV_BOTTOM].map((n) => h`<a class="list-row" href="#/${n.path}">${icon(n.icon)}<span class="grow">${n.label}</span><span data-count="${n.path}"></span>${icon("chevron-right")}</a>`)}
     <button class="list-row btn ghost" style="width:100%;justify-content:flex-start;border-radius:0" id="more-out">${icon("log-out")}<span class="grow" style="text-align:left">${t("Sign out")}</span></button></div>

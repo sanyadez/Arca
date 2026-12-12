@@ -32,6 +32,16 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
   API: `/api/repos/<repo>/connection` (GET, PUT, POST `/test`), `/keys` (GET, POST, DELETE `/<id>`), `/locks` (GET,
   DELETE `/<id>`), admin only. A key file may carry an optional `label` (FORMAT.md).
 
+- Web UI, low-priority audit fixes: dialogs have a close button (a back arrow on a phone) and close with the page on
+  Back; lists close too, keep their width while searching, turn their chevron, take Home/End with a search field,
+  hold the page still under a phone sheet and group the Snapshots filters ("Sources · 6 sources", "All sources");
+  the week starts on Monday; times read "Today 22:03" and name the server's zone where it differs; running backups
+  show the time left (Overview) and sit under Today (Snapshots); failed backups name the cause ("Host unreachable");
+  repository cards show the check mode, the next prune and the passwords per repository; SSH sources show the key
+  fingerprint; run pages lead with a plain headline; More counts repositories with problems, tokens and clients;
+  a wrong schedule time is marked in its field and in the footer. On a phone the top bar reads "Arca | page", inbox
+  pages keep ⋯ beside the title, and code blocks fit their Copy button.
+
 - Web UI fixes from a second audit: an inbox with no uploads opens again (it stayed a skeleton), and a page whose own
   code fails now says so instead of waiting forever. A click outside an open list only closes the list: it no longer
   closes the dialog under it or opens the row under it. Tab from a list's search field goes on to the next field, and

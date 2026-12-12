@@ -18,7 +18,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .right { text-align: right; }
 .nowrap { white-space: nowrap; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.row-msg .ellipsis { display: inline-block; max-width: 280px; vertical-align: middle; }
+.row-msg .ellipsis { display: inline-block; max-width: min(520px, 100%); vertical-align: middle; }
 .hidden { display: none !important; }
 .i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
 .spin { animation: spin 1s linear infinite; }
@@ -1154,3 +1154,28 @@ td.wrap-any { overflow-wrap: anywhere; }
 [data-count] .more-n { color: var(--text-muted); font-size: var(--text-sm); }
 .enc-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; }
 @media (max-width: 767px) { .enc-card { grid-template-columns: minmax(0, 1fr); gap: 20px; } }
+.dd-time input.input:focus { border: 0; padding: 0; }
+.dd-field .chev, .dd-filt .chev, .dd-time .dd-chev .i { transition: transform .15s; }
+.dd-field.open .chev, .dd-filt.open .chev, .dd-time.open .dd-chev .i { transform: rotate(180deg); }
+.dd-list { overscroll-behavior: contain; }
+.dd-list:focus { outline: none; }
+/* sheet rows: 48 high with or without a second line; no gap for an icon column that is not there */
+.dd-sheet .dd-opt { padding: 4px 12px; }
+.dd-sheet .dd-opt:not(:has(.lead)) { grid-template-columns: 1fr 20px; grid-template-areas: "lbl chk" "meta chk"; }
+.dd-sheet .dd-opt:not(:has(.meta)) { grid-template-areas: "lead lbl chk"; }
+.dd-sheet .dd-opt:not(:has(.lead)):not(:has(.meta)) { grid-template-areas: "lbl chk"; }
+/* a one-line code block is at least as tall as its Copy button (44 on a phone) */
+@media (max-width: 767px) { .code:has(.copy) { min-height: 56px; display: flex; align-items: center; padding-right: 110px; } }
+.notice > .grow { flex: 1; min-width: 0; }
+.file-list > div { min-height: 36px; }
+.file-list .muted.mono, .file-list .tag { white-space: nowrap; flex: none; }
+.tok-list .tok-name { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; min-width: 0; }
+@media (max-width: 767px) {
+  .tok-name { flex-direction: column; gap: 2px !important; }
+  .tok-new { width: 100%; justify-content: center; height: 44px; }
+  .up-count { margin-left: auto; }
+  /* the ⋯ of an inbox sits at the right of its title instead of a row of its own */
+  .page-head:has(.inbox-acts) { position: relative; }
+  .page-head .inbox-acts { position: absolute; top: 0; right: 0; }
+  .page-head:has(.inbox-acts) h1 { padding-right: 52px; }
+}

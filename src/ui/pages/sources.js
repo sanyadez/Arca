@@ -1,5 +1,5 @@
 // Sources: every folder Arca backs up, with its schedule and the state of its last backup.
-import { api, badge, bytes, can, clock, cronText, h, ht, icon, menu, num, rel, sourcePath, t, tn, toast, toastError, when, zoneNote, stripe, loadFailed } from "../lib.js";
+import { exact, api, badge, bytes, can, clock, cronText, h, ht, icon, menu, num, rel, sourcePath, t, tn, toast, toastError, when, zoneNote, stripe, loadFailed } from "../lib.js";
 import { listOpenIn } from "../dropdown.js";
 import { progressOf } from "./overview.js";
 
@@ -64,7 +64,7 @@ export async function page(el, _params, { session, navigate }) {
       .sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || a.name.localeCompare(b.name));
 
     el.querySelector("#list").innerHTML = (shown.length
-      ? h`<div class="show-phone">${shown.map((s) => h`<a class="m-row" href="#/sources/${encodeURIComponent(s.name)}"><span class="dot ${s.status}"></span><span class="grow">${s.name}${isInbox(s) ? h` <span class="tag info">${icon("inbox")}${t("Inbox")}</span>` : ""}<div class="mono small muted ellipsis" style="font-weight:400">${isInbox(s) ? inboxLine(s) : s.path}</div></span><span class="mono small muted">${s.lastBackup ? rel(s.lastBackup) : t("never")}</span>${icon("chevron-right")}</a>`)}</div>
+      ? h`<div class="show-phone">${shown.map((s) => h`<a class="m-row" href="#/sources/${encodeURIComponent(s.name)}"><span class="dot ${s.status}"></span><span class="grow">${s.name}${isInbox(s) ? h` <span class="tag info">${icon("inbox")}${t("Inbox")}</span>` : ""}<div class="mono small muted ellipsis" style="font-weight:400">${isInbox(s) ? inboxLine(s) : s.path}</div>${isInbox(s) ? inboxMsg(s) : ""}</span><span class="mono small muted">${s.lastBackup ? rel(s.lastBackup) : t("never")}</span>${icon("chevron-right")}</a>`)}</div>
         <div class="table-wrap hide-phone"><table class="t">
         <thead><tr><th>${t("Status")} ↓</th><th>${t("Source")}</th><th class="hide-phone">${t("Repository")}</th><th class="hide-phone">${t("Schedule")}</th><th>${t("Last backup")}</th><th class="hide-phone">${t("Next")}</th><th class="right hide-phone">${t("Size")}</th><th class="hide-phone hide-narrow">${t("Last 14 runs")}</th><th></th></tr></thead>
         <tbody>${shown.map(row)}</tbody></table></div>`
@@ -83,9 +83,9 @@ export async function page(el, _params, { session, navigate }) {
   /** The line under an inbox: why it needs attention. */
   function inboxMsg(s) {
     const a = s.inbox?.alert;
-    if (a?.kind === "rejected") return h`<div class="row-msg warn">${icon("triangle-alert")}<span class="small ellipsis"><b>${t("Last upload rejected:")}</b> ${a.summary} · ${a.agent} · ${rel(a.at)}</span></div>`;
+    if (a?.kind === "rejected") return h`<div class="row-msg warn">${icon("triangle-alert")}<span class="small ellipsis" title="${`${a.summary} · ${a.agent} · ${exact(a.at)}`}"><b>${t("Last upload rejected:")}</b> ${a.summary} · ${a.agent} · ${rel(a.at)}</span></div>`;
     if (a?.kind === "token-expired") return h`<div class="row-msg warn">${icon("key-round")}<span class="small ellipsis"><b>${t("Upload token expired:")}</b> <span class="mono">${a.token}</span> ${t("expired {when}", { when: rel(a.expired) })} · ${t("agents cannot upload here")}</span></div>`;
-    if (s.status === "error" && s.lastRun?.summary) return h`<div class="row-msg err">${icon("triangle-alert")}<span class="mono small ellipsis">${s.lastRun.summary}</span></div>`;
+    if (s.status === "error" && s.lastRun?.summary) return h`<div class="row-msg err">${icon("triangle-alert")}<span class="mono small ellipsis" title="${s.lastRun.summary}">${s.lastRun.summary}</span></div>`;
     return "";
   }
 

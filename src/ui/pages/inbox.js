@@ -64,14 +64,20 @@ export async function inboxPage(el, d, { session, navigate, onStop }) {
   const isAdmin = can(session, "admin");
   const empty = () => !u.items.length && !u.uploading.length && !agent;
 
+  // The control that had the focus (or had it last, before a menu or a refresh took it) gets it back after a redraw
+  let lastFocus = null;
+  const focusKey = (n) => ["data-toggle", "data-umenu", "data-row", "data-sheet", "id"].map((a) => n?.getAttribute?.(a) && `[${a}="${CSS.escape(n.getAttribute(a))}"]`).find(Boolean) ?? null;
+  el.addEventListener("focusin", (e) => (lastFocus = focusKey(e.target) ?? lastFocus));
+
   function draw() {
     const a = u.alert;
+    const had = el.contains(document.activeElement) ? focusKey(document.activeElement) : document.activeElement === document.body ? lastFocus : null;
     el.innerHTML = h`
       <div class="crumbs"><a href="#/sources">${t("Sources")}</a>${icon("chevron-right")}<span class="cur">${name}</span></div>
       <div class="page-head">
         <div><h1 style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">${name} <span class="tag info">${icon("inbox")}${t("Inbox")}</span>${a?.kind === "rejected" ? h`<span class="badge warning"><span class="dot"></span>${t("Last upload rejected")}</span>` : a?.kind === "token-expired" ? h`<span class="badge warning"><span class="dot"></span>${t("Upload token expired")}</span>` : ""}</h1>
           <div class="sub">${u.description || t("Files that agents upload through MCP")} · ${t("repository {repo}", { repo: u.repo })} · ${empty() ? t("no uploads yet") : t("no schedule")}</div></div>
-        <div class="actions">
+        <div class="actions inbox-acts">
           ${empty() ? "" : h`<button class="btn primary hide-phone" id="new-token" ${isAdmin ? "" : "disabled"}>${icon("key-round")}${t("New upload token")}</button>`}
           <button class="btn secondary icon" id="more" aria-label="${t("More")}">${icon("ellipsis")}</button>
         </div>
@@ -79,6 +85,7 @@ export async function inboxPage(el, d, { session, navigate, onStop }) {
       ${a?.kind === "rejected" && !empty() ? h`<div class="notice warn" style="margin-bottom:16px">${icon("triangle-alert")}<div class="grow"><b>${t("Last upload rejected:")}</b> ${a.summary} <span class="muted">· ${a.agent} · ${rel(a.at)}</span></div>${isAdmin ? h`<button class="btn ghost sm" id="dismiss">${t("Dismiss")}</button>` : ""}</div>` : ""}
       ${empty() ? emptyView() : full()}`.s;
     bind();
+    if (had && !document.querySelector(".menu, .scrim")) el.querySelector(had)?.focus({ preventScroll: true });
   }
 
   // ── empty inbox: three steps ──
@@ -138,7 +145,7 @@ export async function inboxPage(el, d, { session, navigate, onStop }) {
     const rows = [...u.uploading.map((p) => ({ ...p, status: "uploading", pending: true })), ...u.items];
     const older = u.total - u.items.length;
     return h`<div class="card">
-      <div class="card-head"><div>${t("Uploads")}<div class="muted small" style="font-weight:400">${t("Each upload is a snapshot of {repo}, newest first", { repo: u.repo })}</div></div>${agentFilter()}</div>
+      <div class="card-head"><div>${t("Uploads")}<div class="muted small hide-phone" style="font-weight:400">${t("Each upload is a snapshot of {repo}, newest first", { repo: u.repo })}</div></div>${agentFilter()}<span class="muted small show-phone-inline up-count">${tn("{n} upload", "{n} uploads", u.total)}</span></div>
       ${rows.length
         ? h`<div class="table-wrap hide-phone"><table class="t uploads"><thead><tr><th>${t("Status")}</th><th>${t("Upload")}</th><th>${t("Agent")}</th><th>${t("When")}</th><th class="right">${t("Size")}</th><th></th></tr></thead>
           <tbody>${rows.map(row)}</tbody></table></div>
@@ -171,7 +178,7 @@ export async function inboxPage(el, d, { session, navigate, onStop }) {
       <td style="padding-top:10px;padding-bottom:10px;min-width:220px"><div class="name">${title(x)}</div>
         <div class="sub">${meta(x)}${unchanged(x) ? h` <span class="tag">${t("unchanged")}</span>` : ""}${x.forgotten ? h` <span class="tag">${t("forgotten")}</span>` : ""}</div>
         ${x.pending ? h`<div class="inline-bar"><div class="bar"><span style="width:${pct ?? 0}%"></span></div><b>${pct ?? 0}%</b><span class="muted">${t("{done} of {total}", { done: bytes(x.received), total: bytes(x.total) })}</span></div>` : ""}
-        ${x.status === "rejected" ? h`<div class="row-msg err">${icon("info")}<span class="small"><b>${t("Nothing was stored.")}</b> ${x.reason?.hint ?? ""}</span></div>` : ""}
+        ${x.status === "rejected" ? h`<div class="row-msg err">${icon("info")}<span class="small"><b>${t("Nothing was stored.")}</b> ${x.note && x.summary ? h`${x.summary}. ` : ""}${x.reason?.hint ?? ""}</span></div>` : ""}
 </td>
       <td style="vertical-align:top;padding-top:12px">${agentCell(x)}</td>
       <td class="mono nowrap" style="vertical-align:top;padding-top:12px">${x.pending ? t("now") : when(x.started)}</td>
@@ -217,9 +224,9 @@ export async function inboxPage(el, d, { session, navigate, onStop }) {
         <div><b class="small">${t("MCP address")}</b><div class="code one" style="margin-top:6px">${mcpUrl()}<button class="btn ghost icon sm copy" data-copy="${mcpUrl()}" aria-label="${t("Copy")}">${icon("copy")}</button></div></div>
         <div><b class="small">Claude Code</b>${oneLine(addCmd())}<div class="muted small" style="margin-top:6px">${t("One line: scroll sideways to see all of it.")}</div></div>
         <div><b class="small">${t("Tokens that can upload here")}</b>
-          ${tokens.length ? h`<div class="tok-list">${tokens.map((tk) => h`<div>${icon("key-round")}<span class="mono small grow">${tk.name}</span>${tokState(tk)}</div>`)}</div>` : h`<div class="muted small" style="margin-top:6px">${t("None yet.")}</div>`}
+          ${tokens.length ? h`<div class="tok-list">${tokens.map((tk) => h`<div>${icon("key-round")}<span class="grow tok-name"><span class="mono small">${tk.name}</span> ${tokState(tk)}</span><button class="btn ghost icon sm" data-tmenu="${tk.name}" aria-label="${t("Actions for {name}", { name: tk.name })}">${icon("ellipsis")}</button></div>`)}</div>` : h`<div class="muted small" style="margin-top:6px">${t("None yet.")}</div>`}
         </div>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><a href="#/access" class="small">${t("Manage tokens in Access")} →</a><span class="grow"></span><button class="btn secondary sm show-phone-inline" data-newtoken ${isAdmin ? "" : "disabled"}>${icon("key-round")}${t("New upload token")}</button></div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><a href="#/access" class="small">${t("Manage tokens in Access")} →</a><span class="grow"></span><button class="btn primary show-phone-inline tok-new" data-newtoken ${isAdmin ? "" : "disabled"}>${icon("key-round")}${t("New upload token")}</button></div>
       </div></div>`;
   }
 
@@ -244,11 +251,15 @@ export async function inboxPage(el, d, { session, navigate, onStop }) {
     });
     $("#more").onclick = (e) =>
       menu(e.currentTarget, [
-        ...(isAdmin ? [{ label: t("New upload token"), icon: "key-round", onClick: newToken }, { label: t("Edit"), icon: "settings", onClick: () => navigate(`sources/${encodeURIComponent(name)}/edit`) }] : []),
+        ...(isAdmin ? [{ label: t("New upload token"), icon: "key-round", onClick: newToken }, { label: t("Edit"), icon: "pencil", onClick: () => navigate(`sources/${encodeURIComponent(name)}/edit`) }] : []),
         { label: t("Snapshots"), icon: "camera", onClick: () => navigate(`snapshots?source=${encodeURIComponent(name)}`) },
         { label: t("Runs of this source"), icon: "activity", onClick: () => navigate(`runs?source=${encodeURIComponent(name)}`) },
       ]);
     el.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = () => copyText(b.dataset.copy)));
+    el.querySelectorAll("[data-tmenu]").forEach((b) => (b.onclick = () => menu(b, [
+      { label: t("Copy name"), icon: "copy", onClick: () => copyText(b.dataset.tmenu) },
+      { label: t("Manage in Access"), icon: "key-round", onClick: () => navigate("access") },
+    ])));
     $("#agent")?.addEventListener("change", (e) => ((agent = e.target.value), (limit = PAGE), load()));
     $("#older")?.addEventListener("click", () => ((limit += 50), load()));
     el.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => ((tab = b.dataset.tab), draw())));

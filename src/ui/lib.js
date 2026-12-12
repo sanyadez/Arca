@@ -417,13 +417,18 @@ export function menu(anchor, items) {
   el.style.left = `${Math.max(8, Math.min(r.right - w, innerWidth - w - 8))}px`;
   anchor.setAttribute("aria-expanded", "true");
   const buttons = [...el.querySelectorAll("button[data-i]:not([disabled])")];
+  const attr = anchor.id ? ["id", anchor.id] : [...anchor.attributes].map((a) => [a.name, a.value]).find(([n]) => n.startsWith("data-"));
+  const again = attr ? `${attr[0] === "id" ? "#" + CSS.escape(attr[1]) : `[${attr[0]}="${CSS.escape(attr[1])}"]`}` : null;
   const close = (refocus = true) => {
     if (!el.isConnected) return;
     el.remove();
     anchor.setAttribute("aria-expanded", "false");
     document.removeEventListener("mousedown", outside, true);
     document.removeEventListener("keydown", keys, true);
-    if (refocus && anchor.isConnected) anchor.focus();
+    if (!refocus) return;
+    // the page may have been drawn again while the menu was open: focus the new copy of the same button
+    const same = anchor.isConnected ? anchor : again && document.querySelector(again);
+    same?.focus();
   };
   // a click elsewhere closes the menu; focus stays where that click put it
   const outside = (e) => !el.contains(e.target) && close(e.target === anchor || !e.target.closest("button,a,input,select,textarea,[tabindex]"));
@@ -514,8 +519,13 @@ export function stamp(ms) {
  * A filter button: label, value, a list (dropdown.js). options: [value, label, meta?]; the first is "all".
  * o.search: the search placeholder ("Search {n} sources…"); o.note: a line under the list.
  */
-export const select = (id, label, options, value, o = {}) =>
-  h`<label class="sel"><span class="muted">${label}</span><select id="${id}" ${o.search ? h`data-search="${o.search}"` : ""} ${o.note ? h`data-note="${o.note}"` : ""}>${options.map(([v, l, meta]) => h`<option value="${v}" ${meta ? h`data-meta="${meta}"` : ""} ${v === value ? raw("selected") : ""}>${l}</option>`)}</select>${icon("chevron-down")}</label>`;
+export const select = (id, label, options, value, o = {}) => {
+  // [value, label, meta?, short?]: short is what the button shows ("All" for "All sources")
+  const opt = ([v, l, meta, short]) => h`<option value="${v}" ${meta ? h`data-meta="${meta}"` : ""} ${short ? h`data-short="${short}"` : ""} ${v === value ? raw("selected") : ""}>${l}</option>`;
+  // o.group: the options after the first ("All") go under a heading with their count
+  const body = o.group && options.length > 1 ? h`${opt(options[0])}<optgroup label="${o.group}" data-count="${o.groupCount ?? options.length - 1}">${options.slice(1).map(opt)}</optgroup>` : h`${options.map(opt)}`;
+  return h`<label class="sel"><span class="muted">${label}</span><select id="${id}" ${o.search ? h`data-search="${o.search}"` : ""} ${o.note ? h`data-note="${o.note}"` : ""}>${body}</select>${icon("chevron-down")}</label>`;
+};
 
 /** The language picker; the page reloads in the chosen language. Wire it up with bindLang(). */
 export const langSelect = (id = "lang", label = t("Language")) => select(id, label, LANGS.map(([v, l]) => [v, l, v]), lang, { note: t("Dates and numbers follow the language") });

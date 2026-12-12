@@ -1,5 +1,5 @@
 // Snapshot browser: folder tree, files with new/changed marks against the parent snapshot, restore.
-import { api, bytes, can, clock, dayTime, copyText, duration, h, ht, icon, modal, modeString, num, raw, stamp, t, tn, toast, toastError, trigger } from "../lib.js";
+import { zoneTag, api, bytes, can, clock, dayTime, copyText, duration, h, ht, icon, modal, modeString, num, raw, stamp, t, tn, toast, toastError, trigger } from "../lib.js";
 
 const PAGE = 200;
 
@@ -19,7 +19,7 @@ export async function page(el, { repo, id }, { session, navigate }) {
     <div class="crumbs"><a href="#/snapshots">${t("Snapshots")}</a>${icon("chevron-right")}<a href="#/sources/${encodeURIComponent(snap.source)}">${snap.source}</a>${icon("chevron-right")}<span class="cur mono">${snap.id.slice(0, 8)}</span></div>
     <div class="page-head">
       <div><h1>${ht("Snapshot {id}", { id: h`<span class="mono" style="font-weight:600">${snap.id.slice(0, 8)}</span>` })}</h1>
-        <div class="meta-line"><span>${dayTime(snap.time)}</span>·<span>${ht("host {host}", { host: h`<span class="mono">${snap.host}</span>` })}</span>·<span>${tn("{n} file", "{n} files", st.files)}</span>·<span class="mono">${bytes(st.bytes ?? null)}</span>·<span>${ht("{size} new", { size: h`<span class="mono">${bytes(st.newBytes ?? null, { plus: true })}</span>` })}</span>·<span class="mono">${duration(st.seconds)}</span>${snap.tags.length ? h`·<span>${ht("tags {tags}", { tags: h`${snap.tags.map((tag) => h`<span class="tag">${tag}</span> `)}` })}</span>` : ""}</div></div>
+        <div class="meta-line"><span>${dayTime(snap.time)}${zoneTag()}</span>·<span>${ht("host {host}", { host: h`<span class="mono">${snap.host}</span>` })}</span>·<span>${tn("{n} file", "{n} files", st.files)}</span>·<span class="mono">${bytes(st.bytes ?? null)}</span>·<span>${ht("{size} new", { size: h`<span class="mono">${bytes(st.newBytes ?? null, { plus: true })}</span>` })}</span>·<span class="mono">${duration(st.seconds)}</span>${snap.tags.length ? h`·<span>${ht("tags {tags}", { tags: h`${snap.tags.map((tag) => h`<span class="tag">${tag}</span> `)}` })}</span>` : ""}</div></div>
       <div class="actions">
         ${snap.parent ? h`<label class="switch"><input type="checkbox" id="cmp" ${compare ? raw("checked") : ""} />${t("Compare with previous")}</label>` : ""}
         <button class="btn secondary" id="restore-all" ${can(session, "restore") ? "" : "disabled"}>${icon("history")}${t("Restore whole snapshot…")}</button>
@@ -199,7 +199,7 @@ export async function page(el, { repo, id }, { session, navigate }) {
     const v = await modal({
       title: ht("Restore from {id}", { id: h`<span class="mono">${snap.id.slice(0, 8)}</span>` }),
       body: h`<div class="muted" style="margin-top:-8px">${t("{source} on {host}, {time}", { source: snap.source, host: snap.host, time: stamp(Date.parse(snap.time)) })}</div>
-        <div><div style="display:flex;justify-content:space-between"><b>${t("What")}</b><span class="mono small muted">${paths.length ? tn("{n} item, {size}", "{n} items, {size}", paths.length, { size: bytes(total) }) : tn("{n} file, {size}", "{n} files, {size}", st.files, { size: bytes(st.bytes ?? null) })}</span></div>
+        <div><div style="display:flex;justify-content:space-between"><b>${t("What")}</b><span class="mono small muted">${paths.length ? (items.some(([, i]) => i?.type === "dir") ? (total ? t("{items}, {size} + folders", { items: tn("{n} item", "{n} items", paths.length), size: bytes(total) }) : tn("{n} item", "{n} items", paths.length)) : tn("{n} item, {size}", "{n} items, {size}", paths.length, { size: bytes(total) })) : tn("{n} file, {size}", "{n} files, {size}", st.files, { size: bytes(st.bytes ?? null) })}</span></div>
           <div class="what-list" style="margin-top:8px">${paths.length ? items.map(([p, i]) => h`<div><span>${shownPath(p)}${i?.type === "dir" ? "/" : ""}</span><span>${i?.type === "dir" ? t("folder") : bytes(i?.size ?? 0)}</span></div>`) : h`<div><span>${t("{path} — the whole snapshot", { path: shownPath("") })}</span></div>`}</div></div>
         <div class="field"><b>${t("Restore to")}</b>
           <label for="target" style="display:flex;justify-content:space-between;font-weight:500">${t("Target folder")} <span class="muted small" style="font-weight:400">${t("on this server · generated, editable")}</span></label>
@@ -252,7 +252,7 @@ export async function page(el, { repo, id }, { session, navigate }) {
       <div class="crumbs"><a href="#/snapshots">${t("Snapshots")}</a>${icon("chevron-right")}<a href="#/sources/${encodeURIComponent(snap.source)}">${snap.source}</a>${icon("chevron-right")}<span class="cur mono">${snap.id.slice(0, 8)}</span></div>
       <div class="page-head">
         <div><h1>${ht("Snapshot {id}", { id: h`<span class="mono" style="font-weight:600">${snap.id.slice(0, 8)}</span>` })} <span class="tag">${icon("database")}${c?.preset === "custom" ? t("Command") : t("Database")}</span></h1>
-          <div class="meta-line"><span>${dayTime(snap.time)}</span>·<span>${t("from {host}", { host })}</span>·<span>${t("kept in {repo}", { repo })}</span></div></div>
+          <div class="meta-line"><span>${dayTime(snap.time)}${zoneTag()}</span>·<span>${t("from {host}", { host })}</span>·<span>${t("kept in {repo}", { repo })}</span></div></div>
         <div class="actions">
           <button class="btn secondary" id="restore-file" ${can(session, "restore") ? "" : "disabled"}>${icon("history")}${t("Restore…")}</button>
           <button class="btn primary" id="download" ${can(session, "restore") ? "" : "disabled"}>${icon("download")}${t("Download")}</button>

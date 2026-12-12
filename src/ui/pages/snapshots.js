@@ -1,5 +1,5 @@
 // Snapshots of all repositories: filters, per-day chart, grouping by day, file search, bulk forget.
-import { adminTag, api, badge, bytes, can, clock, copyText, duration, esc, h, ht, icon, locale, menu, modal, num, raw, select, shortAt, stamp, t, tn, toast, toastError, zone, dayKey, dayName, lastDays, dayKeyLabel } from "../lib.js";
+import { zoneTag, adminTag, api, badge, bytes, can, clock, copyText, duration, esc, h, ht, icon, locale, menu, modal, num, raw, select, shortAt, stamp, t, tn, toast, toastError, zone, dayKey, dayName, lastDays, dayKeyLabel } from "../lib.js";
 import { checkMode, damageWhy, forgetUnreadable, marksTitle, reasonText, short } from "../integrity.js";
 
 const DAY_PAGE = 7; // days shown at first; "Load older days" adds more
@@ -68,12 +68,13 @@ export async function page(el, _params, { session, navigate }) {
     const uniq = (k) => [...new Set(all.flatMap((s) => vals(s, k)))].sort();
     const snaps = (n) => tn("{n} snapshot", "{n} snapshots", n);
     // each value with how many snapshots it has, as in the list of the design
-    const opts = (k, allLabel) => [["", allLabel, snaps(all.length)], ...uniq(k).map((v) => [v, v, snaps(all.filter((s) => vals(s, k).includes(v)).length)])];
+    const opts = (k, allLabel, short = t("All")) => [["", allLabel, snaps(all.length), short], ...uniq(k).map((v) => [v, v, snaps(all.filter((s) => vals(s, k).includes(v)).length)])];
+    const n = (k) => uniq(k).length;
     el.querySelector("#toolbar").innerHTML = h`<div class="dd-row">
-      ${select("f-source", t("Source"), opts("source", t("All")), f.source, { search: t("Search {n} sources…") })}
-      ${select("f-repo", t("Repository"), opts("repo", t("All")), f.repo, { search: t("Search {n} repositories…") })}
-      ${select("f-host", t("Host"), opts("host", t("All")), f.host, { search: t("Search {n} hosts…") })}
-      ${select("f-tag", t("Tag"), opts("tags", t("Any")), f.tag, { search: t("Search {n} tags…") })}
+      ${select("f-source", t("Source"), opts("source", t("All sources")), f.source, { search: t("Search {n} sources…"), group: t("Sources"), groupCount: tn("{n} source", "{n} sources", n("source")) })}
+      ${select("f-repo", t("Repository"), opts("repo", t("All repositories")), f.repo, { search: t("Search {n} repositories…"), group: t("Repositories"), groupCount: tn("{n} repository", "{n} repositories", n("repo")) })}
+      ${select("f-host", t("Host"), opts("host", t("All hosts")), f.host, { search: t("Search {n} hosts…"), group: t("Hosts"), groupCount: tn("{n} host", "{n} hosts", n("host")) })}
+      ${select("f-tag", t("Tag"), opts("tags", t("Any tag"), t("Any")), f.tag, { search: t("Search {n} tags…"), group: t("Tags"), groupCount: tn("{n} tag", "{n} tags", n("tags")) })}
       ${select("f-status", t("Status"), [["", t("All")], ["problems", problemCount() ? t("Problems ({n})", { n: problemCount() }) : t("Problems")], ["errors", t("Read errors")], ["ok", t("OK")]], f.status)}</div>
       <label class="search">${icon("search")}<input class="input" id="find" type="search" placeholder="${t("Find a file in snapshots…")}" /></label>`.s;
     for (const k of ["source", "repo", "host", "tag", "status"])
@@ -195,7 +196,7 @@ export async function page(el, _params, { session, navigate }) {
     el.querySelector("#list").innerHTML = (rows.length || bad.length
       ? h`<div class="show-phone" style="padding:4px 12px 12px">${bad.length ? h`<div class="m-day">${t("Cannot be read")}</div>${bad.map(phoneUnreadable)}` : ""}${phoneDays}</div>
         <div class="table-wrap hide-phone"><table class="t">
-        <thead><tr><th class="cb"></th><th>${t("Status")}</th><th>ID</th><th>${t("Time")}</th><th>${t("Source")}</th><th class="hide-phone">${t("Host")}</th><th class="hide-phone">${t("Tags")}</th><th class="right hide-phone">${t("Files")}</th><th class="right">${t("Size")}</th><th class="right">${t("Added")}</th><th class="right hide-phone">${t("Duration")}</th><th></th></tr></thead>
+        <thead><tr><th class="cb"></th><th>${t("Status")}</th><th>ID</th><th>${t("Time")}${zoneTag()}</th><th>${t("Source")}</th><th class="hide-phone">${t("Host")}</th><th class="hide-phone">${t("Tags")}</th><th class="right hide-phone">${t("Files")}</th><th class="right">${t("Size")}</th><th class="right">${t("Added")}</th><th class="right hide-phone">${t("Duration")}</th><th></th></tr></thead>
         <tbody>${unreadableRows(bad)}${shown.map((g) => h`<tr class="day-row"><td colspan="12"><b>${dayName(g.at)}</b> <span class="muted">${new Date(g.at).toLocaleDateString(locale, [t("Today"), t("Yesterday")].includes(dayName(g.at)) ? { timeZone: zone, weekday: "short", month: "short", day: "numeric" } : { timeZone: zone, weekday: "long" })} · ${tn("{n} snapshot, {size} added", "{n} snapshots, {size} added", g.rows.length, { size: bytes(g.rows.reduce((a, s) => a + (s.stats?.newBytes ?? 0), 0), { plus: true }) })}</span>${dayName(g.at) === t("Today") ? runningNote() : ""}</td></tr>
           ${g.rows.map(row)}`)}</tbody></table></div>`
       : h`<div class="empty-ok">${icon("info")}${all.length ? t("No snapshot matches these filters.") : t("No snapshots yet: they appear after the first backup.")}</div>`).s;
