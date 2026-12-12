@@ -1,5 +1,5 @@
 // Repositories: storage state, check and prune (with a dry-run preview), history, adding a repository.
-import { adminTag, api, badge, bytes, can, copyText, cronText, duration, h, ht, icon, menu, modal, num, raw, rel, runDuration, shortAt, t, tn, toast, toastError, when, loadFailed } from "../lib.js";
+import { adminTag, api, badge, bytes, can, copyText, cronText, duration, h, ht, icon, menu, modal, num, raw, rel, repoKind, runDuration, shortAt, t, tn, toast, toastError, when, loadFailed } from "../lib.js";
 import { listOpenIn } from "../dropdown.js";
 import { checkMode, forgetUnreadable, PROBLEM, reasonText, short, who } from "../integrity.js";
 import { editConnection, passwordsDialog, unlockDialog } from "../repomaint.js";
@@ -106,7 +106,6 @@ export async function page(el, _params, { session, navigate }) {
     const u = st?.usage;
     const pct = u?.total ? Math.round((u.used / u.total) * 100) : null;
     const status = repoStatus(r);
-    const sftp = r.url.startsWith("sftp://");
     const s3 = /^s3(\+https?)?:\/\//.test(r.url);
     const dav = /^webdav(\+http)?:\/\//.test(r.url);
     const conf = data.repoConf?.[r.name];
@@ -117,7 +116,7 @@ export async function page(el, _params, { session, navigate }) {
     const rtStopped = rtUnfinished(r.lastRestoreTest);
     const full = pct >= 85 ? h`<span class="badge warning"><span class="dot"></span>${t("Warning: disk {pct}% full", { pct })}</span>` : "";
     return h`<div class="card pad" style="display:flex;flex-direction:column;gap:14px;${iv?.errors || rtFailed ? "border-color:var(--danger)" : ""}">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="display:flex;gap:8px;align-items:center"><b style="font-size:18px">${r.name}</b><span class="tag">${s3 ? "S3" : dav ? "WebDAV" : sftp ? "SFTP" : t("Local")}</span></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="display:flex;gap:8px;align-items:center"><b style="font-size:18px">${r.name}</b><span class="tag">${repoKind(r.url)}</span></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">${iv?.errors ? h`${full}<span class="badge error"><span class="dot"></span>${problemCounts(iv)}</span>` : rtFailed ? h`${full}<span class="badge error"><span class="dot"></span>${t("Restore test failed")}</span>` : rtStopped && status === "ok" ? h`${full}<span class="badge warning"><span class="dot"></span>${r.lastRestoreTest.incomplete ? t("Restore test not finished") : t("Restore test did not start")}</span>` : full || badge(status)}</div></div>
       <div class="path" style="max-width:100%;margin-top:-8px">${r.url}</div>
       ${s3 ? h`<div class="muted small" style="margin-top:-10px">${[providerOf(r.url)?.name ?? t("S3-compatible"), r.s3?.region, r.s3?.pathStyle ? t("path-style") : t("virtual-hosted")].filter(Boolean).join(" · ")}</div>` : ""}

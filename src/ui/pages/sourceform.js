@@ -1,6 +1,6 @@
 // New / edit source: a five-step wizard (Where → What → When → Keep → Review); an inbox for agents skips What and When.
 // A database / command source dumps one command's output; any source but an inbox can run Before and After commands.
-import { adminTag, api, apiStream, badge, bytes, can, clientBadge, copyText, cronText, duration, esc, h, ht, icon, leaveGuard, locale, modal, num, raw, rel, stamp, t, tn, toast, toastError, zone, zoneTag } from "../lib.js";
+import { adminTag, api, apiStream, badge, bytes, can, clientBadge, copyText, cronText, duration, esc, h, ht, icon, leaveGuard, locale, modal, num, raw, rel, repoKind, stamp, t, tn, toast, toastError, zone, zoneTag } from "../lib.js";
 
 const STEPS = [t("Where"), t("What"), t("When"), t("Keep"), t("Review")];
 const SUBTITLE = [t("Where the folder lives"), t("What to back up"), t("When to back up"), t("What to keep"), t("Check and create")];
@@ -68,7 +68,6 @@ export async function page(el, params, { session, navigate }) {
   const overview = await api("/api/overview");
   const repos = overview.repos.map((r) => r.name);
   /** Repository options: the storage type as meta, and "Add a repository…" at the end for an admin. */
-  const repoKind = (url = "") => (url.startsWith("sftp:") ? "SFTP" : /^s3(\+https?)?:/.test(url) ? "S3" : url.startsWith("rest:") ? "REST" : t("local"));
   const repoOptions = () =>
     h`${overview.repos.map((r) => h`<option value="${r.name}" data-icon="database" data-meta="${repoKind(r.url)}" ${r.name === st.repo ? raw("selected") : ""}>${r.name}</option>`)}${
       can(session, "admin") ? h`<option value="" data-action="#/repositories?new=1">${t("Add a repository…")}</option>` : ""}`;
@@ -1151,6 +1150,7 @@ export async function page(el, params, { session, navigate }) {
     const file = `/etc/arca/${st.name.trim() || "db"}.pass`;
     const make = `sudo sh -c 'umask 077; cat > ${file}'`;
     const line = `"dumpPasswords": { "${target}": "${file}" }`;
+    const entry = `"${target}": "${file}"`;
     const restart = "sudo systemctl restart arca-client";
     const copyCode = (x) => h`<div class="code wrap" style="padding-right:56px">${x}<button type="button" class="btn ghost sm icon copy" data-copy="${x}" aria-label="${t("Copy")}">${icon("copy")}</button></div>`;
     return h`<div class="field"><label>${t("Password")} <span class="muted">${t("optional")}</span></label>
@@ -1162,6 +1162,8 @@ export async function page(el, params, { session, navigate }) {
           ${copyCode(make)}
           <div>${ht("2. Add this key to {file}:", { file: h`<span class="mono">/etc/arca/client.json</span>` })}</div>
           ${copyCode(line)}
+          <div>${ht("If {key} is already there, add only this line inside it (a comma between entries):", { key: h`<span class="mono">dumpPasswords</span>` })}</div>
+          ${copyCode(entry)}
           <div>${t("3. Restart the client, then test again:")}</div>
           ${copyCode(restart)}
           <span class="hint">${t("The password stays out of the command, the process list, the server and its logs. Arca refuses a file that others can read.")}</span>

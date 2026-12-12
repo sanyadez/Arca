@@ -1167,6 +1167,7 @@ export const UK = {
   "Create {name} anyway?": "Однаково створити {name}?",
   "Arca could not read {path}: {error}": "Arca не змогла прочитати {path}: {error}",
   "Backups of it will fail until it can be read.": "Її бекапи не вдаватимуться, доки її не вдасться прочитати.",
+  "If {key} is already there, add only this line inside it (a comma between entries):": "Якщо {key} там уже є, додайте всередину лише цей рядок (між записами — кома):",
   "Stop signing (remove the saved secret)": "Не підписувати (видалити збережений секрет)",
   "Telegram does not know this bot token: copy it from @BotFather again.": "Telegram не знає цього токена бота: скопіюйте його з @BotFather ще раз.",
   "Test failed: {error}": "Тест не вдався: {error}",

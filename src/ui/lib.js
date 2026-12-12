@@ -32,6 +32,15 @@ export function h(strings, ...values) {
   return new Raw(out);
 }
 
+/** What kind of storage a repository URL is, the same word everywhere in the UI. */
+export function repoKind(url = "") {
+  if (url.startsWith("sftp:")) return "SFTP";
+  if (/^s3(\+https?)?:/.test(url)) return "S3";
+  if (/^webdav(\+https?)?:/.test(url)) return "WebDAV";
+  if (url.startsWith("rest:")) return "REST";
+  return t("Local");
+}
+
 // ── languages ──
 //
 // The English text is the key: t("Sources") → "Джерела". Placeholders are {name}. Every key must be a string
