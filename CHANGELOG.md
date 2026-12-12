@@ -3,7 +3,7 @@
 Versions follow [semver](https://semver.org/). While on 0.x, the storage format and the API may change;
 a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
-## Unreleased
+## 0.1.0-beta.4 — 2026-12-12
 
 - Restore test. On a schedule (off by default; monthly, 200 random files and up to 5 GiB per source) or on demand, a
   repository restores files of the newest snapshot of each source from the storage into its own mode-700 folder,
