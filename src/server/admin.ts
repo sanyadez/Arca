@@ -10,6 +10,7 @@ import { hostname, networkInterfaces } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { openBackend } from "../backends";
 import { s3Url } from "../backends/s3";
+import { WebdavError, normFingerprint, parseWebdavUrl, peerCertificate, webdavUrl } from "../backends/webdav";
 import { Repository } from "../core/repo";
 import { prune } from "../core/maintenance";
 import { withLock } from "../core/lock";
@@ -301,9 +302,94 @@ async function testS3(b: any) {
   }
 }
 
+/**
+ * WebDAV settings from a request body: { address (https://… or webdav://…), username, password, ca? (PEM),
+ * fingerprint? }. The login is never part of the address.
+ */
+export function webdavFromBody(b: any) {
+  const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const address = str(b.address);
+  if (!address) throw new HttpError(400, "address is required");
+  let url: string;
+  try {
+    url = /^webdav/.test(address) ? webdavUrl(parseWebdavUrl(address).base) : webdavUrl(/^https?:\/\//.test(address) ? address : `https://${address}`);
+  } catch (e: any) {
+    throw new HttpError(400, e.message.startsWith("Put the WebDAV login") ? e.message : `Invalid address: ${address}`);
+  }
+  if (!str(b.username) || typeof b.password !== "string" || !b.password) throw new HttpError(400, "username and password are required");
+  const ca = str(b.ca) || undefined;
+  if (ca && !/-----BEGIN CERTIFICATE-----[\s\S]+-----END CERTIFICATE-----/.test(ca)) throw new HttpError(400, "The CA must be a PEM certificate (-----BEGIN CERTIFICATE-----)");
+  let fingerprint: string | undefined;
+  try {
+    fingerprint = str(b.fingerprint) ? normFingerprint(str(b.fingerprint)) : undefined;
+  } catch (e: any) {
+    throw new HttpError(400, e.message);
+  }
+  if (ca && fingerprint) throw new HttpError(400, "Pin either a CA or a fingerprint, not both");
+  const keys = { username: str(b.username), password: b.password as string };
+  const insecure = url.startsWith("webdav+http://");
+  return { url, keys, ca, fingerprint, insecure, backend: () => openBackend(url, { webdav: { ...keys, ca, fingerprint } }) };
+}
+
+/** Which field is most likely wrong for a WebDAV error, and what to do. */
+function webdavAdvice(e: any, op: string): { field: string | null; hint: string } {
+  const kind = e instanceof WebdavError ? e.kind : "";
+  if (kind === "auth" && e.http === 401) return { field: "password", hint: "The server refused the login. On Nextcloud, use an app password (Settings → Security)." };
+  if (kind === "auth") return { field: "address", hint: op === "delete" ? "The login cannot delete files: prune could not free space." : "The login has no access to this folder." };
+  if (kind === "full") return { field: null, hint: "The server has no space left (507) for this login." };
+  if (kind === "tls") return { field: "certificate", hint: "The certificate is not trusted. Pin its CA or its fingerprint: compare the fingerprint with the one on the server first." };
+  if (kind === "network") return { field: "address", hint: "The server does not answer. Check the address, http:// or https://, and the port." };
+  if (e?.http === 404 || e?.http === 409) return { field: "address", hint: "There is no such folder on the server. Create it first, or check the path." };
+  if (e?.http === 405) return { field: "address", hint: "This address does not take WebDAV. On Nextcloud it is https://<host>/remote.php/dav/files/<user>/<folder>." };
+  return { field: null, hint: "" };
+}
+
+/** WebDAV: write, read and delete a test file, then look for a repository there. */
+async function testWebdav(b: any) {
+  let w;
+  try {
+    w = webdavFromBody(b);
+  } catch (e: any) {
+    return { reachable: false, error: e.message };
+  }
+  const backend = w.backend();
+  const ms = { write: 0, read: 0, delete: 0 };
+  const name = `.arca-test-${randomBytes(4).toString("hex")}`;
+  let op = "write";
+  const t = async (k: keyof typeof ms, fn: () => Promise<unknown>) => {
+    op = k;
+    const t0 = performance.now();
+    await fn();
+    ms[k] = Math.round(performance.now() - t0);
+  };
+  try {
+    const payload = new TextEncoder().encode("arca connection test");
+    await t("write", () => backend.put(name, payload));
+    await t("read", async () => {
+      const got = await backend.get(name);
+      if (got.length !== payload.length) throw new Error("the file read back differs from the one written");
+    });
+    await t("delete", () => backend.delete(name));
+    op = "list";
+    const isRepo = await backend.exists("config");
+    const files = isRepo ? [] : [...(await backend.list("data")), ...(await backend.list("snapshots")), ...(await backend.list("keys"))];
+    const usage = await backend.usage?.().catch(() => null);
+    return { reachable: true, url: w.url, isRepo, empty: !isRepo && files.length === 0, usage: usage ?? null, insecure: w.insecure, ms };
+  } catch (e: any) {
+    const { field, hint } = webdavAdvice(e, op);
+    await backend.delete(name).catch(() => {});
+    // An untrusted certificate: show the one the server sends, to compare and pin.
+    const certificate = e instanceof WebdavError && e.kind === "tls" ? await peerCertificate(parseWebdavUrl(w.url).base).catch(() => null) : null;
+    return { reachable: false, url: w.url, insecure: w.insecure, error: e?.message ?? String(e), davError: { kind: e?.kind ?? "http", http: e?.http ?? null, op, field, hint }, certificate, ms };
+  } finally {
+    await backend.close().catch(() => {});
+  }
+}
+
 /** Is the address reachable, and is there a repository, an empty folder or something else? */
 export async function testStorage(url: string, body: any = {}) {
   if (body?.type === "s3") return testS3(body);
+  if (body?.type === "webdav") return testWebdav(body);
   if (typeof url !== "string" || !url.trim()) throw new HttpError(400, "url is required");
   let backend;
   try {
@@ -331,10 +417,12 @@ export async function createRepo(svc: Service, b: any) {
   const name = checkName("Repository", b.name);
   if (svc.cfg.repos[name]) throw new HttpError(409, `A repository named ${name} already exists`);
   const s3 = b.type === "s3" ? s3FromBody(b) : null;
-  if (!s3 && (typeof b.url !== "string" || !b.url.trim())) throw new HttpError(400, "url is required");
+  // The WebDAV login comes as davUsername / davPassword: "password" is the repository's.
+  const dav = b.type === "webdav" ? webdavFromBody({ ...b, username: b.davUsername, password: b.davPassword }) : null;
+  if (!s3 && !dav && (typeof b.url !== "string" || !b.url.trim())) throw new HttpError(400, "url is required");
   if (typeof b.password !== "string" || b.password.length < 8) throw new HttpError(400, "The password must have at least 8 characters");
-  const url = s3 ? s3.url : b.url.trim();
-  const backend = s3 ? s3.backend() : openBackend(url);
+  const url = s3 ? s3.url : dav ? dav.url : b.url.trim();
+  const backend = s3 ? s3.backend() : dav ? dav.backend() : openBackend(url);
   try {
     if (b.create) {
       if (await backend.exists("config")) throw new HttpError(409, "There is already a repository at this address: connect it instead");
@@ -355,11 +443,20 @@ export async function createRepo(svc: Service, b: any) {
     throw e;
   });
   const keysFile = s3 ? await store(svc).writeSecret(`${name}.s3.json`, JSON.stringify(s3.keys)) : undefined;
+  const dav_ = dav ? await davFiles(svc, name, dav) : undefined;
   await save(svc, (raw) => {
     raw.repos ??= {};
-    raw.repos[name] = { url, passwordFile, ...(s3 ? { s3: { ...(s3.region ? { region: s3.region } : {}), pathStyle: s3.pathStyle, keysFile }, checkReadData: 0.02 } : {}) };
+    raw.repos[name] = { url, passwordFile, ...(s3 ? { s3: { ...(s3.region ? { region: s3.region } : {}), pathStyle: s3.pathStyle, keysFile }, checkReadData: 0.02 } : {}), ...(dav_ ? { webdav: dav_ } : {}) };
   });
   return { name, url, created: !!b.create };
+}
+
+/** The WebDAV login (and the pinned CA) in files of their own next to the config; new names each time. */
+export async function davFiles(svc: Service, name: string, d: ReturnType<typeof webdavFromBody>) {
+  const stamp = Date.now().toString(36);
+  const keysFile = await store(svc).writeSecret(`${name}.webdav-${stamp}.json`, JSON.stringify(d.keys));
+  const caFile = d.ca ? await store(svc).writeSecret(`${name}.webdav-ca-${stamp}.pem`, d.ca) : undefined;
+  return { keysFile, ...(caFile ? { caFile } : {}), ...(d.fingerprint ? { fingerprint: d.fingerprint } : {}) };
 }
 
 export async function updateRepo(svc: Service, name: string, b: any) {
@@ -689,8 +786,10 @@ export async function recoveryInfo(svc: Service) {
     const q = new URLSearchParams();
     if (r.s3?.region) q.set("region", r.s3.region);
     if (r.s3?.pathStyle) q.set("path-style", "1");
-    const url = r.s3 && q.size ? `${r.url}?${q}` : r.url;
-    repos.push({ name, url, id: id?.slice(0, 8) ?? null, ...(r.s3 ? { s3: true } : {}) });
+    // For WebDAV the pinned fingerprint travels in the address; a pinned CA file has to be copied.
+    if (r.webdav?.fingerprint) q.set("fingerprint", r.webdav.fingerprint.replace(/:/g, "").toLowerCase());
+    const url = (r.s3 || r.webdav) && q.size ? `${r.url}?${q}` : r.url;
+    repos.push({ name, url, id: id?.slice(0, 8) ?? null, ...(r.s3 ? { s3: true } : {}), ...(r.webdav ? { webdav: { ca: !!r.webdav.caFile } } : {}) });
   }
   const state = svc.db.getValue<{ saved: Record<string, boolean>; testedAt: string | null }>("recovery-state") ?? { saved: {}, testedAt: null };
   return { version: VERSION, repos, state, restoreBinary: await restoreBinary() };

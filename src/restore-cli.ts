@@ -30,7 +30,9 @@ Commands:
 
 Storage URL: a directory path, local:/path, sftp://user@host[:port]/path
 (SFTP needs the system ssh/sftp and key-based access) or s3://endpoint/bucket[/prefix]
-(s3+http:// for plain http; ?region=…&path-style=1; keys in AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY).
+(s3+http:// for plain http; ?region=…&path-style=1; keys in AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY)
+or webdav://host[:port]/path (webdav+http:// for plain http; login in ARCA_WEBDAV_USER and ARCA_WEBDAV_PASSWORD;
+a server's own certificate: ?fingerprint=<sha256> in the URL or its CA in ARCA_WEBDAV_CA=<PEM file>).
 Password: ARCA_PASSWORD, --password-file / ARCA_PASSWORD_FILE or a terminal prompt.
 The URL can also come from ARCA_REPO. --json: JSON output.
 `;

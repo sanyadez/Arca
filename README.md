@@ -16,7 +16,7 @@ ciphertext. AI agents can use it through its own MCP server: start a backup, loo
 **What does it do?**
 You list the folders to keep — configs, app data, documents — and when to back them up. Arca cuts every file
 into chunks by content, stores each unique chunk once, encrypts it and writes it to the repository: a local
-disk, an SFTP server or an S3 bucket. The next snapshot only uploads what changed. Old snapshots are thinned out by a
+disk, an SFTP server, an S3 bucket or a WebDAV folder (Nextcloud, a NAS). The next snapshot only uploads what changed. Old snapshots are thinned out by a
 retention policy (keep 7 daily, 4 weekly, 12 monthly…), unused data is pruned, and the repository is
 checked regularly by downloading and decrypting part of it.
 
@@ -55,8 +55,8 @@ server. The format is documented in [FORMAT.md](FORMAT.md), so the data can be r
 sample of files and compares them with the snapshot, so a broken repository shows up before you need it.
 
 **The storage moved, or its keys changed. Do I start over?**
-No. In the web UI, the repository's ⋯ menu › Edit connection takes the new S3 endpoint and keys, SFTP host and port or
-folder. Arca saves them only after it finds the same repository there (by its id) and its password opens it, so
+No. In the web UI, the repository's ⋯ menu › Edit connection takes the new S3 endpoint and keys, WebDAV address and login,
+SFTP host and port or folder. Arca saves them only after it finds the same repository there (by its id) and its password opens it, so
 snapshots, sources and schedules carry on. The same menu lists the repository's passwords (add one, remove one, never
 the last) and removes a lock left by a process that crashed. Removing a password changes only that storage: an older copy of the
 repository or of its `keys/` folder still opens with it, since the master key stays the same. If a password was stolen,
@@ -90,7 +90,8 @@ Works now:
 - Deduplication by content-defined chunks (FastCDC), across files and snapshots; zstd compression.
 - AES-256-GCM, a separate key per repository behind a password (scrypt); several passwords per repository.
 - Storage: a local folder, SFTP (through the system OpenSSH), S3-compatible buckets (AWS, Backblaze B2, Cloudflare R2,
-  Hetzner, Wasabi, MinIO…) through Bun's built-in S3 client.
+  Hetzner, Wasabi, MinIO…) through Bun's built-in S3 client, WebDAV (Nextcloud, ownCloud, NAS servers) over plain
+  HTTP requests; a server's own certificate is trusted by pinning its CA or fingerprint.
 - Sources: local folders, folders on other machines over SSH (with an optional forced command), and clients:
   machines that back up their own folders to the server, encrypting locally, append-only.
 - Restore of a whole snapshot or a part of it into a new folder; existing files are never overwritten.

@@ -5,6 +5,15 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
 ## Unreleased
 
+- WebDAV storage (Nextcloud, ownCloud, NAS servers, Apache, rclone; docs/webdav.md): `webdav://host/path`
+  (`webdav+http://` for plain HTTP). The login lives in a file of its own (`webdav.keysFile`, mode 600), never in the
+  address, the API or the logs. Uploads go to a temporary name and are moved into place (`MOVE`); without `MOVE` the
+  size is read back. A server that ignores `Range` works (slower). Network trouble, 429 and 5xx are retried, after
+  `Retry-After`; a refused login, no access (401/403) and a full disk (507) are storage errors, not damage. A server's
+  own certificate is trusted by pinning its CA (`webdav.caFile`) or its SHA-256 fingerprint (`webdav.fingerprint`,
+  `?fingerprint=` for arca-restore); there is no "ignore TLS". arca-restore takes the login from `ARCA_WEBDAV_USER`
+  and `ARCA_WEBDAV_PASSWORD`. FORMAT.md says what locks rely on there.
+
 - Database passwords for dumps on a client: `dumpPasswords` in `client.json` maps a dump pattern to a password file
   on that machine (mode 600, refused otherwise). The client passes it in the dump's environment only; the server, its
   API and logs never get it. The wizard shows how to set it and whether the client has one (docs/dumps.md).

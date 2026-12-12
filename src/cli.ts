@@ -52,6 +52,8 @@ Common options:
   --repo <url>                      path, local:/path, sftp://user@host[:port]/path or
                                     s3://endpoint/bucket[/prefix] (s3+http:// for plain http;
                                     ?region=…&path-style=1; keys in AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY)
+                                    or webdav://host[:port]/path (webdav+http:// for plain http; login in
+                                    ARCA_WEBDAV_USER, ARCA_WEBDAV_PASSWORD; ?fingerprint=… or ARCA_WEBDAV_CA)
   --password-file <file>
   --json                            JSON output
   --version                         version

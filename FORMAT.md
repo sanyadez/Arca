@@ -20,6 +20,19 @@ atomic by itself, so there are no temporary names. Locks rely on the storage bei
 read-after-write and list (AWS S3, Backblaze B2, Cloudflare R2, Wasabi, Hetzner and MinIO are): a lock is written,
 then `locks/` is listed again to see whether another process entered at the same moment.
 
+On a WebDAV server the paths are files under the repository folder. A file is uploaded under a temporary name in the
+same folder (`.arca-tmp-<random>-<name>`) and moved into place (`MOVE`, `Overwrite: T`), so an upload cut off half way
+never looks like a finished file. Temporary names are not listed; one older than a day is deleted when its folder is
+listed. On a server without `MOVE` the file is written in place and its size read back (`HEAD`); a size that differs is
+deleted and the write fails. Folders are created with `MKCOL` and listed with `PROPFIND Depth: 1`, a level at a time.
+A server that ignores `Range` and sends the whole file (200) works too: the part is cut out, only slower.
+
+Locks on WebDAV need no atomic create: each process writes a file of its own random name and lists `locks/` again, as
+on S3. What they rely on is that a file written is seen by the next `PROPFIND`, which holds for a single server
+(Nextcloud, ownCloud, Apache `mod_dav`, nginx, rclone, NAS servers). It does not hold where the WebDAV folder is synced
+between servers with a delay, or served through a cache that answers `PROPFIND` from a stale copy: there two
+processes could both take the lock. Do not run two Arca servers on one repository through such a setup.
+
 ## Keys
 
 `KeyFile = {v:1, created, host, label?, kdf:"scrypt", N, r, p, salt(base64), data(base64)}`; `label` is an optional

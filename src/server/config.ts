@@ -9,6 +9,7 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import type { RetentionPolicy } from "../core/retention";
 import { isS3Url, openBackend, type Backend } from "../backends";
 import { parseS3Url } from "../backends/s3";
+import { isWebdavUrl, normFingerprint, parseWebdavUrl } from "../backends/webdav";
 import { Cron } from "./cron";
 import { commandPlace, isClientSource, isInboxSource, isRemoteSource, openSource, parseClientUrl, type SshExtra } from "../sources";
 import { checkDumpSpec, checkFileName, checkHooks, type CommandConf, type Hooks } from "../sources/command";
@@ -24,6 +25,11 @@ export interface RepoConf {
   checkReadData?: number;
   /** For s3:// addresses: region, path-style addressing and the file with the keys ({"accessKeyId", "secretAccessKey"}). */
   s3?: { region?: string; pathStyle?: boolean; keysFile?: string };
+  /**
+   * For webdav:// addresses: the file with the login ({"username", "password"}, mode 600) and, for a server with its
+   * own certificate, the pinned CA (a PEM file) or the SHA-256 fingerprint of its self-signed certificate.
+   */
+  webdav?: { keysFile?: string; caFile?: string; fingerprint?: string };
   /** Space you allow this repository, in bytes, where the storage cannot tell (S3): feeds "almost full". */
   softLimit?: number;
   /** Restore test: restore a sample of the newest snapshot of each source on a schedule and compare (off by default). */
@@ -165,6 +171,15 @@ export function validateConfig(raw: any, baseDir: string): Config {
       parseS3Url(r.url);
       if (r.s3 !== undefined && (typeof r.s3 !== "object" || r.s3 === null)) err(`repository ${name}: s3 must be an object`);
     } else if (r.s3) err(`repository ${name}: s3 settings are only for s3:// addresses`);
+    if (isWebdavUrl(r.url)) {
+      try {
+        parseWebdavUrl(r.url);
+        if (r.webdav?.fingerprint) normFingerprint(r.webdav.fingerprint);
+      } catch (e: any) {
+        err(`repository ${name}: ${e.message}`);
+      }
+      if (r.webdav !== undefined && (typeof r.webdav !== "object" || r.webdav === null)) err(`repository ${name}: webdav must be an object`);
+    } else if (r.webdav) err(`repository ${name}: webdav settings are only for webdav:// addresses`);
     if (r.softLimit !== undefined && !(Number(r.softLimit) > 0)) err(`repository ${name}: softLimit must be a positive number of bytes`);
     if (r.restoreTest !== undefined) {
       try {
@@ -177,6 +192,7 @@ export function validateConfig(raw: any, baseDir: string): Config {
       ...r,
       passwordFile: r.passwordFile ? abs(r.passwordFile) : undefined,
       ...(r.s3 ? { s3: { ...r.s3, ...(r.s3.keysFile ? { keysFile: abs(r.s3.keysFile) } : {}) } } : {}),
+      ...(r.webdav ? { webdav: { ...r.webdav, ...(r.webdav.keysFile ? { keysFile: abs(r.webdav.keysFile) } : {}), ...(r.webdav.caFile ? { caFile: abs(r.webdav.caFile) } : {}) } } : {}),
     };
   }
   for (const [name, s] of Object.entries<any>(raw.sources ?? {})) {
@@ -269,8 +285,13 @@ export async function loadConfig(path: string): Promise<Config> {
   return validateConfig(JSON.parse(await readFile(p, "utf8")), dirname(p));
 }
 
-/** Open the storage of a repository: S3 keys come from its keys file (or the AWS_* environment). */
+/** Open the storage of a repository: S3 keys and the WebDAV login come from their files (or the environment). */
 export async function repoBackend(r: RepoConf): Promise<Backend> {
+  if (isWebdavUrl(r.url)) {
+    const login = r.webdav?.keysFile ? (JSON.parse(await readFile(r.webdav.keysFile, "utf8")) as { username?: string; password?: string }) : {};
+    const ca = r.webdav?.caFile ? await readFile(r.webdav.caFile, "utf8") : undefined;
+    return openBackend(r.url, { webdav: { username: login.username, password: login.password, ca, fingerprint: r.webdav?.fingerprint } });
+  }
   if (!isS3Url(r.url)) return openBackend(r.url);
   const keys = r.s3?.keysFile ? (JSON.parse(await readFile(r.s3.keysFile, "utf8")) as { accessKeyId?: string; secretAccessKey?: string }) : {};
   return openBackend(r.url, { s3: { region: r.s3?.region, pathStyle: r.s3?.pathStyle, accessKeyId: keys.accessKeyId, secretAccessKey: keys.secretAccessKey } });

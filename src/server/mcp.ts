@@ -83,7 +83,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "repos_list",
-    description: "Repositories (storages) and their maintenance schedules.",
+    description: "Repositories (storages: a folder, SFTP, S3 or WebDAV) and their maintenance schedules.",
     scope: "read",
     inputSchema: obj({}),
     run: async (svc) => svc.reposInfo(),

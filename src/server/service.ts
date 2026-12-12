@@ -88,7 +88,7 @@ export class Service {
     for (const [name, p] of this.repos) {
       const a = this.cfg.repos[name];
       const b = next.repos[name];
-      if (!b || a?.url !== b.url || a?.passwordFile !== b.passwordFile || JSON.stringify(a?.s3 ?? null) !== JSON.stringify(b.s3 ?? null)) {
+      if (!b || a?.url !== b.url || a?.passwordFile !== b.passwordFile || JSON.stringify(a?.s3 ?? null) !== JSON.stringify(b.s3 ?? null) || JSON.stringify(a?.webdav ?? null) !== JSON.stringify(b.webdav ?? null)) {
         this.repos.delete(name);
         void p.then((r) => r.close()).catch(() => {});
       }
@@ -923,6 +923,7 @@ export class Service {
       name,
       url: r.url,
       ...(r.s3 ? { s3: { region: r.s3.region ?? null, pathStyle: !!r.s3.pathStyle } } : {}),
+      ...(r.webdav ? { webdav: { pinned: r.webdav.fingerprint ? "fingerprint" : r.webdav.caFile ? "ca" : null } } : {}),
       softLimit: r.softLimit ?? null,
       prune: r.prune ?? DEFAULT_PRUNE,
       check: r.check ?? DEFAULT_CHECK,
@@ -1168,6 +1169,7 @@ export class Service {
         lastCheck: check && { id: check.id, status: check.status, finished: check.finished, summary: check.summary },
         integrity: integrityView(this.db, name, Object.keys(this.cfg.sources)),
         ...(r.s3 ? { s3: { region: r.s3.region ?? null, pathStyle: !!r.s3.pathStyle } } : {}),
+        ...(r.webdav ? { webdav: { pinned: r.webdav.fingerprint ? "fingerprint" : r.webdav.caFile ? "ca" : null } } : {}),
         softLimit: r.softLimit ?? null,
         prunePause: prunePause(this.db, name),
         damage: loadDamage(this.db, name),

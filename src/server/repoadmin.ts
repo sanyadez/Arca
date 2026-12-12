@@ -9,7 +9,8 @@ import { parseS3Url } from "../backends/s3";
 import { NotFoundError } from "../backends/types";
 import { listLocks, removeLock } from "../core/lock";
 import { Repository } from "../core/repo";
-import { s3FromBody, save, store } from "./admin";
+import { davFiles, s3FromBody, save, store, webdavFromBody } from "./admin";
+import { isWebdavUrl, parseWebdavUrl } from "../backends/webdav";
 import { repoBackend, repoPassword, type RepoConf } from "./config";
 import { HttpError, type Service } from "./service";
 
@@ -23,6 +24,10 @@ async function s3Keys(r: RepoConf): Promise<{ accessKeyId?: string; secretAccess
   return r.s3?.keysFile ? JSON.parse(await readFile(r.s3.keysFile, "utf8")) : {};
 }
 
+async function davLogin(r: RepoConf): Promise<{ username?: string; password?: string }> {
+  return r.webdav?.keysFile ? JSON.parse(await readFile(r.webdav.keysFile, "utf8")) : {};
+}
+
 /** The address of a repository as the form edits it; the secret key never leaves the server. */
 export async function repoConnection(svc: Service, name: string) {
   const r = conf(svc, name);
@@ -30,6 +35,10 @@ export async function repoConnection(svc: Service, name: string) {
     const l = parseS3Url(r.url);
     const k = await s3Keys(r).catch(() => ({}) as { accessKeyId?: string });
     return { type: "s3", url: r.url, endpoint: l.endpoint, bucket: l.bucket, prefix: l.prefix, region: r.s3?.region ?? "", pathStyle: !!r.s3?.pathStyle, accessKeyId: k.accessKeyId ?? "", secretSet: !!(k as any).secretAccessKey };
+  }
+  if (isWebdavUrl(r.url)) {
+    const k = await davLogin(r).catch(() => ({}) as { username?: string; password?: string });
+    return { type: "webdav", url: r.url, address: parseWebdavUrl(r.url).base, username: k.username ?? "", passwordSet: !!k.password, fingerprint: r.webdav?.fingerprint ?? "", caSet: !!r.webdav?.caFile };
   }
   if (r.url.startsWith("sftp://")) {
     const u = new URL(r.url);
@@ -46,13 +55,24 @@ async function target(svc: Service, name: string, b: any) {
     const keys = { accessKeyId: String(b.accessKeyId ?? "").trim() || old.accessKeyId, secretAccessKey: String(b.secretAccessKey ?? "").trim() || old.secretAccessKey };
     if (keys.accessKeyId !== old.accessKeyId && !String(b.secretAccessKey ?? "").trim()) throw new HttpError(400, "A new access key needs its secret key too");
     const s3 = s3FromBody({ ...b, ...keys });
-    return { url: s3.url, s3, backend: s3.backend() };
+    return { url: s3.url, s3, dav: null, backend: s3.backend() };
+  }
+  if (b?.type === "webdav") {
+    // A blank password keeps the saved one (same login); no new CA keeps the pinned one unless a fingerprint replaces it.
+    const old = await davLogin(r).catch(() => ({}) as { username?: string; password?: string });
+    const username = String(b.username ?? "").trim() || old.username;
+    const password = typeof b.password === "string" && b.password ? b.password : username === old.username ? old.password : undefined;
+    if (!password) throw new HttpError(400, "A new login needs its password too");
+    const keepCa = !b.ca && b.keepCa !== false && !b.fingerprint && r.webdav?.caFile ? await readFile(r.webdav.caFile, "utf8").catch(() => undefined) : undefined;
+    const dav = webdavFromBody({ ...b, username, password, ca: b.ca || keepCa });
+    return { url: dav.url, s3: null, dav, backend: dav.backend() };
   }
   const url = typeof b?.url === "string" ? b.url.trim() : "";
   if (!url) throw new HttpError(400, "url is required");
   if (isS3Url(url)) throw new HttpError(400, "An S3 address takes its keys: send type s3 with the fields");
+  if (isWebdavUrl(url)) throw new HttpError(400, "A WebDAV address takes its login: send type webdav with the fields");
   try {
-    return { url, s3: null, backend: openBackend(url) };
+    return { url, s3: null, dav: null, backend: openBackend(url) };
   } catch (e: any) {
     throw new HttpError(400, e.message);
   }
@@ -119,21 +139,25 @@ export async function updateConnection(svc: Service, name: string, b: any) {
   if (!test.same && !confirmed) throw new HttpError(409, test.error ?? "Not the same repository");
   const t = await target(svc, name, b);
   await t.backend.close().catch(() => {});
-  const oldKeys = r.s3?.keysFile;
-  // New keys go to a new file, so a failed save leaves the old one in place.
+  const oldFiles = [r.s3?.keysFile, r.webdav?.keysFile, r.webdav?.caFile].filter(Boolean) as string[];
+  // New keys go to new files, so a failed save leaves the old ones in place.
   const keysFile = t.s3 ? await store(svc).writeSecret(`${name}.s3-${Date.now().toString(36)}.json`, JSON.stringify(t.s3.keys)) : undefined;
+  const dav = t.dav ? await davFiles(svc, name, t.dav) : undefined;
+  const newFiles = [keysFile, dav?.keysFile, dav?.caFile].filter(Boolean) as string[];
   try {
     await save(svc, (raw) => {
       const x = raw.repos[name];
       x.url = t.url;
       if (t.s3) x.s3 = { ...(t.s3.region ? { region: t.s3.region } : {}), pathStyle: t.s3.pathStyle, keysFile };
       else delete x.s3;
+      if (dav) x.webdav = dav;
+      else delete x.webdav;
     });
   } catch (e) {
-    if (keysFile) await rm(keysFile, { force: true });
+    for (const f of newFiles) await rm(f, { force: true });
     throw e;
   }
-  if (oldKeys && oldKeys !== keysFile) await rm(oldKeys, { force: true }).catch(() => {});
+  for (const f of oldFiles) if (!newFiles.includes(f)) await rm(f, { force: true }).catch(() => {});
   svc.db.setValue(`repo-id:${name}`, test.id);
   await svc.computeRepoStats(name).catch(() => {});
   return { name, url: t.url, id: test.id };
