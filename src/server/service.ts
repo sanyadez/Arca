@@ -23,6 +23,7 @@ import { VERSION_STRING } from "../version";
 import { commandPlace, hookPlace, isClientSource, isInboxSource, isRemoteSource, openSource, parseClientUrl, runnerFor } from "../sources";
 import { CommandSource, SshRunner, commandText, defaultFileName, runHook, type CommandResult, type HookResult, type Stage } from "../sources/command";
 import { type Config, type RestoreTestConf, type SourceConf, repoBackend, repoPassword } from "./config";
+import { setSessionDays } from "./auth";
 import { Cron } from "./cron";
 import { RunsDb, type Run, type RunKind } from "./db";
 import { LiveRun } from "./live";
@@ -61,6 +62,25 @@ export class Service {
     this.notifier = new Notifier(this);
     this.inbox = new Inbox(this);
     this.clients = new ClientHub(() => this.cfg, { get: (k) => this.db.getValue(k), set: (k, v) => this.db.setValue(k, v), del: (k) => this.db.deleteValue(k) });
+    this.listenActive = { ...cfg.listen };
+    this.applyServerSettings();
+  }
+
+  /** The address the HTTP server was started on: a changed listen address applies after a restart. */
+  readonly listenActive: { host: string; port: number };
+  private startZone = process.env.TZ;
+
+  /** How this server is labelled: the configured name, else the host name. */
+  get serverName(): string {
+    return this.cfg.name || hostname();
+  }
+
+  /** Time zone and session length apply at once; schedules are matched in local time. */
+  private applyServerSettings() {
+    const tz = this.cfg.timeZone ?? this.startZone;
+    if (tz) process.env.TZ = tz;
+    else delete process.env.TZ;
+    setSessionDays(this.cfg.sessionDays);
   }
 
   /** Switch to a new config without a restart: open repositories whose address or password changed are reopened. */
@@ -78,6 +98,11 @@ export class Service {
     this.cfg.sources = next.sources;
     this.cfg.restoreRoot = next.restoreRoot;
     this.cfg.notifications = next.notifications;
+    this.cfg.name = next.name;
+    this.cfg.timeZone = next.timeZone;
+    this.cfg.sessionDays = next.sessionDays;
+    this.cfg.listen = next.listen;
+    this.applyServerSettings();
     this.log("config changed from the API");
   }
 
@@ -1183,7 +1208,7 @@ export class Service {
     const protectedBytes = sources.reduce((a, s) => a + (s.size ?? 0), 0);
     const stored = repos.reduce((a, r) => a + (r.stats?.stored ?? 0), 0);
     return {
-      server: { version: VERSION_STRING, host: hostname(), restoreRoot: this.cfg.restoreRoot, configFile: this.configStore?.path ?? null, listen: this.cfg.listen, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+      server: { version: VERSION_STRING, host: this.serverName, restoreRoot: this.cfg.restoreRoot, configFile: this.configStore?.path ?? null, listen: this.listenActive, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
       metrics: {
         sources: {
           total: sources.length,

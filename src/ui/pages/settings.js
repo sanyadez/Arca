@@ -1,9 +1,12 @@
 // Settings: what this server is and how it is set up; the web UI's own preferences; the config file.
-import { api, bindLang, can, h, ht, icon, langField, locale, modal, rel, t, tn, toast, toastError, zone } from "../lib.js";
+import { api, bindLang, can, h, ht, icon, langField, locale, modal, raw, rel, t, tn, toast, toastError, zone } from "../lib.js";
 
 export async function page(el, _params, { session }) {
   const s = session.server;
   const isAdmin = can(session, "admin");
+  // Admin: the server's settings from the config, edited here and saved together.
+  let saved = isAdmin ? await api("/api/settings").catch(() => null) : null;
+  let form = saved && formOf(saved);
   const theme = localStorage.getItem("arca-theme") || "system";
   const [version, build] = s.version.split(" ");
 
@@ -13,9 +16,15 @@ export async function page(el, _params, { session }) {
       <div class="stack" style="gap:24px">
         <div class="card">
           <div class="card-head"><span style="display:flex;gap:8px;align-items:center">${icon("server")}${t("Server")}</span></div>
-          ${row(t("Name"), t("How this server is labelled: its host name"), h`<span class="mono">${s.host}</span>`)}
-          ${row(t("Time zone"), t("Schedules run in the server's local time"), h`<span class="mono">${s.timeZone ?? "—"}</span><div class="hint">${t("Change it with the TZ variable of the service.")}</div>`)}
-          ${row(t("Listen address"), t("Change it in the config file; applies after a restart"), h`<span class="mono">${s.listen ? `${s.listen.host}:${s.listen.port}` : "—"}</span>`)}
+          ${saved ? h`
+          ${row(h`${t("Name")}<span class="tag edited" data-edited="name" hidden>${t("Edited")}</span>`, t("How this server is labelled in the interface and in notifications"), h`<input class="input" id="set-name" maxlength="64" value="${form.name}" placeholder="${saved.hostName}">`)}
+          ${row(h`${t("Time zone")}<span class="tag edited" data-edited="timeZone" hidden>${t("Edited")}</span>`, t("Schedules run in this time zone"), zoneSelect(form.timeZone, saved))}
+          ${row(h`${t("Listen address")}<span class="tag edited" data-edited="listen" hidden>${t("Edited")}</span>`, t("Applies after a server restart"), h`<input class="input mono" id="set-listen" value="${form.listen}" spellcheck="false">
+            ${listenText(saved.listenActive) !== listenText(saved.listen) ? h`<div class="hint warn-text">${t("Saved; the server still listens on {addr} until it restarts.", { addr: listenText(saved.listenActive) })}</div>` : ""}`)}`
+          : h`
+          ${row(t("Name"), t("How this server is labelled in the interface and in notifications"), h`<span class="mono">${s.host}</span>`)}
+          ${row(t("Time zone"), t("Schedules run in this time zone"), h`<span class="mono">${s.timeZone ?? "—"}</span>`)}
+          ${row(t("Listen address"), t("Applies after a server restart"), h`<span class="mono">${s.listen ? `${s.listen.host}:${s.listen.port}` : "—"}</span>`)}`}
           ${row("HTTPS", t("Arca serves plain HTTP; put it behind a reverse proxy for HTTPS"), h`<span class="badge ${location.protocol === "https:" ? "ok" : "never"}"><span class="dot"></span>${location.protocol === "https:" ? t("This page came over HTTPS") : t("Not over HTTPS")}</span>`)}
           ${row(t("Restore folder"), t("Restores from the web UI and MCP land below it"), h`<span class="mono">${s.restoreRoot}</span>`)}
         </div>
@@ -23,7 +32,9 @@ export async function page(el, _params, { session }) {
           <div class="card-head"><span style="display:flex;gap:8px;align-items:center">${icon("monitor")}${t("Web UI")}</span></div>
           ${row(t("Theme"), t("Applies to this browser"), h`<div class="seg wide" id="theme">${[["light", "sun", t("Light")], ["dark", "moon", t("Dark")], ["system", "monitor", t("System")]].map(([v, i, l]) => h`<button type="button" data-t="${v}" class="${theme === v ? "on" : ""}">${icon(i)}${l}</button>`)}</div>`)}
           ${row(t("Language"), t("Applies to this browser; the page reloads"), langField("lang-set"))}
-          ${row(t("Session length"), t("12 hours of inactivity, or 30 days with “Keep me signed in”"), h`<span class="muted">${t("Fixed for now")}</span>`)}
+          ${row(h`${t("Session length")}${saved ? h`<span class="tag edited" data-edited="sessionDays" hidden>${t("Edited")}</span>` : ""}`, t("With “Keep me signed in”; otherwise a sign-in ends after 12 hours of inactivity"), saved
+            ? h`<select class="input" id="set-days" aria-label="${t("Session length")}">${[1, 7, 30, 90, 365].map((d) => h`<option value="${d}" ${d === form.sessionDays ? raw("selected") : ""}>${tn("{n} day", "{n} days", d)}</option>`)}</select>`
+            : h`<span class="muted">${t("Set by an admin")}</span>`)}
           ${row(t("All sessions"), t("Ends every web session of your token, including this one. API tokens keep working."), h`<button class="btn secondary" id="out-all">${icon("log-out")}${t("Sign out everywhere")}</button>`)}
         </div>
       </div>
@@ -36,7 +47,8 @@ export async function page(el, _params, { session }) {
         <div class="card pad">
           <h3 style="display:flex;gap:8px;align-items:center">${icon("file")}${t("Config")}</h3>
           <div class="code">${s.configFile ?? t("started without a config file")}</div>
-          <p class="muted small" style="margin:12px 0 0">${t("Changes made in the web UI are written to this file at once, after the whole config has been checked. Edited it by hand? Restart the service to apply it.")}</p>
+          <p class="muted small" style="margin:12px 0 0">${t("Changes made in the web UI are written to this file at once, after the whole config has been checked. Edited it by hand? Reload it from disk.")}</p>
+          ${isAdmin && s.configFile ? h`<div class="cfg-actions"><a class="btn secondary" href="/api/config/file" download>${icon("download")}${t("Download config")}</a><button class="btn secondary" id="cfg-reload">${icon("refresh-cw")}${t("Reload from disk")}</button></div>` : ""}
         </div>
         <div class="card">
           <div class="card-head"><span style="display:flex;gap:8px;align-items:center">${icon("info")}${t("About")}</span><a class="btn secondary sm" href="https://github.com/sanyadez/Arca/releases" target="_blank" rel="noopener">${icon("refresh-cw")}${t("Check for updates")}</a></div>
@@ -49,7 +61,58 @@ export async function page(el, _params, { session }) {
           </dl>
         </div>
       </div>
-    </div>`.s;
+    </div>
+    ${saved ? h`<div class="save-bar" id="save-bar" hidden><span class="dot"></span><span class="grow" id="save-what"></span><button class="btn secondary" id="discard">${t("Discard")}</button><button class="btn primary" id="save">${icon("check")}${t("Save changes")}</button></div>` : ""}`.s;
+
+  const FIELD = { name: t("Name"), timeZone: t("Time zone"), listen: t("Listen address"), sessionDays: t("Session length") };
+  const read = () => ({
+    name: el.querySelector("#set-name").value.trim(),
+    timeZone: el.querySelector("#set-tz").value,
+    listen: el.querySelector("#set-listen").value.trim(),
+    sessionDays: Number(el.querySelector("#set-days").value),
+  });
+  const changed = () => {
+    const now = read();
+    return Object.keys(FIELD).filter((k) => now[k] !== form[k]);
+  };
+  const refresh = () => {
+    const ch = changed();
+    el.querySelectorAll("[data-edited]").forEach((x) => (x.hidden = !ch.includes(x.dataset.edited)));
+    el.querySelector("#save-bar").hidden = !ch.length;
+    el.querySelector("#save-what").textContent = ch.length ? tn("{n} unsaved change: {list}", "{n} unsaved changes: {list}", ch.length, { list: ch.map((k) => FIELD[k]).join(", ") }) : "";
+  };
+  if (saved) {
+    for (const id of ["#set-name", "#set-listen"]) el.querySelector(id).addEventListener("input", refresh);
+    for (const id of ["#set-tz", "#set-days"]) el.querySelector(id).addEventListener("change", refresh);
+    el.querySelector("#discard").onclick = () => page(el, _params, { session });
+    el.querySelector("#save").onclick = async (e) => {
+      const now = read();
+      const m = /^(.+):(\d+)$/.exec(now.listen);
+      if (!m) return toast(t("Listen address: host:port, for example 0.0.0.0:7350"), "error");
+      e.currentTarget.disabled = true;
+      try {
+        saved = await api("/api/settings", { method: "PUT", body: { name: now.name, timeZone: now.timeZone === saved.timeZoneNow && !saved.timeZone ? null : now.timeZone, sessionDays: now.sessionDays, listen: { host: m[1].replace(/^\[|\]$/g, ""), port: Number(m[2]) } } });
+        // The name and the time zone show everywhere: reload so every page uses them.
+        if (now.name !== form.name || now.timeZone !== form.timeZone) return location.reload();
+        toast(t("Settings saved"), "ok");
+        page(el, _params, { session });
+      } catch (err) {
+        toastError(err);
+        e.currentTarget.disabled = false;
+      }
+    };
+  }
+  el.querySelector("#cfg-reload")?.addEventListener("click", async () => {
+    const ok = await modal({ title: t("Reload the config from disk?"), body: h`<p style="margin:0">${t("Arca reads the file again and applies it if it is valid as a whole. Changes on this page that are not saved are dropped.")}</p>`, actions: [{ label: t("Reload from disk"), kind: "primary", value: true }] });
+    if (!ok) return;
+    try {
+      const r = await api("/api/config/reload", { method: "POST" });
+      toast(t("Config reloaded: {sources} and {repos}", { sources: tn("{n} source", "{n} sources", r.sources), repos: tn("{n} repository", "{n} repositories", r.repos) }), "ok");
+      location.reload();
+    } catch (err) {
+      toastError(err);
+    }
+  });
 
   el.querySelectorAll("#theme [data-t]").forEach((b) => (b.onclick = () => {
     document.querySelector(`.seg [data-theme-set="${b.dataset.t}"]`)?.click();
@@ -90,6 +153,22 @@ function channelLine(c) {
         ? [rel(c.last.at), h`<span class="badge ok"><span class="dot"></span>${t("Delivered")}</span>`]
         : [c.created ? t("added {when}", { when: rel(c.created) }) : "", h`<span class="badge never">${icon("circle-help")}${t("Never sent")}</span>`];
   return h`<a class="set-ch" href="#/settings/notifications">${icon(c.type === "telegram" ? "send" : "webhook")}<div class="grow"><div class="nm">${c.name}</div><div class="small muted">${[type, when].filter(Boolean).join(" · ")}</div></div>${badge}</a>`;
+}
+
+const listenText = (l) => (l ? `${l.host.includes(":") ? `[${l.host}]` : l.host}:${l.port}` : "");
+const formOf = (st) => ({ name: st.name ?? "", timeZone: st.timeZone ?? st.timeZoneNow, listen: listenText(st.listen), sessionDays: st.sessionDays });
+
+/** Every IANA zone, its UTC offset now as the meta; the process's zone is the default. */
+function zoneSelect(value, st) {
+  const offset = (z) => {
+    try {
+      return new Intl.DateTimeFormat("en", { timeZone: z, timeZoneName: "longOffset" }).formatToParts(new Date()).find((p) => p.type === "timeZoneName")?.value.replace("GMT", "UTC") || "UTC";
+    } catch {
+      return "";
+    }
+  };
+  const zones = [...new Set([...(Intl.supportedValuesOf?.("timeZone") ?? []), value, st.timeZoneNow, "UTC"])].sort();
+  return h`<select class="input" id="set-tz" aria-label="${t("Time zone")}" data-search="${t("Search {n} time zones…", { n: zones.length })}">${zones.map((z) => h`<option value="${z}" data-meta="${offset(z)}" ${z === value ? raw("selected") : ""}>${z}</option>`)}</select>`;
 }
 
 function row(label, hint, control) {

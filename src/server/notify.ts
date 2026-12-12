@@ -170,7 +170,7 @@ export class Notifier {
   }
 
   private msg(event: Message["event"], severity: Message["severity"], title: string, text: string, extra: Partial<Message> = {}): Message {
-    return { event, severity, title, text, time: new Date().toISOString(), server: hostname(), ...extra };
+    return { event, severity, title, text, time: new Date().toISOString(), server: (this.host.cfg.name || hostname()), ...extra };
   }
 
   // ── events ──
@@ -303,7 +303,7 @@ export class Notifier {
           state[k] = { since: now.toISOString(), lastSent: minute };
           changed = true;
           const w = this.host.weekSummary();
-          this.deliverTo(ch, this.msg("weekly-summary", p.sources.length ? "warning" : "info", w.title, w.text, { subject: { kind: "server", name: hostname() } }));
+          this.deliverTo(ch, this.msg("weekly-summary", p.sources.length ? "warning" : "info", w.title, w.text, { subject: { kind: "server", name: (this.host.cfg.name || hostname()) } }));
         }
       }
     }

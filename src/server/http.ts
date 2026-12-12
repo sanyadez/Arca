@@ -12,7 +12,6 @@ import { allowed, handleMcp, ownerFilter, publicOrigin } from "./mcp";
 import { HttpError, type Service } from "./service";
 import type { Run } from "./db";
 import { VERSION, VERSION_STRING } from "../version";
-import { hostname } from "node:os";
 import { isClientSource, parseClientUrl } from "../sources";
 
 export { authenticate, hashToken } from "./auth";
@@ -92,6 +91,10 @@ const ROUTES: [string, string, TokenConf["scopes"][number], Handler][] = [
     const b = await jsonBody(r);
     return admin.retentionPreview(String(b.schedule ?? ""), b.retention ?? {});
   }],
+  ["GET", "/api/settings", "admin", async (s) => admin.serverSettings(s)],
+  ["PUT", "/api/settings", "admin", async (s, _p, r) => admin.setServerSettings(s, await jsonBody(r))],
+  ["GET", "/api/config/file", "admin", async (s) => admin.configFile(s)],
+  ["POST", "/api/config/reload", "admin", async (s) => admin.reloadConfig(s)],
   ["GET", "/api/recovery", "read", async (s) => admin.recoveryInfo(s)],
   ["PUT", "/api/recovery", "admin", async (s, _p, r) => admin.setRecoveryState(s, await jsonBody(r))],
   ["GET", "/api/sources/:name", "read", async (s, p) => s.sourceDetail(p.name!)],
@@ -323,7 +326,7 @@ async function clientApi(svc: Service, who: TokenConf, req: Request, url: URL): 
     const sources = Object.entries(svc.cfg.sources)
       .filter(([, s]) => isClientSource(s.path) && parseClientUrl(s.path).client === name)
       .map(([n, s]) => ({ name: n, path: parseClientUrl(s.path).path, repo: s.repo, schedule: s.schedule ?? null }));
-    return Response.json({ client: name, server: { version: VERSION_STRING, host: hostname() }, sources }, { headers: noStore });
+    return Response.json({ client: name, server: { version: VERSION_STRING, host: svc.serverName }, sources }, { headers: noStore });
   }
   if (p === "/poll" && req.method === "GET") {
     return Response.json(await svc.clients.poll(name, Number(url.searchParams.get("wait") ?? 25) * 1000, req.signal), { headers: noStore });
@@ -344,7 +347,7 @@ export function makeHandler(svc: Service) {
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
     try {
-      if (url.pathname === "/api/health") return Response.json({ ok: true, version: VERSION_STRING, host: hostname() });
+      if (url.pathname === "/api/health") return Response.json({ ok: true, version: VERSION_STRING, host: svc.serverName });
       // The forced command for SSH hosts: no secret in it, and the install command checks its hash.
       if (url.pathname === "/arca-src.sh" && req.method === "GET")
         return new Response(commands.arcaSrc.text, { headers: { "Content-Type": "text/x-shellscript; charset=utf-8", "Cache-Control": "no-cache" } });
@@ -414,7 +417,8 @@ export function makeHandler(svc: Service) {
         const p = match(pattern, url.pathname);
         if (!p || method !== req.method) continue;
         if (!allowed(who, scope)) return Response.json({ error: `Missing scope "${scope}"` }, { status: 403 });
-        return Response.json(await h(svc, p, req, who, url), { headers: noStore });
+        const out = await h(svc, p, req, who, url);
+        return out instanceof Response ? out : Response.json(out, { headers: noStore });
       }
       return Response.json({ error: "Not found" }, { status: 404 });
     } catch (e: any) {

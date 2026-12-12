@@ -6,8 +6,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, rm, stat } from "node:fs/promises";
-import { networkInterfaces } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { hostname, networkInterfaces } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import { openBackend } from "../backends";
 import { s3Url } from "../backends/s3";
 import { Repository } from "../core/repo";
@@ -37,7 +37,7 @@ import {
   REPEAT_MS,
   tokenHint,
 } from "./notify";
-import { CHANNEL_NAME, checkRestoreTest } from "./config";
+import { CHANNEL_NAME, checkRestoreTest, validateConfig } from "./config";
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 const SCOPES = ["read", "backup", "restore", "admin", "client", "inbox"] as const;
@@ -612,6 +612,65 @@ export function retentionPreview(schedule: string, policy: RetentionPolicy) {
 }
 
 // ── recovery kit ──
+
+// ── server settings (Settings page) ──
+
+export function serverSettings(svc: Service) {
+  return {
+    name: svc.cfg.name ?? null,
+    hostName: hostname(),
+    timeZone: svc.cfg.timeZone ?? null,
+    timeZoneNow: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    listen: svc.cfg.listen,
+    listenActive: svc.listenActive,
+    sessionDays: svc.cfg.sessionDays ?? 30,
+    configFile: svc.configStore?.path ?? null,
+  };
+}
+
+/** Name, time zone and session length apply at once; a new listen address after a restart. */
+export async function setServerSettings(svc: Service, b: any) {
+  if (!b || typeof b !== "object") throw new HttpError(400, "Expected a JSON object");
+  await save(svc, (raw) => {
+    if ("name" in b) {
+      const v = typeof b.name === "string" ? b.name.trim() : "";
+      if (v) raw.name = v;
+      else delete raw.name;
+    }
+    if ("timeZone" in b) {
+      if (b.timeZone) raw.timeZone = b.timeZone;
+      else delete raw.timeZone;
+    }
+    if ("sessionDays" in b) {
+      // The default is not written, so the file keeps only what was chosen.
+      if (Number(b.sessionDays) === 30) delete raw.sessionDays;
+      else raw.sessionDays = Number(b.sessionDays);
+    }
+    if ("listen" in b) raw.listen = { host: String(b.listen?.host ?? "").trim(), port: Number(b.listen?.port) };
+  });
+  return serverSettings(svc);
+}
+
+/** The config file as it is on disk, to keep a copy. Secrets are in their own files, not in it. */
+export async function configFile(svc: Service) {
+  const st = store(svc);
+  return new Response(await readFile(st.path), {
+    headers: { "Content-Type": "application/json", "Content-Disposition": `attachment; filename="${basename(st.path)}"`, "Cache-Control": "no-store" },
+  });
+}
+
+/** Read the config file again after a hand edit: applied only when it is valid as a whole. */
+export async function reloadConfig(svc: Service) {
+  const st = store(svc);
+  let cfg;
+  try {
+    cfg = validateConfig(await st.readRaw(), st.dir);
+  } catch (e: any) {
+    throw new HttpError(400, String(e?.message ?? e).replace(/^Config: /, ""));
+  }
+  svc.applyConfig(cfg);
+  return { ...serverSettings(svc), sources: Object.keys(cfg.sources).length, repos: Object.keys(cfg.repos).length };
+}
 
 export async function recoveryInfo(svc: Service) {
   const repos = [];

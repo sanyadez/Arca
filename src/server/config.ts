@@ -99,6 +99,12 @@ export interface TokenConf {
 
 export interface Config {
   listen: { host: string; port: number };
+  /** How this server is labelled in the web UI and notifications; the host name when unset. */
+  name?: string;
+  /** IANA time zone schedules run in; the process's own (TZ) when unset. */
+  timeZone?: string;
+  /** How long "Keep me signed in" lasts, in days (30 when unset). */
+  sessionDays?: number;
   dataDir: string;
   /** Directory the API/MCP may restore into (only into its subdirectories). */
   restoreRoot: string;
@@ -129,6 +135,21 @@ export function validateConfig(raw: any, baseDir: string): Config {
     sources: {},
     notifications: [],
   };
+  if (raw.name !== undefined) {
+    if (typeof raw.name !== "string" || !/^[^\x00-\x1f\x7f]{1,64}$/.test(raw.name.trim()) ) err("name: 1 to 64 characters");
+    cfg.name = raw.name.trim();
+  }
+  if (raw.timeZone !== undefined) {
+    if (typeof raw.timeZone !== "string" || !validTimeZone(raw.timeZone)) err(`timeZone: unknown time zone "${raw.timeZone}"`);
+    cfg.timeZone = raw.timeZone;
+  }
+  if (raw.sessionDays !== undefined) {
+    const d = raw.sessionDays;
+    if (!Number.isInteger(d) || d < 1 || d > 365) err("sessionDays: a whole number of days from 1 to 365");
+    cfg.sessionDays = d;
+  }
+  if (typeof cfg.listen.host !== "string" || !cfg.listen.host) err("listen.host is required");
+  if (!Number.isInteger(cfg.listen.port) || cfg.listen.port < 1 || cfg.listen.port > 65535) err("listen.port: 1 to 65535");
   for (const t of cfg.tokens) {
     if (!t.name || !/^[0-9a-f]{64}$/.test(t.sha256 ?? "")) err(`token ${t.name ?? "?"}: name and sha256 (64 hex) are required`);
     if (!Array.isArray(t.scopes) || t.scopes.length === 0) err(`token ${t.name}: scopes are required`);
@@ -232,6 +253,15 @@ export function validateConfig(raw: any, baseDir: string): Config {
     });
   }
   return cfg;
+}
+
+export function validTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: tz });
+    return tz.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 export async function loadConfig(path: string): Promise<Config> {

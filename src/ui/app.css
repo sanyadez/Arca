@@ -1271,3 +1271,17 @@ div.rt-list.show-phone:not(.card) { margin-top: 16px; border: 1px solid var(--bo
   .ph-grow { flex: 1; justify-content: center; }
 }
 .ph-hist .badge { min-width: 76px; }
+/* Settings: edited fields and the save bar */
+.tag.edited { margin-left: 8px; font-weight: 400; }
+.tag.edited[hidden], .save-bar[hidden] { display: none; }
+.save-bar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; gap: 12px; margin: 24px -32px -32px; padding: 12px 32px; background: var(--surface); border-top: 1px solid var(--border); font-size: var(--text-sm); color: var(--text-muted); }
+.save-bar .grow { flex: 1; }
+.save-bar .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+.cfg-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+.cfg-actions .btn { justify-content: center; }
+@media (max-width: 767px) {
+  .save-bar { margin: 16px -16px 0; padding: 10px 16px; bottom: calc(56px + env(safe-area-inset-bottom, 0px)); flex-wrap: wrap; }
+  .save-bar .grow { flex-basis: calc(100% - 20px); }
+  .save-bar .btn { flex: 1; justify-content: center; }
+  .cfg-actions { grid-template-columns: 1fr; }
+}

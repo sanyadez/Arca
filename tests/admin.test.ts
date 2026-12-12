@@ -171,3 +171,41 @@ describe("previews and recovery", () => {
     expect(info.state.testedAt).toBeTruthy();
   });
 });
+
+describe("server settings", () => {
+  test("name, time zone and session length apply at once; listen after a restart", async () => {
+    const tz = process.env.TZ;
+    try {
+      const before = await j(await call("GET", "/api/settings"));
+      expect(before).toMatchObject({ name: null, sessionDays: 30 });
+      expect((await call("PUT", "/api/settings", { timeZone: "Mars/Olympus" })).status).toBe(400);
+      expect((await call("PUT", "/api/settings", { sessionDays: 0 })).status).toBe(400);
+      expect((await call("PUT", "/api/settings", { listen: { host: "0.0.0.0", port: 70000 } })).status).toBe(400);
+      const s = await j(await call("PUT", "/api/settings", { name: " vault ", timeZone: "America/New_York", sessionDays: 7, listen: { host: "0.0.0.0", port: 8417 } }));
+      expect(s).toMatchObject({ name: "vault", timeZone: "America/New_York", timeZoneNow: "America/New_York", sessionDays: 7, listen: { host: "0.0.0.0", port: 8417 } });
+      expect(s.listenActive).toEqual(before.listenActive);
+      expect(await onDisk()).toMatchObject({ name: "vault", timeZone: "America/New_York", sessionDays: 7 });
+      expect((await j(await handler(new Request("http://x/api/health")))).host).toBe("vault");
+
+      // A hand edit, then Reload from disk; a broken file is refused and changes nothing.
+      const raw = await onDisk();
+      await writeFile(cfgPath, JSON.stringify({ ...raw, name: "edited" }));
+      expect((await j(await call("POST", "/api/config/reload"))).name).toBe("edited");
+      await writeFile(cfgPath, JSON.stringify({ ...raw, timeZone: "Nowhere/Here" }));
+      expect((await call("POST", "/api/config/reload")).status).toBe(400);
+      expect(svc.serverName).toBe("edited");
+
+      const file = await call("GET", "/api/config/file");
+      expect(file.headers.get("content-disposition")).toContain("config.json");
+      expect(JSON.parse(await file.text()).timeZone).toBe("Nowhere/Here");
+
+      await writeFile(cfgPath, JSON.stringify(raw));
+      const back = await j(await call("PUT", "/api/settings", { name: "", timeZone: null, sessionDays: 30, listen: before.listen }));
+      expect(back.name).toBeNull();
+      expect((await onDisk()).name).toBeUndefined();
+    } finally {
+      if (tz === undefined) delete process.env.TZ;
+      else process.env.TZ = tz;
+    }
+  });
+});

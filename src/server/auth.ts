@@ -14,7 +14,11 @@ import type { RunsDb } from "./db";
 export const SESSION_COOKIE = "arca_session";
 export const CSRF_HEADER = "x-arca-request";
 const SHORT_TTL = 12 * 3600_000; // idle limit of a browser session
-const LONG_TTL = 30 * 86400_000; // "keep me signed in"
+let LONG_TTL = 30 * 86400_000; // "keep me signed in": sessionDays in the config
+
+export function setSessionDays(days: number | undefined) {
+  LONG_TTL = (days ?? 30) * 86400_000;
+}
 
 export function hashToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
