@@ -8,7 +8,7 @@ import { chmod, mkdir, readFile, readlink, stat, symlink, writeFile } from "node
 import { join } from "node:path";
 import { SshSource, parseFindOutput, parseSshUrl } from "../src/sources/ssh";
 import { openSource } from "../src/sources";
-import { LocalSource } from "../src/core/source";
+import { CACHE_SIGNATURE, LocalSource } from "../src/core/source";
 import { backup } from "../src/core/backup";
 import { restore } from "../src/core/restore";
 import { cleanup, makeTree, newRepo, prng, tmp } from "./helpers";
@@ -106,6 +106,15 @@ describe("ssh source", () => {
         expect(Buffer.compare(await readFile(join(out, long)), await readFile(join(root, long)))).toBe(0);
         expect((await stat(join(out, long))).mtimeMs).toBe(Math.floor((await stat(join(root, long))).mtimeMs));
         await expect(readFile(join(out, "node_modules/pkg/index.js"))).rejects.toThrow();
+
+        // Caches: the tags are read with the same two requests, so an old arca-src will do.
+        await mkdir(join(root, "a cache/in"), { recursive: true });
+        await writeFile(join(root, "a cache/CACHEDIR.TAG"), `${CACHE_SIGNATURE}\n`);
+        await writeFile(join(root, "a cache/in/f"), "x");
+        const opts = { forced: mode === "forced", sshCommand: cmd, skipCaches: true };
+        const without = await source(`ssh://bk@host${root}`, ssh, opts).list();
+        expect(without.skipped).toEqual([{ path: "a cache", why: "cache" }]);
+        expect(without.entries.map((e) => e.path).sort()).toEqual((await new LocalSource(root, { skipCaches: true }).list()).entries.map((e) => e.path).sort());
       }
     }, 60_000);
   }

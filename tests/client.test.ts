@@ -1,6 +1,6 @@
 // Clients (`arca client`): jobs over long poll, backup through the storage proxy, the proxy's append-only rules.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { validateConfig } from "../src/server/config";
 import { Service } from "../src/server/service";
@@ -120,6 +120,22 @@ describe("client end to end", () => {
     await restore(repo, snaps[0]!.snapshot.tree, out);
     expect(await readFile(join(out, "big.bin"))).toEqual(await readFile(join(src, "big.bin")));
     expect(await Bun.file(join(out, "node_modules/pkg/index.js")).exists()).toBe(false);
+
+    // Caches: the client skips them itself. One older than the option would skip nothing, and the run says so.
+    await mkdir(join(src, "cache"));
+    await writeFile(join(src, "cache/CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55\n");
+    await writeFile(join(src, "cache/junk"), "x");
+    svc.cfg.sources.lap!.skipCaches = true;
+    const skipped = await svc.runBackup("lap", "test").done;
+    expect(skipped.details.stats.files).toBe(first.details.stats.files + 1);
+    expect(skipped.summary).not.toContain("update the client");
+    const clients = svc.clients as any;
+    const real = clients.backup;
+    clients.backup = async (...a: unknown[]) => ({ ...(await real.apply(clients, a)), options: undefined });
+    expect((await svc.runBackup("lap", "test").done).summary).toContain("update the client");
+    clients.backup = real;
+    delete svc.cfg.sources.lap!.skipCaches;
+    await rm(join(src, "cache"), { recursive: true });
 
     // A second run reuses everything; retention (last: 1) runs on the server and leaves one snapshot.
     await writeFile(join(src, "new.txt"), "new file\n");

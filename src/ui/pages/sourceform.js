@@ -98,6 +98,8 @@ export async function page(el, params, { session, navigate }) {
     cpath: "",
     repo: repos[0] ?? "",
     exclude: [],
+    skipCaches: true,
+    oneFilesystem: false,
     schedMode: "daily",
     time: "03:30",
     day: "0",
@@ -146,7 +148,7 @@ export async function page(el, params, { session, navigate }) {
 
   if (editing) {
     const d = await api(`/api/sources/${encodeURIComponent(editing)}`);
-    Object.assign(st, { name: d.name, nameTouched: true, repo: d.repo, exclude: [...d.exclude], retention: d.retention ?? {}, retPreset: d.retention ? "custom" : "everything", step: 4 });
+    Object.assign(st, { name: d.name, nameTouched: true, repo: d.repo, exclude: [...d.exclude], skipCaches: d.skipCaches, oneFilesystem: d.oneFilesystem, retention: d.retention ?? {}, retPreset: d.retention ? "custom" : "everything", step: 4 });
     const m = /^ssh:\/\/(?:([^@/]+)@)?([^/:]+)(?::(\d+))?(\/.*)$/.exec(d.path);
     const c = /^client:\/\/([^/]+)(\/.*)$/.exec(d.path);
     if (d.hooks) {
@@ -357,6 +359,10 @@ export async function page(el, params, { session, navigate }) {
             const on = v.patterns.every((x) => st.exclude.includes(x));
             return h`<button type="button" class="btn secondary preset ${on ? "on" : ""}" data-preset="${k}">${icon(on ? "check" : v.icon)}${v.label}</button>`;
           })}</div></div>
+        <div class="stack" style="border-top:1px solid var(--border);padding-top:14px;gap:12px">
+          <label class="switch" style="align-items:flex-start"><input type="checkbox" id="f-caches" ${st.skipCaches ? raw("checked") : ""}><span>${t("Skip caches")}<span class="muted small" style="display:block">${ht("Folders their program marked as a cache with a {file} file. They can be made again.", { file: h`<span class="mono">CACHEDIR.TAG</span>` })}</span></span></label>
+          ${st.type === "ssh" ? "" : h`<label class="switch" style="align-items:flex-start"><input type="checkbox" id="f-onefs" ${st.oneFilesystem ? raw("checked") : ""}><span>${t("Stay on one file system")}<span class="muted small" style="display:block">${ht("Other disks, NAS shares and {proc} mounted inside the folder stay out. Btrfs subvolumes count as other file systems.", { proc: h`<span class="mono">/proc</span>` })}</span></span></label>`}
+        </div>
       </div>`;
   }
 
@@ -388,6 +394,8 @@ export async function page(el, params, { session, navigate }) {
       card.outerHTML = String(excludesCard());
       bindExcludes();
     });
+    $("#f-caches")?.addEventListener("change", (e) => (st.skipCaches = e.target.checked));
+    $("#f-onefs")?.addEventListener("change", (e) => (st.oneFilesystem = e.target.checked));
     el.querySelectorAll("[data-preset]").forEach((b) => (b.onclick = () => {
       const pats = PRESETS[b.dataset.preset].patterns;
       const on = pats.every((x) => st.exclude.includes(x));
@@ -770,7 +778,7 @@ export async function page(el, params, { session, navigate }) {
   const formKey = () => {
     const c = st.cmd;
     return JSON.stringify([
-      st.type, st.name, st.path, st.host, st.user, st.port, st.rpath, st.forced, st.client, st.cpath, st.repo, st.exclude, (st.patternDraft ?? "").trim(),
+      st.type, st.name, st.path, st.host, st.user, st.port, st.rpath, st.forced, st.client, st.cpath, st.repo, st.exclude, st.skipCaches, st.oneFilesystem, (st.patternDraft ?? "").trim(),
       schedule(), st.retention, st.maxMiB, st.maxFiles, st.types, st.description, st.runOn, st.password, st.clearPassword, st.hooks,
       [c.preset, c.mode, c.container, c.db, c.user, c.file, c.command, c.fileName, c.timeoutVal, c.timeoutUnit, c.minVal, c.minUnit],
     ]);
@@ -1576,6 +1584,7 @@ export async function page(el, params, { session, navigate }) {
       ${card(t("What"), 1, [
         ...(p ? [[t("Folders"), h`${t("{n} of {total}", { n: kept.length, total: top.length })}${kept.length && kept.length < top.length ? h`: <span class="mono small">${kept.map((d) => d.path).join(", ")}</span>` : ""}`], [t("Size"), h`<span class="mono">~${bytes(p.size - excludedSize())}</span>`]] : []),
         [t("Excludes"), st.exclude.length ? h`<span class="chips-row">${st.exclude.map((x) => h`<span class="tag">${x}</span>`)}</span>` : t("Nothing excluded")],
+        ...(st.skipCaches || (st.oneFilesystem && st.type !== "ssh") ? [[t("Also skipped"), [st.skipCaches ? t("caches") : "", st.oneFilesystem && st.type !== "ssh" ? t("other file systems") : ""].filter(Boolean).join(", ")]] : []),
       ])}
       ${hooksCard}
       ${card(t("When"), 2, [[t("Runs"), cronText(schedule())], ...(schedule() ? [["Cron", h`<span class="mono">${schedule()}</span>`], [t("Next run"), h`<span class="mono" id="rv-next">…</span>`]] : [])])}
@@ -1831,6 +1840,7 @@ export async function page(el, params, { session, navigate }) {
       repo: st.repo,
       schedule: schedule() || undefined,
       exclude: isCmd() ? undefined : st.exclude,
+      ...(isCmd() ? {} : { skipCaches: st.skipCaches, oneFilesystem: st.type !== "ssh" && st.oneFilesystem }),
       retention: st.retention,
       // a new SSH source uses the server's source key; an edited one keeps its own (the server keeps it)
       ssh: overSsh() ? { forced: isCmd() || st.forced, identity: editing ? undefined : key?.identity, sshOptions: ["StrictHostKeyChecking=accept-new"] } : undefined,

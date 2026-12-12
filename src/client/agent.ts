@@ -258,7 +258,7 @@ export class ClientAgent {
       }
       const backend = new RemoteBackend({ server: this.cfg.server, token: this.cfg.token, repo: job.repo, ranged: job.ranged });
       repo = await Repository.open(backend, job.password);
-      from = job.command ? new CommandSource(runner, job.command, job.command.fileName ?? defaultFileName(job.source, job.command), undefined, hostname()) : new LocalSource(job.path);
+      from = job.command ? new CommandSource(runner, job.command, job.command.fileName ?? defaultFileName(job.source, job.command), undefined, hostname()) : new LocalSource(job.path, { skipCaches: job.skipCaches, oneFilesystem: job.oneFilesystem });
       const r = await withLock(repo, false, `backup ${job.source} (client ${hostname()})`, () =>
         backup(repo!, {
           from,
@@ -271,7 +271,7 @@ export class ClientAgent {
           onLog: (stage, text) => logs.push({ stage, text }),
         }),
       );
-      report = { ok: true, result: { id: r.id, changed: r.changed, stats: r.snapshot.stats!, errors: r.errors.slice(0, 200), command: from instanceof CommandSource ? from.result : undefined } };
+      report = { ok: true, result: { options: true, id: r.id, changed: r.changed, stats: r.snapshot.stats!, errors: r.errors.slice(0, 200), command: from instanceof CommandSource ? from.result : undefined } };
       this.log(`run #${job.runId}: snapshot ${r.id.slice(0, 8)}, ${r.changed} changed, ${r.errors.length} errors`);
     } catch (e: any) {
       const cancelled = e?.name === "AbortError";

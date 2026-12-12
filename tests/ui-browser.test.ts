@@ -1359,6 +1359,27 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
     }
   }, 60_000);
 
+  test("source form: what is skipped, as the source has it, also on a phone", async () => {
+    const name = "documents-with-a-rather-long-name";
+    try {
+      await browser.viewport(1440, 900);
+      await browser.go(`sources/${name}/edit`);
+      await browser.eval(`document.querySelector('[data-go="1"]')?.click()`);
+      for (let i = 0; i < 40 && !(await browser.eval(`document.querySelector("#f-caches") !== null`)); i++) await Bun.sleep(100);
+      // an existing source: both off
+      expect(await browser.eval(`[document.querySelector("#f-caches").checked, document.querySelector("#f-onefs").checked]`)).toEqual([false, false]);
+      await browser.viewport(390, 844);
+      expect(await browser.eval(`document.documentElement.scrollWidth`)).toBe(390);
+      await browser.eval(`document.querySelector("#f-onefs").click()`);
+      expect(await browser.eval(`document.querySelector("#f-onefs").checked`)).toBe(true);
+      await browser.eval(`document.querySelector("#f-onefs").click()`); // nothing left to save
+      expect(browser.errors).toEqual([]);
+    } finally {
+      await browser.eval(`location.hash = "#/"`);
+      await browser.viewport(1440, 900);
+    }
+  }, 30_000);
+
   test("a wrong or empty time keeps Next and Save off", async () => {
     await browser.viewport(1440, 900);
     await browser.go("sources/documents-with-a-rather-long-name/edit");

@@ -27,6 +27,8 @@ Usage: arca <command> [options]
 Commands:
   init                              create a repository
   backup <dir> [--exclude P]...     snapshot a directory (--tag, --source, --exclude-file);
+                                    --exclude-caches: not what is in folders with CACHEDIR.TAG;
+                                    --one-file-system: do not enter other mounted file systems;
                                     dir may be ssh://user@host[:port]/path (--ssh-forced, -i key)
   snapshots                         list snapshots
   ls <snapshot> [path] [-r]         snapshot contents (snapshot: id, prefix or latest)
@@ -165,6 +167,8 @@ async function main(argv: string[]) {
       version: { type: "boolean", short: "V" },
       exclude: { type: "string", multiple: true },
       "exclude-file": { type: "string" },
+      "exclude-caches": { type: "boolean" },
+      "one-file-system": { type: "boolean" },
       "ssh-forced": { type: "boolean" },
       identity: { type: "string", short: "i" },
       tag: { type: "string", multiple: true },
@@ -247,7 +251,7 @@ async function main(argv: string[]) {
         if (!root) throw new Error("Specify a directory");
         const exclude = [...(o.exclude ?? [])];
         if (o["exclude-file"]) exclude.push(...(await readFile(o["exclude-file"], "utf8")).split("\n"));
-        const from = openSource(root, { forced: o["ssh-forced"], identity: o.identity });
+        const from = openSource(root, { forced: o["ssh-forced"], identity: o.identity }, { skipCaches: o["exclude-caches"], oneFilesystem: o["one-file-system"] });
         const r = await withLock(repo, false, "backup", () =>
           backup(repo, { from, exclude, tags: o.tag, source: o.source?.at(-1) }),
         ).finally(() => from.close());

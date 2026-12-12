@@ -73,6 +73,10 @@ export interface SourceConf {
   repo: string;
   schedule?: string;
   exclude?: string[];
+  /** Leave out the contents of folders marked with CACHEDIR.TAG. Absent: off (new sources of the web UI and the API get it on). */
+  skipCaches?: boolean;
+  /** Do not enter other file systems mounted below the folder. Not for ssh://. */
+  oneFilesystem?: boolean;
   tags?: string[];
   retention?: RetentionPolicy;
   owner?: string;
@@ -249,6 +253,8 @@ export function validateConfig(raw: any, baseDir: string): Config {
     if (!cfg.repos[s.repo]) err(`source ${name}: unknown repository "${s.repo}"`);
     if (s.schedule) new Cron(s.schedule);
     if (s.restoreTest !== undefined && s.restoreTest !== "inherit" && s.restoreTest !== "skip") err(`source ${name}: restoreTest is "inherit" or "skip"`);
+    for (const k of ["skipCaches", "oneFilesystem"] as const) if (s[k] !== undefined && typeof s[k] !== "boolean") err(`source ${name}: ${k} is true or false`);
+    if (s.oneFilesystem && s.path.startsWith("ssh://")) err(`source ${name}: oneFilesystem is for folders of the server and of clients, not over SSH`);
     const path = isRemoteSource(s.path) ? s.path : abs(s.path);
     if (isInboxSource(path)) {
       if (path !== `inbox://${name}`) err(`source ${name}: an inbox source has the path inbox://${name}`);

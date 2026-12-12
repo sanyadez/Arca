@@ -103,7 +103,7 @@ export async function page(el, { name }, { session, navigate }) {
             <dt>${t("Timeout")}</dt><dd class="mono small">${duration(d.command.timeoutSec ?? 3600)}</dd>
             <dt>${t("Fails below")}</dt><dd class="mono small">${bytes(d.command.minBytes ?? 1024)}</dd>
             ${d.command.preset === "postgres" || d.command.preset === "mysql" ? h`<dt>${t("Password")}</dt><dd class="small">${d.command.passwordSet ? t("Saved") : t("None")}</dd>` : ""}</dl></div>`
-          : h`<div class="card pad side-card"><h3>${t("Excludes")}</h3>${d.exclude.length ? h`<div class="chips-row">${d.exclude.map((x) => h`<span class="tag">${x}</span>`)}</div>` : h`<span class="muted">${t("Nothing is excluded.")}</span>`}</div>`}
+          : h`<div class="card pad side-card"><h3>${t("Excludes")}</h3>${d.exclude.length ? h`<div class="chips-row">${d.exclude.map((x) => h`<span class="tag">${x}</span>`)}</div>` : h`<span class="muted">${t("Nothing is excluded.")}</span>`}${d.skipCaches || d.oneFilesystem ? h`<div class="muted small" style="margin-top:10px">${t("Also skipped")}: ${[d.skipCaches ? t("caches") : "", d.oneFilesystem ? t("other file systems") : ""].filter(Boolean).join(", ")}</div>` : ""}</div>`}
           ${d.hooks ? h`<div class="card pad side-card"><h3>${t("Before and after")}</h3><dl class="kv">
             ${d.hooks.before ? h`<dt>${t("Before")}</dt><dd class="mono small" style="word-break:break-all;text-align:left">${d.hooks.before.command}</dd>` : ""}
             ${d.hooks.after ? h`<dt>${t("After")}</dt><dd class="mono small" style="word-break:break-all;text-align:left">${d.hooks.after.command}</dd>` : ""}</dl></div>` : ""}

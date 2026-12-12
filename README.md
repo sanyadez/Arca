@@ -86,7 +86,8 @@ can be restored even when nothing is left of the server. The word reads and soun
 
 Works now:
 
-- Snapshots of folders with excludes; a repeated snapshot reads only changed files (size, mtime, inode).
+- Snapshots of folders with excludes, without caches (`CACHEDIR.TAG`) and, if you want, without other mounted file
+  systems; a repeated snapshot reads only changed files (size, mtime, inode).
 - Deduplication by content-defined chunks (FastCDC), across files and snapshots; zstd compression.
 - AES-256-GCM, a separate key per repository behind a password (scrypt); several passwords per repository.
 - Storage: a local folder, SFTP (through the system OpenSSH), S3-compatible buckets (AWS, Backblaze B2, Cloudflare R2,

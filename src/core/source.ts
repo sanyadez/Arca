@@ -25,6 +25,50 @@ export interface ListResult {
   /** Every directory comes before its contents. */
   entries: SourceEntry[];
   errors: { path: string; error: string }[];
+  /** Folders kept empty, their contents left out on purpose (ListOptions). */
+  skipped?: { path: string; why: "cache" | "filesystem" }[];
+}
+
+/** What a folder source leaves out by itself, besides the exclude patterns. */
+export interface ListOptions {
+  /** Contents of folders marked as a cache (CACHEDIR.TAG with the right signature); the tag itself is kept. */
+  skipCaches?: boolean;
+  /** Contents of other file systems mounted below the folder (a NAS, /proc); the mount point is kept. */
+  oneFilesystem?: boolean;
+}
+
+export const CACHE_TAG = "CACHEDIR.TAG";
+/** https://bford.info/cachedir/: a file only named so does not make a folder a cache. */
+export const CACHE_SIGNATURE = "Signature: 8a477f597d28d172789f06886806bc55";
+
+/** Whether what the reader returns starts with the signature. */
+async function hasSignature(r: ByteReader): Promise<boolean> {
+  const buf = new Uint8Array(CACHE_SIGNATURE.length);
+  let n = 0;
+  while (n < buf.length) {
+    const k = await r.read(buf, n, buf.length - n);
+    if (!k) break;
+    n += k;
+  }
+  return n === buf.length && new TextDecoder().decode(buf) === CACHE_SIGNATURE;
+}
+
+/** Drop the contents of cache folders from a listing already made (a remote source). The root counts as no cache. */
+export async function dropCaches(l: ListResult, read: (paths: string[]) => AsyncGenerator<ReadItem>): Promise<ListResult> {
+  const tags = l.entries.filter((e) => e.type === "file" && e.path.endsWith(`/${CACHE_TAG}`) && e.size >= CACHE_SIGNATURE.length && e.size < 1 << 20).map((e) => e.path);
+  const caches = new Set<string>();
+  for await (const f of read(tags)) if (f.reader && (await hasSignature(f.reader))) caches.add(f.path.slice(0, -CACHE_TAG.length - 1));
+  if (!caches.size) return l;
+  const inside = (path: string) => {
+    for (let i = path.indexOf("/"); i > 0; i = path.indexOf("/", i + 1)) if (caches.has(path.slice(0, i))) return path.slice(0, i);
+    return null;
+  };
+  const entries = l.entries.filter((e) => {
+    const c = inside(e.path);
+    return c === null || e.path === `${c}/${CACHE_TAG}`;
+  });
+  const skipped = [...caches].filter((c) => inside(c) === null).map((path) => ({ path, why: "cache" as const }));
+  return { ...l, entries, skipped: [...(l.skipped ?? []), ...skipped] };
 }
 
 export interface FolderSummary {
@@ -86,7 +130,10 @@ export class LocalSource implements Source {
   readonly root: string;
   readonly label: string;
   readonly host = undefined;
-  constructor(root: string) {
+  constructor(
+    root: string,
+    private opts: ListOptions = {},
+  ) {
     this.root = resolve(root);
     this.label = this.root;
   }
@@ -95,6 +142,7 @@ export class LocalSource implements Source {
     const st = await lstat(this.root).catch(() => null);
     if (!st?.isDirectory()) throw new Error(`Not a directory: ${this.root}`);
     const res: ListResult = { entries: [], errors: [] };
+    const skipped: NonNullable<ListResult["skipped"]> = (res.skipped = []);
     const walk = async (rel: string) => {
       let names: string[];
       try {
@@ -102,6 +150,11 @@ export class LocalSource implements Source {
       } catch (e: any) {
         res.errors.push({ path: rel, error: e?.message ?? String(e) });
         return false;
+      }
+      // The folder somebody chose to back up is not skipped as a whole, even if it is marked.
+      if (rel && this.opts.skipCaches && names.includes(CACHE_TAG) && (await this.isCacheTag(`${rel}/${CACHE_TAG}`))) {
+        skipped.push({ path: rel, why: "cache" });
+        names = [CACHE_TAG];
       }
       for (const name of names) {
         const r = rel ? `${rel}/${name}` : name;
@@ -112,6 +165,10 @@ export class LocalSource implements Source {
           if (s.isDirectory()) {
             if (skipDir?.(r)) continue;
             const at = res.entries.push({ ...base, type: "dir", size: 0 }) - 1;
+            if (this.opts.oneFilesystem && s.dev !== st.dev) {
+              skipped.push({ path: r, why: "filesystem" });
+              continue;
+            }
             // Unreadable directory: drop its own entry too, the error is already recorded.
             if (!(await walk(r))) res.entries.splice(at, res.entries.length - at);
           } else if (s.isFile()) res.entries.push({ ...base, type: "file" });
@@ -125,6 +182,21 @@ export class LocalSource implements Source {
     };
     await walk("");
     return res;
+  }
+
+  private async isCacheTag(rel: string): Promise<boolean> {
+    const path = join(this.root, rel);
+    try {
+      if (!(await lstat(path)).isFile()) return false; // a link or a pipe is no tag
+      const fh = await open(path, "r");
+      try {
+        return await hasSignature({ read: async (b, o, l) => (await fh.read(b, o, l, null)).bytesRead });
+      } finally {
+        await fh.close();
+      }
+    } catch {
+      return false; // it cannot be read: back the folder up, the error is reported then
+    }
   }
 
   async *read(paths: string[]): AsyncGenerator<ReadItem> {

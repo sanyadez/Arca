@@ -66,6 +66,7 @@ offline. In the config file, the path of such a source is `client://<client>/<fo
     "repo": "laptop",
     "schedule": "0 13 * * *",
     "exclude": [".cache/", "node_modules/"],
+    "skipCaches": true,
     "retention": { "daily": 14, "monthly": 6 }
   }
 }

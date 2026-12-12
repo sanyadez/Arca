@@ -88,7 +88,7 @@ describe("repositories and sources", () => {
     expect((await j(bad)).error).toContain("unknown repository");
     const ok = await call("POST", "/api/sources", { name: "docs", path: join(dir, "src"), repo: "main", schedule: "30 2 * * *", exclude: ["*.log"], retention: { daily: 7, last: 0 } });
     expect(ok.status).toBe(200);
-    expect((await onDisk()).sources.docs).toEqual({ path: join(dir, "src"), repo: "main", schedule: "30 2 * * *", exclude: ["*.log"], retention: { daily: 7 } });
+    expect((await onDisk()).sources.docs).toEqual({ path: join(dir, "src"), repo: "main", schedule: "30 2 * * *", exclude: ["*.log"], skipCaches: true, retention: { daily: 7 } });
     // applied live: the new source backs up without a restart
     const b = await j(await call("POST", "/api/sources/docs/backup?wait=1"));
     expect(b.status).toBe("ok");

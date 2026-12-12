@@ -446,14 +446,14 @@ export class Service {
   private async backupOnce(sourceName: string, s: SourceConf, repo: Repository, ctl: JobControl, runId: number, trigger: string) {
     {
       const tags = [...(s.tags ?? []), triggerTag(trigger)];
-      let r: { id: string; changed: number; stats: NonNullable<Snapshot["stats"]>; errors: { path: string; error: string }[]; unreadable?: Map<string, string>; stages?: Stage[]; command?: CommandResult | null };
+      let r: { options?: boolean; id: string; changed: number; stats: NonNullable<Snapshot["stats"]>; errors: { path: string; error: string }[]; unreadable?: Map<string, string>; stages?: Stage[]; command?: CommandResult | null };
       if (isClientSource(s.path)) {
         // The client chunks, encrypts and writes through the storage proxy; this repository only reads the result.
-        r = await this.clients.backup(sourceName, { runId, kind: "backup", source: sourceName, url: s.path, exclude: s.exclude ?? [], tags, owner: s.owner, repo: s.repo, ...(s.command ? { command: s.command } : {}), ...(s.hooks ? { hooks: s.hooks } : {}) }, ctl, repo);
+        r = await this.clients.backup(sourceName, { runId, kind: "backup", source: sourceName, url: s.path, exclude: s.exclude ?? [], skipCaches: s.skipCaches, oneFilesystem: s.oneFilesystem, tags, owner: s.owner, repo: s.repo, ...(s.command ? { command: s.command } : {}), ...(s.hooks ? { hooks: s.hooks } : {}) }, ctl, repo);
         await repo.reloadIndex();
       } else {
         await repo.reloadIndex();
-        const from = s.command ? await this.commandSource(sourceName, s) : openSource(s.path, s.ssh);
+        const from = s.command ? await this.commandSource(sourceName, s) : openSource(s.path, s.ssh, s);
         if (from instanceof CommandSource) ctl.log("command", `Running on ${from.runner.where}: ${commandText(s.command!)}`);
         const b = await withLock(repo, false, `backup ${sourceName}`, () =>
           backup(repo, { from, source: sourceName, exclude: s.command ? undefined : s.exclude, tags, owner: s.owner, signal: ctl.signal, onProgress: ctl.progress, onLog: ctl.log }),
@@ -463,6 +463,8 @@ export class Service {
       }
       const st = r.stats;
       let summary = `+${formatBytes(st.newBytes)}, ${r.changed} file${r.changed === 1 ? "" : "s"} changed · snapshot ${r.id.slice(0, 8)}`;
+      const ignored = isClientSource(s.path) && !s.command && (s.skipCaches || s.oneFilesystem) && !r.options;
+      if (ignored) ctl.log("client", "This client is older than the server and knows neither cache folders nor file system limits: nothing was skipped. Update Arca on it.");
       let forgotten: string[] = [];
       if (s.retention && !isEmptyPolicy(s.retention)) {
         const f = await withLock(repo, false, `forget ${sourceName}`, () =>
@@ -472,6 +474,7 @@ export class Service {
         if (forgotten.length) summary += ` · retention removed ${forgotten.length}`;
       }
       if (r.errors.length) summary = `${r.errors.length} file${r.errors.length === 1 ? "" : "s"} unreadable · ${summary}`;
+      if (ignored) summary += " · update the client: it does not skip caches or other file systems yet";
       // Damaged snapshot files no longer stop the backup, but they must stay visible until someone removes them.
       if (!forgotten.length) await repo.listSnapshots(); // refresh repo.unreadable (cheap: snapshots are cached)
       const badSnaps = [...repo.unreadable].map(([id, reason]) => ({ id, reason }));
@@ -479,7 +482,7 @@ export class Service {
         summary = `${badSnaps.length} damaged snapshot${badSnaps.length === 1 ? "" : "s"} in the repository (${badSnaps.map((b) => b.id.slice(0, 12)).join(", ")}) · ${summary}`;
       if (s.command) summary = `${formatBytes(st.bytes)} ${s.command.preset === "custom" ? "output" : "dump"} · ${summary.replace(/, \d+ files? changed/, "")}`;
       return {
-        status: (r.errors.length || badSnaps.length ? "warning" : "ok") as "ok" | "warning" | "error",
+        status: (r.errors.length || badSnaps.length || (ignored && s.oneFilesystem) ? "warning" : "ok") as "ok" | "warning" | "error",
         summary,
         snapshot: r.id,
         stages: r.stages,
@@ -1092,6 +1095,8 @@ export class Service {
         next: s.schedule ? (this.cron(s.schedule).next()?.toISOString() ?? null) : null,
         retention: s.retention ?? null,
         exclude: s.exclude ?? [],
+        skipCaches: !!s.skipCaches,
+        oneFilesystem: !!s.oneFilesystem,
         ...(isInboxSource(s.path) ? { inbox: s.inbox ?? null, description: s.description ?? null } : {}),
         ...(s.command ? { command: commandInfo(s.command) } : {}),
         ...(s.hooks ? { hooks: s.hooks } : {}),

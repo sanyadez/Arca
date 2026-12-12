@@ -41,6 +41,8 @@ export interface ClientJob {
   /** Folder on the client machine. */
   path: string;
   exclude: string[];
+  skipCaches?: boolean;
+  oneFilesystem?: boolean;
   tags: string[];
   owner?: string;
   repo: string;
@@ -53,6 +55,8 @@ export interface ClientJob {
 }
 
 export interface ClientBackupResult {
+  /** The client knows skipCaches and oneFilesystem; an older one ignores them without a word. */
+  options?: boolean;
   id: string;
   changed: number;
   stats: { files: number; dirs: number; bytes: number; newBlobs: number; newBytes: number; errors: number; seconds: number };
@@ -269,6 +273,8 @@ export class ClientHub {
       source: sourceName,
       path,
       exclude: job.exclude,
+      ...(job.skipCaches ? { skipCaches: true } : {}),
+      ...(job.oneFilesystem ? { oneFilesystem: true } : {}),
       tags: job.tags,
       owner: job.owner,
       repo: job.repo,

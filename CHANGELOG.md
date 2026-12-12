@@ -40,6 +40,15 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
   page shown from memory while offline says when that data is from ("Showing data from 06:05").
 - Tests no longer leave folders and pid files in /tmp; the code itself leaves nothing there.
 
+### What a source leaves out
+
+- Skip caches: what is in folders marked with `CACHEDIR.TAG` (the signature is checked, not only the name) is left
+  out; the folder and the tag stay. On for new sources, off for existing ones; local, SSH and client folders.
+- Stay on one file system: a backup of `/` or `/srv` does not enter a NAS share, another disk or `/proc` mounted below
+  it. Off by default; local and client folders.
+- Both are in the source's Excludes; `arca backup --exclude-caches --one-file-system` on the command line. The run's
+  log names what was skipped.
+
 ### S3: protection from deletion
 
 - Buckets with object lock: objects are written with `Content-MD5`, which AWS asks for there. Checked on a test server
@@ -52,8 +61,8 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
 - [docs/s3.md](docs/s3.md): a versioned bucket, a key for Arca without `DeleteObjectVersion` and without rights to
   change the bucket (policy for AWS and MinIO), a lifecycle rule for old versions, object lock; what this protects
   against and what not; recovery after a malicious deletion (rewind the prefix to the moment before it, then
-  `check --read-data`), tried on MinIO. Object lock is tried on MinIO only: on AWS, writes may need a
-  `Content-MD5` header that Arca's S3 client does not send, so press Test connection after turning it on.
+  `check --read-data`), tried on MinIO. Object lock is tried on MinIO only, so press Test connection after
+  turning it on elsewhere.
 - Versioning suspended without object lock is a yellow warning on the card too: new backups are not protected.
 
 ### Web UI fixes after the beta.6 review

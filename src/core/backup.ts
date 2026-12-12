@@ -208,6 +208,10 @@ async function run(repo: Repository, o: BackupOptions): Promise<BackupResult> {
   };
   await compare("", parentTree);
   prog.toRead = toRead.length;
+  for (const [why, what] of [["cache", "Cache folders skipped"], ["filesystem", "Other file systems not entered"]] as const) {
+    const paths = (listed.skipped ?? []).filter((x) => x.why === why && nodeOf.has(x.path)).map((x) => x.path);
+    if (paths.length) log("scan", `${what}: ${paths.slice(0, 20).join(", ")}${paths.length > 20 ? ` and ${paths.length - 20} more` : ""}`);
+  }
   for (const e of listed.errors) log("scan", `Cannot read ${e.path || "/"}: ${e.error}`);
   log(
     "scan",

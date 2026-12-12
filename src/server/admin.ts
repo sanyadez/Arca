@@ -77,6 +77,7 @@ function sourceFromBody(b: any, name?: string): SourceConf {
   if (b.command && /^client:\/\/[^/]+$/.test(s.path)) s.path += "/";
   if (b.schedule) s.schedule = String(b.schedule).trim();
   if (Array.isArray(b.exclude) && b.exclude.length) s.exclude = b.exclude.map(String).map((x: string) => x.trim()).filter(Boolean);
+  for (const k of ["skipCaches", "oneFilesystem"] as const) if (typeof b[k] === "boolean" && !b.command && b.type !== "inbox") s[k] = b[k];
   if (Array.isArray(b.tags) && b.tags.length) s.tags = b.tags.map(String);
   if (b.retention && typeof b.retention === "object") {
     const r: RetentionPolicy = {};
@@ -133,6 +134,7 @@ export async function createSource(svc: Service, b: any) {
   const name = checkName("Source", b.name);
   if (svc.cfg.sources[name]) throw new HttpError(409, `A source named ${name} already exists`);
   const s = sourceFromBody(b, name);
+  if (!s.command && !s.path.startsWith("inbox://")) s.skipCaches ??= true;
   if (s.command && typeof b.password === "string" && b.password) s.command.passwordFile = await dumpPassword(svc, name, b.password);
   try {
     await save(svc, (raw) => {
@@ -158,6 +160,9 @@ export async function updateSource(svc: Service, name: string, b: any) {
     const old = raw.sources[name]?.ssh;
     if (s.ssh && !s.ssh.identity && old?.identity) s.ssh.identity = old.identity;
     // Set elsewhere (the repository's restore test), not by the source form.
+    // An edit that does not name them (a script, an older tab) leaves these as they were.
+    if (!s.command && !s.path.startsWith("inbox://")) for (const k of ["skipCaches", "oneFilesystem"] as const) if (s[k] === undefined && raw.sources[name]?.[k] !== undefined) s[k] = raw.sources[name][k];
+    if (s.path.startsWith("ssh://") && b.oneFilesystem === undefined) delete s.oneFilesystem;
     if (raw.sources[name]?.restoreTest && s.restoreTest === undefined) s.restoreTest = raw.sources[name].restoreTest;
     raw.sources[name] = s;
   });

@@ -2,7 +2,7 @@
  * Source by URL: a path is a local directory, `ssh://user@host[:port]/path` is over SSH,
  * `client://<client>/path` is a folder on a machine running `arca client` (the backup runs there, not here).
  */
-import { LocalSource, type Source } from "../core/source";
+import { type ListOptions, LocalSource, type Source } from "../core/source";
 import { SshSource, parseSshUrl, type SshSourceOptions } from "./ssh";
 import { LocalRunner, SshRunner, type Runner } from "./command";
 
@@ -64,10 +64,13 @@ export function runnerFor(place: CommandPlace, ssh: SshExtra = {}): Runner {
   throw new Error("A client runs its own commands");
 }
 
-export function openSource(path: string, ssh: SshExtra = {}): Source {
-  if (path.startsWith("ssh://")) return new SshSource({ ...parseSshUrl(path), ...ssh });
+export function openSource(path: string, ssh: SshExtra = {}, o: ListOptions = {}): Source {
+  if (path.startsWith("ssh://")) {
+    if (o.oneFilesystem) throw new Error("Staying on one file system works for folders of this machine and of clients, not over SSH");
+    return new SshSource({ ...parseSshUrl(path), ...ssh, skipCaches: o.skipCaches });
+  }
   if (isClientSource(path)) throw new Error(`${path} is backed up by the client on that machine, not by the server`);
   if (isInboxSource(path)) throw new Error(`${path} receives uploads from agents; it has nothing to read`);
   if (isRemoteSource(path)) throw new Error(`Unknown source type: ${path}`);
-  return new LocalSource(path);
+  return new LocalSource(path, o);
 }

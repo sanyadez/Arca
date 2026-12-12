@@ -9,7 +9,7 @@
  * (scripts/arca-src.sh) — then we send only `arca-src list|read <base64url root>`,
  * and the script decides what exactly to run. The find/tar commands here and in the script must match.
  */
-import type { ListResult, ReadItem, Source, SourceEntry } from "../core/source";
+import { dropCaches, type ListResult, type ReadItem, type Source, type SourceEntry } from "../core/source";
 import { type SshConn, shQuote, sshCloseMaster, sshOptionArgs, sshTarget } from "../ssh";
 import { StreamBuf, tarMembers } from "./tar";
 
@@ -18,6 +18,8 @@ export interface SshSourceOptions extends SshConn {
   path: string;
   /** The key on the source is bound to the forced command arca-src. */
   forced?: boolean;
+  /** Leave out the contents of cache folders (ListOptions). */
+  skipCaches?: boolean;
   /** How to run ssh (tests substitute their own). */
   sshCommand?: string[];
 }
@@ -107,7 +109,9 @@ export class SshSource implements Source {
     if (code !== 0 && out.length === 0) throw new Error(`${this.label}: ${errLines.at(-1) ?? `ssh exit code ${code}`}`);
     const entries = parseFindOutput(out);
     // find order: a directory always comes before its contents (depth-first and breadth-first alike) — as required.
-    return { entries, errors: errLines.map((e) => ({ path: "", error: e })) };
+    const listed = { entries, errors: errLines.map((e) => ({ path: "", error: e })) };
+    // The tags are read like any files, so every version of arca-src can do it.
+    return this.o.skipCaches ? dropCaches(listed, (paths) => this.read(paths)) : listed;
   }
 
   async *read(paths: string[]): AsyncGenerator<ReadItem> {
