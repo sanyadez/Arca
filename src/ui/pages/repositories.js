@@ -628,6 +628,9 @@ export async function repoDialog() {
       m.davBody = davBody;
       const davReady = () => { const b = davBody(); return !!(b.address && b.username && b.password); };
       let davTested = null; // the WebDAV settings of the last successful test (JSON)
+      // The settings a shown test result is for: once they change the result no longer says anything, and goes.
+      const shownFor = { dav: null, s3: null };
+      const changedNote = () => h`<div class="notice warn">${icon("triangle-alert")}<div>${t("Settings changed since the test: test the connection again.")}</div></div>`.s;
       const s3Ready = () => { const b = s3Body(); return !!(b.endpoint && b.bucket && b.accessKeyId && b.secretAccessKey); };
       const sync = () => {
         $("#pass").textContent = pass;
@@ -638,6 +641,8 @@ export async function repoDialog() {
         m.querySelectorAll(".dav-only").forEach((x) => x.classList.toggle("hidden", !dav));
         m.querySelectorAll(".not-s3").forEach((x) => x.classList.toggle("hidden", s3 || dav));
         const db = davBody();
+        if (shownFor.dav !== null && shownFor.dav !== JSON.stringify(db)) ($("#dav-res").innerHTML = changedNote()), (shownFor.dav = null);
+        if (shownFor.s3 !== null && shownFor.s3 !== JSON.stringify(s3Body())) ($("#s3-res").innerHTML = changedNote()), (shownFor.s3 = null);
         $("#dav-http").classList.toggle("hidden", !/^(webdav\+)?http:\/\//i.test(db.address));
         $("#dav-test").disabled = !davReady();
         $("#dav-test-hint").textContent = davReady() ? t("Writes, reads and deletes one small test file") : t("Fill in the address, login and password first");
@@ -715,6 +720,7 @@ export async function repoDialog() {
           r = { reachable: false, error: e.message };
         }
         s3Tested = null;
+        shownFor.s3 = JSON.stringify(body);
         if (r.reachable) {
           const create = state.mode === "create";
           const where = body.prefix ? `${body.prefix.split("/").filter(Boolean).join("/")}/` : t("the bucket root");
@@ -759,6 +765,7 @@ export async function repoDialog() {
           r = { reachable: false, error: e.message };
         }
         davTested = null;
+        shownFor.dav = JSON.stringify(body);
         box.innerHTML = davResult(r, state.mode === "create").s;
         if (r.reachable) {
           if (r.empty || r.isRepo) davTested = JSON.stringify(body);
@@ -825,13 +832,13 @@ export async function repoDialog() {
 /** The result of a WebDAV connection test: what is there, or what failed and which field to fix; an untrusted certificate with a button to pin it. */
 export function davResult(r, create) {
   if (r.reachable) {
-    const head = r.isRepo ? t("Connected · found an Arca repository") : r.empty ? t("Connected · the folder is empty") : t("Connected · the folder already has files");
-    const ok = r.isRepo ? !create : r.empty || !create;
+    const head = r.isRepo ? t("Connected · found an Arca repository") : !create ? t("No Arca repository here") : r.empty ? t("Connected · the folder is empty") : t("Connected · the folder already has files");
+    const ok = r.isRepo ? !create : r.empty && create;
     const u = r.usage;
     return h`<div class="notice ${ok ? "ok" : "warn"}">${icon(ok ? "circle-check" : "triangle-alert")}<div><b style="font-weight:500">${head}</b>
       <div class="mono small muted" style="margin-top:4px">PUT ${r.ms.write}ms · GET ${r.ms.read}ms · DELETE ${r.ms.delete}ms${u ? ` · ${t("{used} of {total}", { used: bytes(u.used), total: bytes(u.total) })}` : ""}</div>
       ${r.isRepo && create ? h`<div class="small" style="margin-top:4px">${t("Switch to Connect existing and enter its password.")}</div>` : ""}
-      ${!r.isRepo && !r.empty ? h`<div class="small" style="margin-top:4px">${t("Choose another folder, or Connect existing.")}</div>` : ""}
+      ${!r.isRepo && !create ? h`<div class="small" style="margin-top:4px">${t("Check the folder, or choose Create new to make a repository here.")}</div>` : !r.isRepo && !r.empty ? h`<div class="small" style="margin-top:4px">${t("Choose another folder, or Connect existing.")}</div>` : ""}
       ${r.insecure ? h`<div class="small" style="margin-top:4px">${t("Plain http: the login crosses the network unencrypted.")}</div>` : ""}
       ${r.inPlace ? h`<div class="small" style="margin-top:4px">${t("This server (or a proxy in front of it) refuses MOVE: files are written in place and their size is read back. A cut-off upload can leave a short file under its real name; check finds it.")}</div>` : ""}</div></div>`;
   }
