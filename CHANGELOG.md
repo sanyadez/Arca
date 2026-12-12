@@ -57,6 +57,21 @@ a format change always bumps `FORMAT_VERSION` and is mentioned here.
   backup is saved. A restore test stopped by the storage or the folder without finding damage shows as **Not
   finished** (yellow) on the repository and source cards, the run page and in the notification; the run stays Error.
   Each source card shows its own result. Overview lists a failed or stopped restore test and a paused prune.
+- Web UI, medium audit items: Inter and a monospace font (latin and cyrillic, only the weights in use) ship inside the
+  binary with their licenses; no request leaves for a font CDN. Until the first backup, Overview shows a first-run
+  checklist (repository, source, recovery kit) with Back up now. When the server does not answer, a page keeps its
+  title and the last data it showed, says it is waiting, and its buttons are off until the server is back. The source
+  chart has round axis steps and points; on a phone the source page has Snapshots / Runs / Settings tabs and a notice
+  for a failed last run. A run page has Open snapshot, Back up again, Copy path for a failed file, links in its details
+  and what retention and prune did after it. Repositories, Access and Runs (Filters) fit a phone. Snapshots has a date
+  range, select all shown, busy days that fold into "N more", and Compare for two snapshots of one source
+  (`browse?against=`). Overview names the cause for an inbox: "Upload token expired", "Last upload rejected".
+- Settings can be edited: name, time zone, listen address and session length (new optional config keys `name`,
+  `timeZone`, `sessionDays`; `GET/PUT /api/settings`). The config can be downloaded (`GET /api/config/file`) and
+  reloaded from disk after a check (`POST /api/config/reload`). HTTPS stays outside: put a reverse proxy in front.
+- Source wizard: a folder tree with select all, schedule cards with the cron line and the next five runs, a timeline of
+  what retention keeps (the retention preview also returns `points`), a review with the repository and Back up now
+  after saving. A client that cannot list containers says why; the restore test settings fit a phone.
 - Edit connection: when the server has no record of the repository id and the old address does not answer, it says it
   cannot confirm the repository is the same one and asks for an explicit confirmation of the id.
 
