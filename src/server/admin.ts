@@ -22,7 +22,7 @@ import { SshRunner } from "../sources/command";
 import { parseSshUrl } from "../sources/ssh";
 import { hashToken } from "./auth";
 import type { Config, RestoreTestConf, SourceConf, TokenConf } from "./config";
-import { Cron } from "./cron";
+import { Cron, CronError } from "./cron";
 import { HttpError, type Service } from "./service";
 import { VERSION } from "../version";
 import {
@@ -691,7 +691,8 @@ export function cronPreview(expr: string) {
     }
     return { valid: true, next };
   } catch (e: any) {
-    return { valid: false, error: e.message, next: [] };
+    // reason, field and value: the web UI says it in the reader's language
+    return { valid: false, error: e.message, next: [], ...(e instanceof CronError ? { reason: e.reason, field: e.field ?? null, value: e.value, min: e.min ?? null, max: e.max ?? null } : {}) };
   }
 }
 

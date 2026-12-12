@@ -855,7 +855,7 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
       type("#f-cron", "61 99 * *");
       out.pending = $("#next").disabled;
       await w(900);
-      out.badCron = { next: $("#next").disabled, foot: $(".wiz-foot .grow").textContent.includes("not valid"), review: $("[data-go='4']").disabled };
+      out.badCron = { next: $("#next").disabled, foot: $(".wiz-foot .grow").textContent.includes("not valid"), review: $("[data-go='4']").disabled, why: $("#next-runs").textContent.trim() };
       type("#f-cron", "0 4 * * *");
       await w(900);
       out.goodCron = $("#next").disabled;
@@ -899,7 +899,7 @@ describe.skipIf(!CHROME)("web UI in a browser", () => {
       badName: { next: true, field: expect.stringContaining("lowercase"), foot: true },
       goodName: { next: false, err: true },
       pending: true,
-      badCron: { next: true, foot: true, review: true },
+      badCron: { next: true, foot: true, review: true, why: "A cron expression has 5 fields: minute, hour, day of month, month, day of week" },
       goodCron: false,
       notice: true,
       asks: { dialogs: 1, title: true },

@@ -22,24 +22,40 @@ interface Field {
   any: boolean;
 }
 
-function parseField(src: string, min: number, max: number, names?: string[], nameBase = 0): Field {
+/** A schedule that cannot be parsed; `reason`, `field` and `value` let the web UI say it in the reader's language. */
+export class CronError extends Error {
+  constructor(
+    message: string,
+    readonly reason: "fields" | "value" | "step" | "range",
+    readonly value: string,
+    readonly field?: "minute" | "hour" | "day" | "month" | "weekday",
+    readonly min?: number,
+    readonly max?: number,
+  ) {
+    super(message);
+  }
+}
+
+type FieldName = NonNullable<CronError["field"]>;
+
+function parseField(field: FieldName, src: string, min: number, max: number, names?: string[], nameBase = 0): Field {
   const set = new Set<number>();
   const val = (s: string) => {
     const i = names?.indexOf(s.toLowerCase()) ?? -1;
     const n = i >= 0 ? i + nameBase : Number(s);
-    if (!Number.isInteger(n) || n < min || n > max) throw new Error(`Invalid value "${s}" in schedule`);
+    if (!Number.isInteger(n) || n < min || n > max) throw new CronError(`Invalid value "${s}" in schedule (${field}: ${min}–${max})`, "value", s, field, min, max);
     return n;
   };
   for (const part of src.split(",")) {
     const [range, stepS] = part.split("/");
     const step = stepS === undefined ? 1 : Number(stepS);
-    if (!Number.isInteger(step) || step < 1) throw new Error(`Invalid step "${stepS}" in schedule`);
+    if (!Number.isInteger(step) || step < 1) throw new CronError(`Invalid step "${stepS}" in schedule`, "step", String(stepS), field);
     let lo: number, hi: number;
     if (range === "*") [lo, hi] = [min, max];
     else if (range!.includes("-")) {
       const [a, b] = range!.split("-");
       [lo, hi] = [val(a!), val(b!)];
-      if (lo > hi) throw new Error(`Invalid range "${range}" in schedule`);
+      if (lo > hi) throw new CronError(`Invalid range "${range}" in schedule`, "range", String(range), field);
     } else {
       lo = val(range!);
       hi = stepS === undefined ? lo : max;
@@ -54,14 +70,14 @@ export class Cron {
   constructor(readonly expr: string) {
     const e = ALIASES[expr.trim().toLowerCase()] ?? expr.trim();
     const parts = e.split(/\s+/);
-    if (parts.length !== 5) throw new Error(`Schedule must have 5 fields: "${expr}"`);
-    const dow = parseField(parts[4]!, 0, 7, DAYS);
+    if (parts.length !== 5) throw new CronError(`Schedule must have 5 fields: "${expr}"`, "fields", expr);
+    const dow = parseField("weekday", parts[4]!, 0, 7, DAYS);
     if (dow.set.delete(7)) dow.set.add(0);
     this.f = [
-      parseField(parts[0]!, 0, 59),
-      parseField(parts[1]!, 0, 23),
-      parseField(parts[2]!, 1, 31),
-      parseField(parts[3]!, 1, 12, MONTHS, 1),
+      parseField("minute", parts[0]!, 0, 59),
+      parseField("hour", parts[1]!, 0, 23),
+      parseField("day", parts[2]!, 1, 31),
+      parseField("month", parts[3]!, 1, 12, MONTHS, 1),
       dow,
     ];
   }

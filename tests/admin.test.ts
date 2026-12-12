@@ -100,6 +100,11 @@ describe("repositories and sources", () => {
       expect(((await r.json()) as any).error).toContain('Invalid value "25"');
     }
     expect((await onDisk()).sources.docs.schedule).toBe("30 2 * * *"); // an invalid change is never written
+    // the preview says why, in parts the web UI translates
+    const { cronPreview } = await import("../src/server/admin");
+    expect(cronPreview("61 99 * *")).toMatchObject({ valid: false, reason: "fields", value: "61 99 * *" });
+    expect(cronPreview("61 4 * * *")).toMatchObject({ valid: false, reason: "value", field: "minute", value: "61", min: 0, max: 59 });
+    expect(cronPreview("0 5-3 * * *")).toMatchObject({ valid: false, reason: "range", field: "hour", value: "5-3" });
     expect((await call("DELETE", "/api/repos/main")).status).toBe(409); // still used
     const prev = await j(await call("POST", "/api/repos/main/prune-preview"));
     expect(prev).toMatchObject({ dryRun: true });

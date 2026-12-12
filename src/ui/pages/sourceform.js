@@ -58,6 +58,16 @@ const RET_SHORT = {
   withinDays: (n) => t("all of the last {n} days", { n }),
 };
 
+/** Why a cron expression is refused, in the reader's language (the server sends reason, field and value). */
+function cronProblem(r) {
+  const field = { minute: t("Minute"), hour: t("Hour"), day: t("Day of month"), month: t("Month"), weekday: t("Day of week") }[r.field] ?? "";
+  if (r.reason === "fields") return t("A cron expression has 5 fields: minute, hour, day of month, month, day of week");
+  if (r.reason === "value" && r.min !== null && r.max !== null) return t("{field}: {value} is not a number from {min} to {max}", { field, value: r.value, min: r.min, max: r.max });
+  if (r.reason === "step") return t("{field}: the step {value} must be a whole number above 0", { field, value: r.value });
+  if (r.reason === "range") return t("{field}: the range {value} goes backwards", { field, value: r.value });
+  return r.error;
+}
+
 export async function page(el, params, { session, navigate }) {
   const editing = params.name ? decodeURIComponent(params.name) : null;
   if (!can(session, "admin")) {
@@ -1412,6 +1422,7 @@ export async function page(el, params, { session, navigate }) {
     if (st.timeBad && (st.schedMode === "daily" || st.schedMode === "weekly"))
       return (box.innerHTML = h`<div class="err-text">${icon("triangle-alert")}<span>${t("Use HH:MM, e.g. 03:30")}</span></div>`.s);
     const r = await api(`/api/cron?expr=${encodeURIComponent(expr)}`).catch((e) => ({ valid: false, error: e.message }));
+    if (!r.valid) r.error = cronProblem(r);
     if (st.schedMode === "custom" && expr === st.cron.trim()) {
       st.cronCheck = { expr, pending: false, error: r.valid ? null : r.error || t("not a valid schedule") };
       refreshChrome();
