@@ -22,3 +22,16 @@ test("the web UI uses no undeclared names", async () => {
   expect(out).toContain("src/ui/"); // tsc really checked the UI
   expect(bad).toEqual([]);
 }, 120_000);
+
+test("every icon the web UI names is in the sprite", async () => {
+  const { SPRITE } = await import("../src/ui/icons.js");
+  const have = new Set([...SPRITE.matchAll(/<symbol id="i-([a-z0-9-]+)"/g)].map((m) => m[1]));
+  const used = new Map<string, string>();
+  for await (const f of new Bun.Glob("src/ui/**/*.js").scan(ROOT)) {
+    const src = await Bun.file(join(ROOT, f)).text();
+    // icon("name"), icon: "name" (menus, presets) and data-icon="name" (dropdown options)
+    for (const m of src.matchAll(/\bicon\(\s*"([a-z0-9-]+)"|\bicon: "([a-z0-9-]+)"|data-icon="([a-z0-9-]+)"/g)) used.set((m[1] ?? m[2] ?? m[3])!, f);
+  }
+  expect(used.size).toBeGreaterThan(50);
+  expect([...used].filter(([name]) => !have.has(name)).map(([name, f]) => `${name} (${f})`)).toEqual([]);
+});
