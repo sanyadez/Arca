@@ -3,6 +3,8 @@
 Versions follow [semver](https://semver.org/). While on 0.x, the storage format and the API may change;
 a format change always bumps `FORMAT_VERSION` and is mentioned here.
 
+## Unreleased
+
 ## 0.1.0-beta.6 — 2026-12-12
 
 ### Web UI audit fixes
