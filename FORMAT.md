@@ -92,8 +92,15 @@ A file's contents are the concatenation of the `content` blobs in order. Names d
 
 ## Snapshot
 
-`{v:1, time(ISO), host, source, root, tree, parent?, tags:[], owner, note?, stats?}`.
+`{v:1, time(ISO), host, source, root, tree, parent?, tags:[], owner, note?, origin?, stats?}`.
 `note` is optional free text (an agent's note on an inbox upload); readers ignore fields they do not know.
+
+`origin` is set on a snapshot copied from another repository (`arca copy`): `{repo, snapshot}`, the `config.id` of the
+repository it was first made in and its id there. A copy of a copy keeps the first origin. Everything else is an
+ordinary snapshot: its trees and blobs are named and encrypted with the keys of the repository it is in, so ids
+differ between the two repositories, and the copy restores without the first one. `time`, `host`, `source`, `root`,
+`tags`, `owner` and `note` are those of the first snapshot; `parent` (if any) and `stats.newBlobs`/`newBytes` are about
+the repository the copy is in.
 
 ## Write order and failures
 

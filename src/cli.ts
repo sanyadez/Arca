@@ -11,12 +11,13 @@ import { Repository } from "./core/repo";
 import { backup } from "./core/backup";
 import { restore } from "./core/restore";
 import { walkTree } from "./core/tree";
+import { copySnapshots } from "./core/copy";
 import { check, forget, prune, repairIndex } from "./core/maintenance";
 import { withLock } from "./core/lock";
 import type { RetentionPolicy } from "./core/retention";
 import { formatBytes, formatNode } from "./util";
 import { openSource } from "./sources";
-import { password, readSecret } from "./secret";
+import { password, readSecret, targetPassword } from "./secret";
 import { VERSION_STRING } from "./version";
 
 const HELP = `Arca: encrypted, deduplicated backups.
@@ -39,6 +40,10 @@ Commands:
   repair-index [--read-data] [--dry-run]
                                     drop index entries for missing packs (and, with --read-data,
                                     for blobs that fail to decrypt) so the next backup uploads them again
+  copy --to <url> [--source NAME]... [--latest N]
+                                    copy snapshots to another repository (created with init before), only
+                                    what it does not have yet; --to-password-file or ARCA_TO_PASSWORD
+                                    (S3 and WebDAV logins: ARCA_TO_AWS_ACCESS_KEY_ID, …; docs/copies.md)
   key-add                           add another password (the new one from ARCA_NEW_PASSWORD or a prompt)
   token [name]                      generate an API/MCP token and the line for the server config
   serve [config]                    run the server (see config.example.json)
@@ -163,7 +168,10 @@ async function main(argv: string[]) {
       "ssh-forced": { type: "boolean" },
       identity: { type: "string", short: "i" },
       tag: { type: "string", multiple: true },
-      source: { type: "string" },
+      source: { type: "string", multiple: true },
+      to: { type: "string" },
+      "to-password-file": { type: "string" },
+      latest: { type: "string" },
       target: { type: "string" },
       path: { type: "string" },
       recursive: { type: "boolean", short: "r" },
@@ -241,7 +249,7 @@ async function main(argv: string[]) {
         if (o["exclude-file"]) exclude.push(...(await readFile(o["exclude-file"], "utf8")).split("\n"));
         const from = openSource(root, { forced: o["ssh-forced"], identity: o.identity });
         const r = await withLock(repo, false, "backup", () =>
-          backup(repo, { from, exclude, tags: o.tag, source: o.source }),
+          backup(repo, { from, exclude, tags: o.tag, source: o.source?.at(-1) }),
         ).finally(() => from.close());
         const s = r.snapshot.stats!;
         for (const e of r.errors) console.error(`error: ${e.path}: ${e.error}`);
@@ -350,6 +358,29 @@ async function main(argv: string[]) {
         );
         break;
       }
+      case "copy": {
+        if (!o.to) throw new Error("Specify --to, the repository to copy to");
+        const latest = num(o.latest);
+        if (latest !== undefined && !(Number.isInteger(latest) && latest >= 1)) throw new Error("--latest is a whole number from 1");
+        const to = await Repository.open(openTarget(o.to), await targetPassword(o["to-password-file"]));
+        try {
+          const r = await copySnapshots(repo, to, { sources: o.source, latest, onLog: (_s, t) => !json && console.error(t) });
+          for (const [id, why] of r.unreadable) console.error(`warning: snapshot ${id.slice(0, 12)} cannot be read: ${why}`);
+          for (const f of r.failed) console.error(`ERROR: snapshot ${f.from.slice(0, 8)} (${f.source}) not copied: ${f.error}`);
+          if (o.source) {
+            const names = new Set((await repo.listSnapshots()).map((x) => x.snapshot.source));
+            for (const n of o.source) if (!names.has(n)) console.error(`warning: no snapshots of a source named ${n}`);
+          }
+          out(
+            `Copied ${r.copied.length} snapshot${r.copied.length === 1 ? "" : "s"}, ${formatBytes(r.newBytes)} new; already there: ${r.already}${r.failed.length ? `; not copied: ${r.failed.length}` : ""}`,
+            { ...r, unreadable: Object.fromEntries(r.unreadable) },
+          );
+          if (r.failed.length) process.exitCode = 3;
+        } finally {
+          await to.close();
+        }
+        break;
+      }
       case "key-add": {
         const pw = process.env.ARCA_NEW_PASSWORD ?? (await readSecret("New password: "));
         if (!pw) throw new Error("Empty password");
@@ -375,4 +406,13 @@ async function freedLater(repo: Repository, deleted: number) {
   if (!deleted || !(repo.backend instanceof S3Backend)) return;
   if (keepsDeleted(await repo.backend.protection().catch(() => null)))
     console.error("Note: the bucket keeps old versions (versioning or object lock), so the space is freed when its lifecycle rule removes them.");
+}
+
+/** The second storage of `copy`: its own login where the two differ (ARCA_TO_…), else the usual one. */
+function openTarget(url: string) {
+  const e = process.env;
+  return openBackend(url, {
+    s3: { accessKeyId: e.ARCA_TO_AWS_ACCESS_KEY_ID, secretAccessKey: e.ARCA_TO_AWS_SECRET_ACCESS_KEY },
+    webdav: { username: e.ARCA_TO_WEBDAV_USER, password: e.ARCA_TO_WEBDAV_PASSWORD },
+  });
 }

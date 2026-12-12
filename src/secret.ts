@@ -23,3 +23,12 @@ export async function password(file?: string): Promise<string> {
   if (f) return (await readFile(f, "utf8")).replace(/\r?\n$/, "");
   return readSecret("Repository password: ");
 }
+
+/** Password of the repository a copy goes to: ARCA_TO_PASSWORD, a file (`--to-password-file`/ARCA_TO_PASSWORD_FILE) or a prompt. */
+export async function targetPassword(file?: string): Promise<string> {
+  if (process.env.ARCA_TO_PASSWORD) return process.env.ARCA_TO_PASSWORD;
+  const f = file ?? process.env.ARCA_TO_PASSWORD_FILE;
+  if (f) return (await readFile(f, "utf8")).replace(/\r?\n$/, "");
+  if (!process.stdin.isTTY) throw new Error("No password for the repository to copy to (ARCA_TO_PASSWORD or --to-password-file)");
+  return readSecret("Password of the repository to copy to: ");
+}

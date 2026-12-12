@@ -12,7 +12,7 @@
  * dies midway, at most some extra packs remain for prune to remove; there are no dangling references.
  */
 import { hostname } from "node:os";
-import { type Backend, NotFoundError } from "../backends/types";
+import { type Backend, NotFoundError, TruncatedError } from "../backends/types";
 import {
   type KeyFile,
   type MasterKey,
@@ -31,6 +31,8 @@ import { Chunker, DEFAULT_CHUNKER, gearTable, type ChunkerParams } from "./chunk
 
 export const FORMAT_VERSION = 1;
 export const PACK_TARGET = 16 * 1024 * 1024;
+/** readBlobs: needed blobs of a pack closer than this are fetched in one request. */
+const READ_GAP = 512 * 1024;
 
 export type BlobType = "data" | "tree";
 
@@ -71,7 +73,14 @@ export interface Snapshot {
   owner: string;
   /** Optional free text (an agent's note on an inbox upload). */
   note?: string;
+  /** Set on a copy (copy.ts): the repository and the snapshot it was first made in. A copy of a copy keeps it. */
+  origin?: SnapshotOrigin;
   stats?: SnapshotStats;
+}
+
+export interface SnapshotOrigin {
+  repo: string;
+  snapshot: string;
 }
 
 export interface SnapshotStats {
@@ -408,6 +417,68 @@ export class Repository {
     const id = await this.putSealed("index", { v: FORMAT_VERSION, packs: this.unindexed } satisfies IndexFile);
     this.loadedIndexFiles.add(id);
     this.unindexed = [];
+  }
+
+  /**
+   * Write the index of the packs already uploaded, leaving half-filled packs alone: a long job that is cut off later
+   * does not have to upload them again.
+   */
+  async checkpoint() {
+    if (this.unindexed.length === 0) return;
+    const packs = this.unindexed;
+    const id = await this.putSealed("index", { v: FORMAT_VERSION, packs } satisfies IndexFile);
+    this.loadedIndexFiles.add(id);
+    this.unindexed = this.unindexed.filter((p) => !packs.includes(p));
+  }
+
+  /**
+   * Many blobs, read pack by pack: neighbours in one request, one pack in memory at a time. The order is the storage's.
+   * A blob that is missing or damaged is yielded with its error; a storage that fails throws.
+   */
+  async *readBlobs(ids: Iterable<string>): AsyncGenerator<{ id: string; plain: Uint8Array; error?: undefined } | { id: string; plain?: undefined; error: Error }> {
+    const byPack = new Map<string, { id: string; off: number; len: number }[]>();
+    for (const id of ids) {
+      const e = this.index.get(id);
+      if (!e) {
+        yield { id, error: new BlobNotIndexedError(id) };
+        continue;
+      }
+      let l = byPack.get(e.pack);
+      if (!l) byPack.set(e.pack, (l = []));
+      l.push({ id, off: e.off, len: e.len });
+    }
+    for (const [pack, blobs] of byPack) {
+      blobs.sort((a, b) => a.off - b.off);
+      // Parts of the pack to fetch: a small gap costs less than another request.
+      const parts: { from: number; to: number; blobs: typeof blobs }[] = [];
+      for (const b of blobs) {
+        const last = parts.at(-1);
+        if (last && b.off - last.to <= READ_GAP) (last.to = Math.max(last.to, b.off + b.len)), last.blobs.push(b);
+        else parts.push({ from: b.off, to: b.off + b.len, blobs: [b] });
+      }
+      for (const part of parts) {
+        let data: Uint8Array;
+        let base = part.from;
+        try {
+          if (this.backend.ranged) data = await this.backend.get(packPath(pack), { offset: part.from, length: part.to - part.from });
+          else (data = await this.loadPack(pack)), (base = 0);
+        } catch (e) {
+          if (!(e instanceof NotFoundError || e instanceof TruncatedError)) throw e;
+          for (const b of part.blobs) yield { id: b.id, error: new BlobDamagedError(b.id, `its pack ${pack.slice(0, 12)} is ${e instanceof NotFoundError ? "missing" : "cut short"}`) };
+          continue;
+        }
+        for (const b of part.blobs) {
+          let plain: Uint8Array;
+          try {
+            plain = this.openBlob(b.id, data.subarray(b.off - base, b.off - base + b.len));
+          } catch (e) {
+            yield { id: b.id, error: e as Error };
+            continue;
+          }
+          yield { id: b.id, plain };
+        }
+      }
+    }
   }
 
   async loadBlob(id: string): Promise<Uint8Array> {
