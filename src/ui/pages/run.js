@@ -195,7 +195,7 @@ export async function page(el, { id }, { session }) {
     const dumpCard = dump ? h`<div class="card pad stack" style="margin-bottom:20px"><b style="font-weight:600">${t("Dump")}</b>
       <div class="notice danger">${icon("circle-x")}<div><b>${t("Failed: {error}", { error: dump.error ?? state.run.summary ?? "" })}</b>${dump.advice ? h`<div>${dump.advice}</div>` : ""}</div></div>
       <div class="test-stats"><div><span class="muted small">${t("Exit code")}</span><b class="mono">${dump.exitCode ?? "—"}</b></div><div><span class="muted small">${t("Output")}</span><b class="mono">${bytes(dump.bytes ?? 0)}</b></div><div><span class="muted small">${t("Took")}</span><b class="mono">${(dump.durationMs ?? 0) < 10000 ? t("{s}s", { s: ((dump.durationMs ?? 0) / 1000).toFixed(1) }) : duration(dump.durationMs / 1000)}</b></div></div>
-      ${dump.stderr ? h`<div><b class="small">${t("Errors (stderr)")}</b><pre class="code pre">${dump.stderr}</pre></div>` : ""}
+      ${dump.stderr ? h`<div><b class="small">${t("Errors (stderr)")}</b><pre class="code pre" style="white-space:pre-wrap;overflow-wrap:anywhere">${dump.stderr}</pre></div>` : ""}
       <div class="small muted">${icon("info")} ${t("No snapshot was made. The previous one is kept.")}</div></div>` : "";
     if (!hooked) return (box.innerHTML = dumpCard.s);
     const label = { before: t("Before"), backup: t("Backup"), after: t("After") };
